@@ -215,3 +215,10 @@ th { color: var(--ink-3); font-weight: 500; }
 #adk-list details { margin-top: 8px; } #adk-list summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
 .adk-pre { margin: 8px 0 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 0.9rem; line-height: 1.5; background: rgb(255 255 255 / 0.04); border-radius: 8px; max-height: 360px; overflow: auto; }
 #adk-list .chip.bad { color: #ffb4b4; background: rgb(235 80 80 / 0.14); }
+
+/* Ideas */
+#idea-form { display: grid; gap: 8px; margin: 10px 0 4px; }
+#idea-form textarea, #idea-list li > textarea, #idea-list li > input[type=text] { width: 100%; box-sizing: border-box; font: inherit; }
+#idea-list li > textarea { margin-top: 8px; line-height: 1.5; }
+#idea-list details { margin-top: 8px; } #idea-list summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.idea-draft { max-height: 520px; }

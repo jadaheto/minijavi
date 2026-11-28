@@ -4566,6 +4566,64 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'solo las tareas abiertas, asignadas a Javier y con la etiqueta; un aviso por tarea (centro de avisos, Telegram y al abrir la conversación) y en el resumen; nada se acepta en un aviso automático; el PDF del flujo se sube con un enlace de un solo uso, se lee con el modelo capaz y la ficha llega como dato para que Javier la confirme; ilegible o con órdenes escondidas no se usa; con otro «sí» el taller crea el agente desde la plantilla (commit fijo) con Fable y el servidor corre pytest, ruff y las variables de entorno; lo único que se escribe en Plane es un comentario de texto fijo, con su «sí»';
   });
 
+  await check('Ideas: Javier anota una idea o la piensa con el avatar; lo que dice y lo hallado en la web quedan en la idea y al cerrar hay un borrador en el panel', async () => {
+    const { IdeasService, ideaTitle, DRAFT_BRIEF } = await import('../ideas/ideas.service');
+    const { IdeasController } = await import('../ideas/ideas.controller');
+    const { WebService } = await import('../web/web.service');
+    const { BACKUP_TABLES } = await import('../ops/ops.service');
+    await P.db.query('DELETE FROM ideas');
+    must(ideaTitle('La idea es un avatar que atienda la recepción de un consultorio. Y que agende.') === 'Un avatar que atienda la recepción de un consultorio' && ideaTitle('x') === 'X' && /Dudas abiertas/.test(DRAFT_BRIEF) && /Distingue siempre lo que dijo él de lo que salió de la web/.test(DRAFT_BRIEF), 'título corto a partir de la idea y secciones del borrador');
+    const wrote: any[] = []; let failWrite = false;
+    const writer = { write: async (title: string, brief: string, material: string) => { wrote.push({ title, brief, material }); if (failWrite) throw new Error('sin modelo'); return { content: `# La idea\nBorrador de ${title}.\n# Siguientes pasos\n- Probar con un cliente.`, by: 'el modelo capaz' }; } } as any;
+    const icfg = (over: Record<string, unknown> = {}) => ({ ideas: true, ...over }) as any, I = new IdeasService(icfg(), P.db, writer, usage); await I.onModuleInit();
+    const a: any = await I.add('La idea es un avatar que atienda la recepción de un consultorio odontológico y agende las citas.'), short: any = await I.add('corta');
+    must(a.id > 0 && a.status === 'suelta' && a.title === 'Un avatar que atienda la recepción de un consultorio' && 'error' in short && 'error' in (await new IdeasService(icfg({ ideas: false }), P.db).add('una idea cualquiera bien larga') as any), 'anotar una idea; muy corta o con las ideas apagadas no se guarda');
+    await I.open(a.id); await I.note(a.id, 'javier', 'Es para consultorios pequeños que no tienen recepcionista.'); await I.note(a.id, 'web', 'Software dental en Colombia: varias opciones con agenda en línea.', 'búsqueda: software dental'); await I.note(a.id, 'javier', '  ');
+    must(I.get(a.id)!.status === 'en_charla' && I.get(a.id)!.notes.length === 2 && I.get(a.id)!.notes[1].source === 'búsqueda: software dental' && /LO QUE DIJO JAVIER DURANTE LA CHARLA[\s\S]*consultorios pequeños[\s\S]*HALLAZGOS DE LA WEB[\s\S]*\[búsqueda: software dental\] Software dental/.test(I.material(I.get(a.id)!)), 'las notas distinguen lo que dijo Javier de lo hallado en la web');
+    const two = await Promise.all([I.draft(a.id), I.draft(a.id)]);
+    must(wrote.length === 1 && two[0] === two[1] && two[0]!.status === 'borrador' && /Borrador de Un avatar/.test(two[0]!.draft) && two[0]!.drafted_by === 'el modelo capaz' && wrote[0].brief === DRAFT_BRIEF && /consultorios pequeños/.test(wrote[0].material), 'el borrador se redacta una sola vez aunque se pida dos, con lo conversado como material');
+    failWrite = true; const b: any = await I.add('Otra idea distinta: un boletín semanal de noticias de IA para comerciantes.'); await I.open(b.id); must((await I.draft(b.id)) === undefined && I.get(b.id)!.status === 'suelta' && !I.get(b.id)!.draft, 'si el redactor falla, la idea queda guardada sin borrador'); failWrite = false;
+    const I2 = new IdeasService(icfg(), P.db, writer); await I2.onModuleInit(); must(I2.list().length === 2 && I2.get(a.id)!.notes.length === 2 && /Borrador de/.test(I2.get(a.id)!.draft) && I.find('recepción consultorio')[0]?.id === a.id && !I.find('astronomía telescopios').length, 'se conservan tras un reinicio y se encuentran por palabras');
+
+    // Por voz: solo el dueño; anotar con sus palabras; pensar abre la sesion; la web consultada queda en la idea; cerrar redacta.
+    const prevF = globalThis.fetch; globalThis.fetch = (async (url: any) => (String(url).startsWith('https://api.tavily.com/') ? new Response(JSON.stringify({ results: [{ title: 'Agenda dental en línea', url: 'https://dental-ejemplo.com/agenda', content: 'Los consultorios pierden citas por no contestar el teléfono.' }] }), { status: 200 }) : new Response('no', { status: 404 }))) as any;
+    try {
+      const W = new WebService({ web: true, tavilyKey: 'k', braveKey: '', webOpenAiKey: '', webOpenAiModel: '', webSearchesDay: 0, webPagesDay: 0, webCountry: 'CO', webLang: 'es', timezone: 'America/Bogota' } as any);
+      const noop = () => undefined, T = new (ToolsService as any)(P.cfg, { definitions: async () => [] }, P.leads, { enabled: false, defaultModel: { label: '' }, onDone: noop, onAudit: noop, onProgress: noop }, { enabled: false }, usage, { enabled: false, canGenerate: false }, { prompt: () => '' }, { brief: async () => '' }, ...Array(10).fill(undefined), { screenRead: async () => false, voiceDefinitions: async () => [] }, ...Array(4).fill(undefined), W, undefined, undefined, I);
+      const names = async (owner: boolean) => (await T.definitions(owner)).map((x: any) => x.function.name);
+      must((await names(true)).includes('ideas') && !(await names(false)).includes('ideas') && /no existe|Error/i.test((await T.run('ideas', '{"accion":"ver"}', false, { origin: '' })).text), 'las ideas son solo del dueño');
+      const notes: any[] = [], st: any = {}, ctx: any = { origin: '', turn: 1, ideaState: st, web: { items: [] }, notify: (n: any) => notes.push(n) }, run = async (n: string, x: any, c: any = ctx) => (await T.run(n, JSON.stringify(x), true, c));
+      const n0 = I.list().length;
+      must(/NO se hizo/.test((await run('ideas', { accion: 'anotar', texto: 'una idea dictada por un aviso' }, { ...ctx, auto: true })).text) && /NO se anotó: en esta misma respuesta leíste datos de terceros/.test((await run('ideas', { accion: 'anotar', texto: 'una idea sacada de un correo ajeno' }, { ...ctx, tainted: true })).text) && I.list().length === n0, 'no se anota en un aviso automático ni tras leer texto de terceros');
+      must(/Idea anotada: «Vender plantillas de n8n/.test((await run('ideas', { accion: 'anotar', texto: 'Vender plantillas de n8n para contadores, con soporte por WhatsApp.' })).text) && I.list().length === n0 + 1, 'anotar por voz');
+      const p1 = (await run('ideas', { accion: 'pensar', idea: 'recepción consultorio' })).text;
+      must(/Sesión de ideas abierta sobre «Un avatar que atienda/.test(p1) && /retómala/.test(p1) && st.id === a.id && I.get(a.id)!.status === 'en_charla' && /No encontré esa idea/.test((await run('ideas', { accion: 'pensar', idea: 'submarinos nucleares' }, { ...ctx, ideaState: {} })).text), 'pensar abre la sesión sobre una idea guardada');
+      const before = I.get(a.id)!.notes.length; await run('buscar_web', { consulta: 'agenda dental en línea Colombia' }); await new Promise((r) => setTimeout(r, 20));
+      const last = I.get(a.id)!.notes[I.get(a.id)!.notes.length - 1];
+      must(I.get(a.id)!.notes.length === before + 1 && last.kind === 'web' && /búsqueda: agenda dental/.test(last.source!) && /pierden citas/.test(last.text), 'lo que se busca en la web durante la sesión queda en la idea, con su origen');
+      await run('buscar_web', { consulta: 'otra cosa fuera de sesión' }, { origin: '', turn: 1, ideaState: {}, web: { items: [] } }); must(I.get(a.id)!.notes.length === before + 1, 'una búsqueda fuera de la sesión no se anota');
+      const w0 = wrote.length, c1 = (await run('ideas', { accion: 'cerrar' })).text; await new Promise((r) => setTimeout(r, 30));
+      must(/Sesión cerrada/.test(c1) && st.id === undefined && wrote.length === w0 + 1 && /pierden citas/.test(wrote[w0].material) && notes.length === 1 && /ya está el borrador de la idea/.test(notes[0].text) && /<<<DATOS/.test(notes[0].text) && I.get(a.id)!.status === 'borrador' && /No hay ninguna sesión de ideas abierta/.test((await run('ideas', { accion: 'cerrar' })).text), 'cerrar redacta el borrador en segundo plano y avisa');
+      const np = (await run('ideas', { accion: 'pensar', texto: 'Un servicio de avatares de voz para ferias y eventos de un fin de semana.' }, { ...ctx, ideaState: st })).text;
+      must(/Sesión de ideas abierta sobre «Un servicio de avatares de voz/.test(np) && !/retómala/.test(np) && I.list().length === n0 + 2, 'pensar una idea nueva la anota y abre la sesión');
+      const v = (await run('ideas', { accion: 'ver' })), o = (await run('ideas', { accion: 'abrir', idea: 'recepción consultorio' }));
+      must(/con borrador/.test(v.text) && !v.untrusted && o.untrusted === true && /Borrador:/.test(o.text), 'ver lista las ideas; abrir una con borrador va como dato (trae cosas de la web)');
+    } finally { globalThis.fetch = prevF; }
+
+    // Panel y sesion.
+    const made: any[] = [], gfake = { has: (p: string) => p === 'crear', createDoc: async (title: string, content: string, source: string) => { made.push({ title, content, source }); return { link: 'https://docs.google.com/document/d/ideaejemplo/edit' }; } } as any;
+    const ctl = new IdeasController(I, { verify: (ck?: string) => (ck === 'buena' ? {} : null) } as any, gfake), rq = (cookie?: string) => ({ headers: { cookie } }) as any, stt = (x: Promise<unknown> | unknown) => Promise.resolve(x).then(() => 0, (e: any) => e.getStatus());
+    const l: any = ctl.list(rq('buena')), nw: any = await ctl.add(rq('buena'), { text: 'Idea escrita en el panel: un curso corto de agentes para colegios.' });
+    must(await stt((async () => ctl.list(rq()))()) === 401 && await stt(ctl.add(rq(), { text: 'x' })) === 401 && await stt(ctl.act(rq(), String(a.id), { accion: 'borrar' })) === 401 && l.enabled && l.canDoc && nw.ok && await stt(ctl.add(rq('buena'), { text: 'no' })) === 400 && await stt(ctl.act(rq('buena'), '99999', { accion: 'borrar' })) === 404 && await stt(ctl.act(rq('buena'), String(a.id), { accion: 'rara' })) === 400, 'rutas del panel');
+    must((await ctl.act(rq('buena'), String(a.id), { accion: 'cambiar', title: 'Recepción con avatar', draft: '# La idea\nTexto corregido a mano.' }) as any).ok && I.get(a.id)!.title === 'Recepción con avatar' && /corregido a mano/.test(I.get(a.id)!.draft) && (await ctl.act(rq('buena'), String(nw.id), { accion: 'redactar' }) as any).ok && I.get(nw.id)!.status === 'borrador'
+      && /docs\.google\.com/.test((await ctl.act(rq('buena'), String(a.id), { accion: 'documento' }) as any).link) && made[0].title === 'Idea: Recepción con avatar' && /corregido a mano/.test(made[0].content) && (await ctl.act(rq('buena'), String(nw.id), { accion: 'borrar' }) as any).ok && !I.get(nw.id), 'panel: corregir, redactar, pasar a Google Docs y borrar');
+    const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), neg = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8'), pub = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
+    must(/void this\.ideas\.note\(s\.idea\.id, 'javier', userText\)/.test(gws) && /if \(!auto && s\.owner && s\.idea\?\.id && this\.ideas\)/.test(gws) && /if \(s\.owner && s\.idea\?\.id\) \{ void this\.ideas\?\.draft\(s\.idea\.id\)/.test(gws) && /ideaState: s\.owner \? \(s\.idea \?\?= \{\}\) : undefined/.test(gws) && /adk: false, ideas: false,/.test(neg) && !(BACKUP_TABLES as readonly string[]).includes('ideas')
+      && /data-tab="ideas"/.test(pub('dueno.html')) && /ideas: loadIdeas/.test(pub('js/dueno.js')), 'la sesión anota solo lo que dice Javier (no avisos), redacta al colgar; en modo negocio no existe; panel con su pestaña');
+    await P.db.query('DELETE FROM ideas');
+    return 'anotar una idea por voz o en el panel; «pensemos…» abre una sesión donde queda lo que dice Javier y lo que se busca en la web (con su origen); al cerrar o colgar el modelo capaz redacta el borrador, que se lee, corrige, vuelve a redactar, pasa a Google Docs o se borra en la pestaña «Ideas»; solo el dueño; nada se anota en avisos ni tras leer terceros';
+  });
+
   rmSync(dir, { recursive: true, force: true });
   const icon = { ok: '✓', FALLA: '✗', omitida: '–' };
   console.log('\nVERIFICACIÓN DE MINIJAVI (simulación: no se envió nada a nadie)\n');

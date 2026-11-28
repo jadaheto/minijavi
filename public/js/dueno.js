@@ -68,7 +68,7 @@ const pretty = (k) => String(k).replace(/_/g, ' ').replace(/^formulario:/, 'form
 const SOURCE = (k) => (k === 'sin dato' ? 'Sin dato (anteriores)' : k === 'voz' ? 'Conversación en el sitio' : k === 'llamada' ? 'Llamada de WhatsApp' : pretty(k));
 
 // ---------- pestañas ----------
-const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, adk: loadAdk, dispositivos: loadDevices };
+const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, adk: loadAdk, dispositivos: loadDevices };
 function show(tab) {
   if (!loaders[tab]) tab = 'resumen';
   for (const b of $('tabs').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -834,6 +834,47 @@ async function loadAdk() {
   $('adk-list').replaceChildren(...groups);
 }
 $('adk-scan')?.addEventListener('click', () => adkAct('/revisar', {}, 'Revisando Plane…'));
+
+// Ideas: lo que Javier anota o piensa con el avatar. Cada idea guarda cómo la dijo, lo conversado, lo hallado en la web
+// y el borrador. Aquí se lee, se corrige, se vuelve a redactar, se pasa a Google Docs o se borra.
+async function ideaAct(path, body, working) {
+  $('idea-msg').textContent = working || 'Un momento…';
+  const r = await api(`ideas${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }), d = await r.json().catch(() => ({}));
+  await loadIdeas();
+  const msg = $('idea-msg'); msg.textContent = r.ok ? d.message || 'Anotada.' : d.message || `No se pudo (${r.status}).`;
+  if (r.ok && d.link) msg.append(' ', el('a', { href: d.link, target: '_blank', rel: 'noopener', textContent: 'Abrir en Google' }));
+  return r.ok;
+}
+async function loadIdeas() {
+  const d = await json('ideas'), ideas = d.ideas || [];
+  $('idea-count').textContent = d.enabled ? `(${ideas.length})` : ''; $('idea-form').hidden = !d.enabled;
+  $('idea-note').textContent = !d.enabled ? 'Las ideas están apagadas.'
+    : 'Anota una idea aquí o díselo al avatar («anota esta idea»). Para desarrollarla dile «pensemos la idea de…»: la conversa contigo, busca en la web y al cerrar deja el borrador aquí.';
+  const STATUS = { suelta: ['Anotada', ''], en_charla: ['En charla', 'warn'], borrador: ['Con borrador', 'ok'] };
+  const btn = (text, fn, cls = 'small') => { const b = el('button', { type: 'button', className: cls, textContent: text }); b.addEventListener('click', () => fn(b)); return b; };
+  const sure = (text, fn) => btn(text, (b) => { if (b.dataset.sure) fn(); else { b.dataset.sure = '1'; b.textContent = '¿Seguro? Toca otra vez'; } }, 'small danger');
+  $('idea-list').replaceChildren(...ideas.map((i) => {
+    const [label, tone] = STATUS[i.status] || [i.status, ''], said = i.notes.filter((n) => n.kind === 'javier'), web = i.notes.filter((n) => n.kind === 'web');
+    const draft = el('pre', { className: 'adk-pre idea-draft', textContent: i.draft });
+    const li = el('li', {});
+    const edit = btn('Corregir', () => {
+      const t = el('input', { type: 'text', value: i.title, maxLength: 70, ariaLabel: 'Título' }), a = el('textarea', { value: i.draft || i.seed, rows: 14, ariaLabel: i.draft ? 'Borrador' : 'La idea' });
+      li.replaceChildren(t, a, el('div', { className: 'row', style: 'margin-top:8px' }, btn('Guardar cambio', () => ideaAct(`/${i.id}`, { accion: 'cambiar', title: t.value, ...(i.draft ? { draft: a.value } : { seed: a.value }) }, 'Guardando…'), 'small primary'), btn('Cancelar', () => loadIdeas())));
+      t.focus();
+    });
+    const notes = said.length || web.length ? el('details', {}, el('summary', { textContent: `Lo conversado (${said.length}) y lo hallado en la web (${web.length})` }),
+      el('pre', { className: 'adk-pre', textContent: i.notes.map((n) => (n.kind === 'web' ? `🌐 [${n.source || 'web'}] ${n.text}` : `🗣 ${n.text}`)).join('\n\n') })) : null;
+    li.append(el('div', { className: 'row between' }, el('strong', { textContent: i.title }), el('span', { className: `chip ${tone}`, textContent: label })),
+      el('small', { className: 'muted', textContent: [`anotada ${fecha(i.created_at)}`, i.drafted_at ? `borrador ${fecha(i.drafted_at)} (${i.drafted_by})` : ''].filter(Boolean).join(' · ') }),
+      i.draft ? el('details', { open: true }, el('summary', { textContent: 'Borrador' }), draft) : el('p', { style: 'margin:6px 0 0; white-space:pre-wrap', textContent: i.seed }),
+      i.draft ? el('details', {}, el('summary', { textContent: 'La idea, como la dijiste' }), el('pre', { className: 'adk-pre', textContent: i.seed })) : null, notes,
+      el('div', { className: 'row', style: 'margin-top:8px' }, btn(i.draft ? 'Volver a redactar' : 'Redactar borrador', () => ideaAct(`/${i.id}`, { accion: 'redactar' }, 'Redactando el borrador… puede tardar un minuto.'), i.draft ? 'small' : 'small primary'),
+        edit, i.draft && d.canDoc ? sure('Pasar a Google Docs', () => ideaAct(`/${i.id}`, { accion: 'documento' }, 'Creando el documento…')) : null, sure('Borrar', () => ideaAct(`/${i.id}`, { accion: 'borrar' }))));
+    if (i.draft && d.canDoc) li.querySelectorAll('button.danger').forEach((b) => { if (b.textContent === 'Pasar a Google Docs') b.className = 'small'; });
+    return li;
+  }));
+}
+$('idea-form')?.addEventListener('submit', async (e) => { e.preventDefault(); if (await ideaAct('', { text: $('idea-text').value }, 'Anotando…')) $('idea-text').value = ''; });
 
 async function loadImages() {
   const { enabled, images } = await json('images');

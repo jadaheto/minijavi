@@ -1,3 +1,4 @@
+import { IdeasService } from '../ideas/ideas.service';
 import { AdkTasksService } from '../adk/adk-tasks.service';
 import { OwnerMemoryService } from '../memory/owner-memory.service';
 import { LOOK_MAX_BYTES, LOOK_TOOL, VisionService, isJpeg } from '../vision/vision.service';
@@ -96,6 +97,7 @@ interface Session {
   cxSeen?: Map<string, Set<string>>;
   mail?: { items: { id: string; from: string; subject: string }[] }; // correos listados en esta conversacion
   files?: { items: { id: string; name: string }[] };                  // archivos de Drive listados en esta conversacion
+  idea?: { id?: number; title?: string }; // sesion de ideas abierta: lo que diga Javier se anota en esa idea
   ownerSaid?: string[]; // lo que dijo el dueño en esta conversacion (para el repaso de la memoria al cerrar)
   web?: { items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } }; // busqueda web y pagina abierta
   docs?: { pending?: { key: string; turn: number } };                 // documento que el avatar propuso crear y espera el «sí»
@@ -197,6 +199,7 @@ const FILLERS: Record<string, string | Record<string, string>> = {
   correo: 'Reviso tu correo.',
   drive: 'Busco en tu Drive.',
   buscar_web: 'Déjame buscar.',
+  ideas: { ver: 'Déjame ver tus ideas.', abrir: 'Déjame abrirla.' },
   tareas_adk: { ver: 'Reviso en Plane.', '': 'Reviso en Plane.' },
   memoria: { ver: 'Déjame ver qué tengo anotado.', buscar: 'Déjame ver qué tengo anotado.' },
   leer_pagina: { abrir: 'Abro la página.', '': 'Abro la página.', leer: 'Abro la página.' },
@@ -407,6 +410,7 @@ export class SessionGateway implements OnGatewayConnection {
     @Optional() private readonly vision?: VisionService,
     @Optional() private readonly ownerMemory?: OwnerMemoryService,
     @Optional() private readonly adk?: AdkTasksService,
+    @Optional() private readonly ideas?: IdeasService,
   ) {
     // Cuando Claude Code termina un encargo, se le cuenta a Javier en las sesiones de dueño abiertas.
     this.workshop.onDone((d) => { for (const [s, client] of this.owners) void this.workshopNote(client, s, d.project.slug); });
@@ -730,6 +734,8 @@ export class SessionGateway implements OnGatewayConnection {
     } // la charla de prueba cuenta para el tope del dia de esa demo
     // Memoria del dueño: repaso en segundo plano de lo que dijo Javier (no en la placa ni en el carro: ahi hay mas ruido).
     if (s.owner && s.ownerSaid?.length) void this.ownerMemory?.review(s.ownerSaid);
+    // Una sesion de ideas que quedo abierta al colgar: el borrador se redacta igual y queda en el panel.
+    if (s.owner && s.idea?.id) { void this.ideas?.draft(s.idea.id); s.idea = {}; }
     if (!s.owner && s.userTurns > 0 && !s.page && !this.biz?.on) void this.wrapUp(s); // la charla con el asistente de un negocio no es una visita de un interesado
     // Conversaciones del sitio (solo si SAVE_CONVERSATIONS=1; las llamadas las guarda su propio controlador y las del dueño no se guardan).
     if (this.cfg.saveConversations && !s.owner && !s.callerPhone && !s.page && s.userTurns > 0) {
@@ -1017,7 +1023,10 @@ export class SessionGateway implements OnGatewayConnection {
     // Señal de inyeccion: se evalua en paralelo con la respuesta y solo se consulta si el turno va a ejecutar una herramienta con efectos.
     if (!auto && !s.page && !this.biz?.on) turn.screen = this.guard.screen(userText, s.owner ? 'una sesión del dueño' : s.callerPhone ? 'una llamada de WhatsApp' : 'una conversación del sitio', s.owner ? 'dueno' : 'publico');
     const toolsUsed: string[] = [];
-    const userEntry = { role: 'user', content: auto ? userText : userMsg(userText, lang) + demoNote };
+    // Sesion de ideas: lo que dice Javier queda anotado en la idea, y una nota recuerda el papel en cada turno.
+    let ideaNote = '';
+    if (!auto && s.owner && s.idea?.id && this.ideas) { void this.ideas.note(s.idea.id, 'javier', userText); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${s.idea.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
+    const userEntry = { role: 'user', content: auto ? userText : userMsg(userText, lang) + demoNote + ideaNote };
     s.history.push(userEntry);
     if (s.history.length > 41) s.history.splice(1, s.history.length - 41); // system + ultimos 40 mensajes
     s.history.splice(0, s.history.length, ...healHistory(s.history)); // un turno anterior interrumpido o el recorte pueden dejar una herramienta sin su resultado
@@ -1085,7 +1094,7 @@ export class SessionGateway implements OnGatewayConnection {
             result = 'NO se ejecutó. Por seguridad, esta acción no corre en la misma respuesta en que leíste datos de terceros ni en un aviso automático. Dile a Javier qué ibas a hacer y pídele que te lo confirme; si dice que sí, vuelve a llamar la herramienta.';
           }
           else {
-            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), tainted: !!turn.tainted, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc')) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
+            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc')) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
             if (c.name === 'buscar_imagenes' && out.gallery) s.imageSearches++;

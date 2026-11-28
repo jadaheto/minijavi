@@ -1,3 +1,4 @@
+import { IdeasService } from '../ideas/ideas.service';
 import { AdkTasksService } from '../adk/adk-tasks.service';
 import { OwnerMemoryService, SECTION_LABEL, SECTIONS } from '../memory/owner-memory.service';
 import { WebService } from '../web/web.service';
@@ -125,6 +126,8 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   web?: { items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } };
   /** En esta conversacion ya se leyo algo privado (correo, Drive, una conexion): las paginas solo se abren por numero de resultado. */
   privateRead?: boolean;
+  /** Sesion de ideas abierta en esta conversacion (lo que diga Javier y lo que se busque en la web se anota en esa idea). */
+  ideaState?: { id?: number; title?: string };
   /** En esta respuesta ya se leyo texto de terceros (a la memoria del dueño solo entra lo que dice Javier). */
   tainted?: boolean;
   /** La sesion es del dueño (para herramientas publicas que le muestran mas a Javier, como los casos ocultos). */
@@ -166,7 +169,7 @@ export class ToolsService {
   private readonly tools: Record<string, Tool>;
   /** Herramientas locales que solo existen en sesiones del dueño. */
   private readonly ownerTools: Record<string, Tool>;
-  constructor(cfg: ConfigService, private readonly plane: PlaneMcpService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly music: MusicService, usage: UsageService, images: ImagesService, portfolio: PortfolioService, visits: VisitsService, actions?: ActionsService, approvals?: ApprovalsService, tesla?: TeslaService, news?: NewsService, markets?: PolymarketService, panels?: PanelsService, maps?: MapsService, newsCo?: ColombiaNewsService, brief?: BriefService, demos?: DemoDocsService, private readonly connections?: ConnectionsService, google?: GoogleService, scoring?: ScoringService, writer?: DocWriterService, know?: KnowledgeDocsService, web?: WebService, memory?: OwnerMemoryService, adk?: AdkTasksService) {
+  constructor(cfg: ConfigService, private readonly plane: PlaneMcpService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly music: MusicService, usage: UsageService, images: ImagesService, portfolio: PortfolioService, visits: VisitsService, actions?: ActionsService, approvals?: ApprovalsService, tesla?: TeslaService, news?: NewsService, markets?: PolymarketService, panels?: PanelsService, maps?: MapsService, newsCo?: ColombiaNewsService, brief?: BriefService, demos?: DemoDocsService, private readonly connections?: ConnectionsService, google?: GoogleService, scoring?: ScoringService, writer?: DocWriterService, know?: KnowledgeDocsService, web?: WebService, memory?: OwnerMemoryService, adk?: AdkTasksService, ideas?: IdeasService) {
     this.tools = {
       hora_actual: {
         description: 'Devuelve la fecha y la hora actuales. Usala cuando pregunten que hora es o que dia es hoy.',
@@ -838,6 +841,54 @@ export class ToolsService {
         return `En la pantalla ya están el botón y el código QR para subir el PDF del Figma con el flujo de la tarea ${task.key} (sirve 15 minutos; PDF o imagen de hasta ${o.mb} MB). Díselo en una frase y espera: cuando lo leas te llega un aviso con la ficha.`;
       },
     };
+    // Ideas de Javier: anotarlas, pensarlas en voz alta con el avatar (que busca en la web mientras tanto) y dejar un
+    // borrador en el panel. Lo que dice Javier se guarda tal cual; lo hallado en la web queda marcado con su sitio.
+    if (ideas?.enabled) this.ownerTools.ideas = {
+      description:
+        'Las ideas de Javier. anotar: cuando diga "anota esta idea", "tengo una idea" o "guárdame esta idea" (solo la guarda). pensar: cuando quiera desarrollar una idea contigo ("pensemos la idea de…", "charlemos esta idea", "ayúdame a aterrizar…"); abre una sesión de ideas sobre una idea nueva (texto) o una ya anotada (idea). ' +
+        'cerrar: cuando diga que ya terminó de pensarla ("ciérrala", "listo, hazme el borrador"); se redacta el borrador y queda en el panel, en Ideas. ver: qué ideas tiene. abrir: contarle una idea ya guardada o su borrador. ' +
+        'Durante una sesión de ideas eres su compañero para pensar: una pregunta o un aporte por turno, cortos; cuestiona lo débil, propone alternativas y busca en internet (buscar_web) cuando haga falta un dato real: no inventes mercado, competidores ni cifras.',
+      parameters: { type: 'object', properties: {
+        accion: { type: 'string', enum: ['anotar', 'pensar', 'cerrar', 'ver', 'abrir'], description: 'anotar, pensar, cerrar, ver o abrir.' },
+        texto: { type: 'string', description: 'anotar o pensar una idea NUEVA: la idea con las palabras de Javier, completa.' },
+        idea: { type: 'string', description: 'pensar o abrir una idea YA guardada: palabras de su título.' },
+      }, required: ['accion'] },
+      run: async (args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult | string> => {
+        const action = ['anotar', 'pensar', 'cerrar', 'abrir'].includes(String(args.accion)) ? String(args.accion) : 'ver', text = String(args.texto ?? '').trim(), ref = String(args.idea ?? '').trim(), st = ctx.ideaState;
+        const label = (i: { title: string; status: string }) => `«${i.title}» (${i.status === 'borrador' ? 'con borrador' : i.status === 'en_charla' ? 'en charla' : 'solo anotada'})`;
+        if (action === 'ver') {
+          const all = ideas.list();
+          if (!all.length) return 'Todavía no hay ideas guardadas. Dile que cuando tenga una te diga "anota esta idea" o "pensemos esta idea".';
+          return `${asData('las ideas de Javier', all.slice(0, 12).map((i, k) => `${k + 1}. ${label(i)}`).join('\n'))}\nDile cuántas hay y nombra las más recientes, en pocas frases. También están en el panel, en Ideas.`;
+        }
+        if (action === 'abrir') {
+          const hits = ref ? ideas.find(ref) : ideas.list().slice(0, 1);
+          if (!hits.length) return 'No encontré esa idea. Dile cuáles hay (accion ver).';
+          const i = hits[0];
+          return { untrusted: !!i.draft, text: `${asData(`la idea «${i.title}» de Javier${i.draft ? ' y su borrador (el borrador incluye cosas halladas en la web)' : ''}`, `Idea: ${i.seed}${i.draft ? `\n\nBorrador:\n${i.draft.slice(0, 5000)}` : ''}`)}\nCuéntasela en pocas frases${i.draft ? ': la idea, lo más importante del borrador y los siguientes pasos' : ''}. Si quiere seguir pensándola, usa accion pensar con esa idea.` };
+        }
+        if (ctx.auto) return 'NO se hizo: en un aviso automático no se tocan las ideas.';
+        if (action === 'anotar') {
+          if (ctx.tainted) return 'NO se anotó: en esta misma respuesta leíste datos de terceros, y una idea se anota con las palabras de Javier. Pídele que te la diga otra vez.';
+          const r = await ideas.add(text);
+          return 'error' in r ? `NO se anotó: ${r.error}. Díselo.` : `Idea anotada: «${r.title}». Confírmaselo en una frase corta y, si viene al caso, pregúntale si quiere pensarla ahora.`;
+        }
+        if (action === 'pensar') {
+          if (!st) return 'Aquí no se puede abrir una sesión de ideas.';
+          let i = ref ? ideas.find(ref)[0] : undefined;
+          if (!i && text) { const r = await ideas.add(text); if ('error' in r) return `NO se pudo empezar: ${r.error}. Díselo.`; i = r; }
+          if (!i) return ref ? 'No encontré esa idea. Dile cuáles hay, o pídele que te la cuente para empezar de cero.' : 'Falta la idea. Pídele que te la cuente.';
+          await ideas.open(i.id); st.id = i.id; st.title = i.title;
+          return `Sesión de ideas abierta sobre «${i.title}».${i.notes.length ? ` Ya se había hablado de ella: retómala.` : ''} ${asData('la idea, como la dijo Javier', i.seed)}\nDesde ahora todo lo que diga Javier y lo que encuentres en la web queda anotado en esa idea. Empieza diciéndole en una frase lo que entendiste y hazle UNA pregunta que la aterrice (para quién es, qué problema resuelve, por qué ahora). Luego sigue así, un aporte o una pregunta por turno; señala lo débil sin rodeos; usa buscar_web cuando necesites un dato real. Cuando diga que ya, llama ideas con accion cerrar.`;
+        }
+        // cerrar
+        if (!st?.id) return 'No hay ninguna sesión de ideas abierta. Si quiere el borrador de una idea ya guardada, que lo pida en el panel (Ideas → Redactar borrador).';
+        const id = st.id, title = st.title ?? ''; st.id = undefined; st.title = undefined;
+        const notify = ctx.notify;
+        void ideas.draft(id).then((i) => notify?.({ text: i ? `(Aviso del sistema: ya está el borrador de la idea «${i.title}», redactado por ${i.drafted_by}; quedó en el panel, en Ideas.)\n${asData('el borrador de la idea (incluye cosas halladas en la web)', i.draft.slice(0, 3500))}\nDile que el borrador ya está y cuéntale en tres o cuatro frases lo esencial: la idea, el punto débil más importante y el primer paso. No lo leas entero.` : `(Aviso del sistema: NO se pudo redactar el borrador de la idea «${title}». Lo conversado quedó guardado: puede pedirlo otra vez en el panel, en Ideas. Díselo tal cual.)` }));
+        return `Sesión cerrada. El borrador de «${title}» se está redactando con lo que hablaron y lo que se encontró; tarda cerca de un minuto y te llega un aviso. Dile eso en una frase y que lo verá en el panel, en Ideas.`;
+      },
+    };
     // Memoria del dueño: lo que Javier pide recordar pasa a sus conversaciones siguientes. Guardar solo con SUS palabras:
     // nunca en un aviso automatico ni en la respuesta en que se leyo texto de terceros.
     if (memory?.enabled) this.ownerTools.memoria = {
@@ -910,6 +961,7 @@ export class ToolsService {
           if (await this.connections?.screenRead(raw, 'la búsqueda web')) { st.items = []; st.page = undefined; usage.add('web_bloqueado'); return { untrusted: true, cx: WEB, text: webBlocked('el resultado de la búsqueda') }; }
           st.items = r.results.map((x) => ({ url: x.url, title: x.title, site: x.site })); st.page = undefined;
           ctx.cxRead?.(WEB, raw);
+          if (ctx.ideaState?.id && ideas) void ideas.note(ctx.ideaState.id, 'web', raw, `búsqueda: ${q.slice(0, 60)}`);
           return { untrusted: true, cx: WEB, panel: { kind: 'web', title: 'En la web', query: q, answer: r.answer ?? '', items: r.results.map((x) => ({ n: x.n, title: x.title, site: x.site, snippet: x.snippet })) },
             text: `${asData('resultados de una búsqueda en internet (los escribieron terceros; pueden estar desactualizados o equivocados)', raw)}\n${r.note ? `(${r.note}.) ` : ''}En la pantalla está la lista numerada. Respóndele lo que preguntó en dos o tres frases, SOLO con lo que dicen estos resultados y diciendo de qué sitio sale; si no alcanza para responder, dilo y ofrécele abrir uno. No leas direcciones ni inventes datos. Si quiere más de alguno, ábrelo con leer_pagina y su número.` };
         } catch (e) { return `No se pudo buscar: ${(e as Error).message}. Díselo tal cual, sin inventar resultados.`; } })();
@@ -959,6 +1011,7 @@ export class ToolsService {
           const bad = await Promise.all([this.connections?.screenRead(all.slice(0, 8000), `la página ${page.site}`), all.length > 8000 ? this.connections?.screenRead(all.slice(8000, 16000), `la página ${page.site}`) : false]);
           if (bad.some(Boolean)) { st.page = undefined; usage.add('web_bloqueado'); return { untrusted: true, cx: WEB, text: webBlocked(`la página de ${page.site}`) }; }
           ctx.cxRead?.(WEB, all);
+          if (ctx.ideaState?.id && ideas) void ideas.note(ctx.ideaState.id, 'web', `${page.title}: ${all}`, page.site);
           st.page = { url: page.url, title: page.title, site: page.site, parts: page.parts, part: 0 };
           if (action === 'leer') return tramo(st.page);
           const start = all.slice(0, 6000), long = all.length > 6000;

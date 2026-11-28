@@ -263,6 +263,8 @@ export class ConfigService {
   readonly imagesPerSession: number;
   /** «Mira esto»: el avatar ve por la camara cuando se lo piden (VISION=0 lo apaga) y cuantas veces por conversacion un visitante. */
   readonly vision: boolean;
+  /** Ideas del dueño: anotarlas, pensarlas con el avatar y dejar un borrador (IDEAS=0 lo apaga). */
+  readonly ideas: boolean;
   /** Tareas de agentes ADK en Plane (ADK_TAREAS=0 lo apaga): etiqueta que las marca, cada cuantos minutos se mira, proyectos (vacio = todos) y tope del PDF del flujo. */
   readonly adk: boolean;
   readonly adkLabel: string;
@@ -491,6 +493,7 @@ export class ConfigService {
     this.imageOpenAiQuality = ['low', 'medium', 'high'].includes(str('IMAGEN_OPENAI_CALIDAD').toLowerCase()) ? str('IMAGEN_OPENAI_CALIDAD').toLowerCase() : 'medium';
     this.imagesPerSession = int('IMAGES_PER_SESSION', 4, 0);
     this.vision = str('VISION', '1') !== '0';
+    this.ideas = str('IDEAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
     this.adk = str('ADK_TAREAS', '1') !== '0';
     this.adkLabel = str('ADK_ETIQUETA', 'adk').slice(0, 40) || 'adk';
     this.adkCheckMin = int('ADK_REVISAR_MIN', 10, 0);
@@ -616,7 +619,7 @@ ${readFileSync(costenoFile, 'utf8').trim()}` : '';
       Object.assign(this as any, {
         business: b, greeting: b.saludo, elevenVoiceId: b.voz || this.elevenVoiceId, costenoPrompt: '',
         ownerSecret: '', claudeToken: '', planeMcpUrl: '', youtubeApiKey: '', spotifyClientId: '', spotifyClientSecret: '', teslaClientId: '', teslaClientSecret: '',
-        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false,
+        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false, ideas: false,
         briefHour: -1, followupHour: -1, demoDocs: false, knowDocs: false, avatarCustom: false, vaultKey: '', callMode: 'rechazar', whatsappReplies: this.whatsappReplies === 'avatar' ? 'avatar' : 'off', n8nWebhookUrl: '', leadsWebhookUrl: '', visitorMemoryDays: 0, visitReports: false,
       });
     }

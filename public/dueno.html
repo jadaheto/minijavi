@@ -28,6 +28,7 @@
       <div class="groups" id="tabs" role="tablist" aria-orientation="vertical">
         <div class="group"><h2>Hoy</h2>
           <button role="tab" data-tab="resumen">Resumen</button>
+          <button role="tab" data-tab="ideas">Ideas <span class="count" data-count="ideas"></span></button>
           <button role="tab" data-tab="aprobaciones">Aprobaciones <span class="count" data-count="aprobaciones"></span></button>
         </div>
         <div class="group"><h2>Clientes</h2>
@@ -248,6 +249,17 @@
           <p class="muted" id="know-note">Los documentos que le has subido al avatar para que sepa más.</p>
           <p class="muted" id="know-msg" aria-live="polite"></p>
           <ul class="list" id="know-list"></ul>
+        </section>
+
+        <section data-view="ideas" class="card" hidden>
+          <h2>Ideas <small id="idea-count"></small></h2>
+          <p class="muted" id="idea-note">Tus ideas: las que anotas y las que piensas con el avatar.</p>
+          <form id="idea-form">
+            <textarea id="idea-text" rows="3" maxlength="2000" placeholder="Anota una idea…" aria-label="La idea" required></textarea>
+            <div class="row"><button type="submit" class="small primary">Anotar idea</button></div>
+          </form>
+          <p class="muted" id="idea-msg" aria-live="polite"></p>
+          <ul class="list" id="idea-list"></ul>
         </section>
 
         <section data-view="adk" class="card" hidden>
