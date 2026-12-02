@@ -90,7 +90,11 @@ void ui_clock_data(int64_t local_seconds, const char *date, const char *extra);
 // ---------- gestos de la cara (mind.c) ----------
 void mind_react(const char *name);
 void mind_raise_brows(void);
-void mind_tick(int dt_ms);                   // lo llama la pantalla ~25 veces por segundo
+void mind_tick(int dt_ms, int64_t local_s, bool visible); // lo llama la pantalla ~25 veces por segundo; hora local (0 = no se sabe) y si la cara grande esta a la vista
+// Animo de reposo (como una mascota): que se sabe, cuando la tocan y si la pantalla esta encendida.
+void mind_context(bool notice, bool down, bool lead, bool tired); // aviso sin abrir, servicio caido, interesado reciente, poca bateria
+void mind_touch(void);
+void mind_screen(bool on);
 void mouth_reset(void);
 void mouth_add(uint32_t ms, int frame);      // frame: numero de cuadro de la boca, o -1 = boca quieta
 int mouth_at(uint32_t ms);                   // -2 = aun no hay dato
@@ -121,6 +125,9 @@ void session_mic_pause(int ms);
 void notices_start(void);
 int notices_shown(int *ids, int max);   // los avisos que estan en pantalla
 void notices_seen(void);                // ya se vieron: se le avisa al servidor
+bool notices_unseen(void);              // llego un aviso y nadie lo toco (ya no esta en pantalla)
+void notices_forget(void);              // un toque sobre la cara: deja de estar atenta
+void notices_mood(bool *down, bool *lead); // lo que dijo el servidor con el reloj: servicio caido, interesado reciente
 void notices_approve(int id);           // aprobar la solicitud de ese aviso (lo hace la tarea de avisos y muestra el resultado)
 
 // ---------- bateria (power.c) ----------

@@ -3937,8 +3937,16 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     try {
       must((await cctl.clock(req()).then(() => 0, (e: any) => e.getStatus())) === 401, 'el reloj sin pase: 401');
       const c1: any = await cctl.clock(ok), c2: any = await cctl.clock(ok);
+      must(c1.animo && c1.animo.caido === false && c1.animo.interesado === false, `sin servicios ni interesados conectados, el ánimo va en calma: ${JSON.stringify(c1.animo)}`);
       must(Math.abs(c1.now - Date.now()) < 2000 && c1.offset === -300 && /^[A-ZÁÉÍÓÚ][a-záéíóú]+, \d+ de [a-z]+$/.test(c1.date) && c1.weather?.temp === 31 && c1.weather.desc.length <= 22 && c1.tesla?.level === 72 && c1.tesla.charging === true, `reloj: ${JSON.stringify(c1)}`);
       must(weatherCalls === 1 && reports === 1 && c2.tesla?.level === 72, `dos consultas seguidas no vuelven a preguntar al clima ni al carro (clima ${weatherCalls}, carro ${reports})`);
+      // Ánimo de la cara: servicio caído (solo los que ya se avisaron) e interesado de las últimas 3 horas; solo sí o no.
+      let since = ''; const sad: any = await new NoticesController(svc, owner, ncfg, P.approvals, undefined, { down: () => ['Deepgram'] } as any, { leadsSince: async (iso: string) => { since = iso; return [{ id: 1, name: 'Nombre Privado' }]; } } as any).clock(ok);
+      must(sad.animo.caido === true && sad.animo.interesado === true && JSON.stringify(sad.animo) === '{"caido":true,"interesado":true}' && Math.abs(Date.now() - 3 * 3_600_000 - Date.parse(since)) < 5000, `ánimo con servicio caído e interesado reciente: ${JSON.stringify(sad.animo)} desde ${since}`);
+      const calm: any = await new NoticesController(svc, owner, ncfg, P.approvals, undefined, { down: () => [] } as any, { leadsSince: async () => { throw new Error('base caída'); } } as any).clock(ok);
+      must(calm.animo.caido === false && calm.animo.interesado === false && calm.now > 0, 'si la base falla, el reloj responde igual y sin interesado');
+      { const { AlertsService } = await import('../ops/alerts.service'); const al = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any);
+        al.set('Uno', false, 'x'); must(al.down().length === 0, 'un tropiezo aislado no es un servicio caído'); al.set('Uno', false, 'x'); al.set('Uno', false, 'x'); must(al.down().join() === 'Uno', 'tres fallos seguidos: caído'); al.set('Uno', true); must(al.down().length === 0, 'al volver deja de contar'); }
       const off: any = await new NoticesController(svc, owner, Object.assign(Object.create(Object.getPrototypeOf(ncfg)), ncfg, { clockTeslaMinutes: 0 }), P.approvals, car as any).clock(ok);
       must(off.tesla === null && reports === 1, 'con RELOJ_TESLA_MIN=0 no se consulta el carro');
       svc.now = () => new Date('2026-11-24T23:00:00-05:00');
@@ -3989,8 +3997,8 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(m.lado === 466 && dims(m.base).join() === '466,466', 'la cara base no mide 466 x 466 (la pantalla de la placa)');
     // Los cuadros que pide public/js/cara2d.js: si falta uno, esa boca o ese gesto no se dibuja.
     const need: Record<string, string[]> = {
-      boca: ['reposo', ...'aeioupfd'.split('').flatMap((v) => [`${v}1`, `${v}2`]), 'sonrisa1', 'sonrisa2', 'triste'],
-      ojos: ['frente', 'medio', 'cerrados', 'izquierda', 'derecha', 'pensando'],
+      boca: ['reposo', ...'aeioupfd'.split('').flatMap((v) => [`${v}1`, `${v}2`]), 'sonrisa1', 'sonrisa2', 'triste', 'bostezo1', 'bostezo2'],
+      ojos: ['frente', 'medio', 'cerrados', 'izquierda', 'derecha', 'pensando', 'arriba', 'guino'],
       cejas: ['reposo', 'arriba1', 'arriba2', 'tristes', 'ceno'],
     };
     const code = readFileSync(resolve(__dirname, '../../public/js/cara2d.js'), 'utf8');
@@ -4003,12 +4011,110 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       must(c.cuadros[0] === frames[0], `el primer cuadro de ${layer} debe ser el de la cara base`);
       must(c.residuo <= 40, `la capa ${layer} deja ${c.residuo} de diferencia fuera de su recorte (se vería una costura)`);
     }
-    for (const f of [...code.matchAll(/'(reposo|sonrisa[12]|triste|o1|frente|medio|cerrados|izquierda|derecha|pensando|arriba[12]|tristes|ceno)'/g)].map((x) => x[1])) must(Object.values(need).some((l) => l.includes(f)), `cara2d.js usa un cuadro que no existe: ${f}`);
+    for (const f of [...code.matchAll(/'(reposo|sonrisa[12]|triste|[oup]1|bostezo[12]|frente|medio|cerrados|izquierda|derecha|pensando|arriba[12]?|guino|tristes|ceno)'/g)].map((x) => x[1])) must(Object.values(need).some((l) => l.includes(f)), `cara2d.js usa un cuadro que no existe: ${f}`);
     const L = Object.values(m.capas) as any[];
     for (let a = 0; a < L.length; a++) for (let b = a + 1; b < L.length; b++) must(!(L[a].x < L[b].x + L[b].w && L[b].x < L[a].x + L[a].w && L[a].y < L[b].y + L[b].h && L[b].y < L[a].y + L[a].h), `las capas ${L[a].archivo} y ${L[b].archivo} se pisan`);
     const bytes = L.reduce((n, c) => n + c.w * c.h * 2 * c.cuadros.length, 466 * 466 * 2); // RGB565, como lo guardará la placa
     must(bytes < 8 * 1024 * 1024, `la cara ocuparía ${Math.round(bytes / 1024)} KB en la placa`);
     return `${L.reduce((n, c) => n + c.cuadros.length, 0)} cuadros en 3 capas; ~${(bytes / 1048576).toFixed(1)} MB sin comprimir en la placa (tiene 32 MB)`;
+  });
+
+  await check('Javi de bolsillo: ánimo de reposo (hora, avisos, batería), acciones al azar, y la placa y la vista previa con las mismas listas', async () => {
+    const { pathToFileURL } = await import('node:url');
+    const src = (f: string) => readFileSync(resolve(__dirname, `../../${f}`), 'utf8');
+    const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const js = await load(pathToFileURL(resolve(__dirname, '../../public/js/cara2d.js')).href), jsSrc = src('public/js/cara2d.js'), c = src('placa/main/mind.c');
+    // 1. Las mismas listas en los dos lados: ánimos (en orden de prioridad), acciones con su duración y qué se permite en cada ánimo.
+    const cMoods = [.../static const char \*const MOODS\[\] = \{([^}]*)\}/.exec(c)![1].matchAll(/"([a-z]+)"/g)].map((m) => m[1]);
+    must(cMoods.join() === js.MOODS.join() && cMoods.length === 9, `ánimos distintos: placa ${cMoods.join()} · vista previa ${js.MOODS.join()}`);
+    const cActs = Object.fromEntries([.../\{ "([a-z]+)", ([\d.]+)f \}/g[Symbol.matchAll](/ACTIONS\[\] = \{(.*)\};/.exec(c)![1])].map((m) => [m[1], Number(m[2])]));
+    must(JSON.stringify(cActs) === JSON.stringify(js.ACTIONS), `acciones distintas: placa ${JSON.stringify(cActs)} · vista previa ${JSON.stringify(js.ACTIONS)}`);
+    must(Object.values(js.ACTIONS).every((d: any) => d > 0 && d <= 3) && Object.keys(js.ACTIONS).join() === 'guino,bostezo,fijo,tararear,lados', 'cinco acciones, ninguna de más de 3 segundos');
+    const cAllowed = Object.fromEntries([.../ALLOWED\[\] = \{([\s\S]*?)\n\};/.exec(c)![1].matchAll(/\{ "([a-z]+)", "([a-z,]+)" \}/g)].map((m) => [m[1], m[2].split(',')]));
+    must(JSON.stringify(cAllowed) === JSON.stringify(js.ALLOWED), `permisos distintos: placa ${JSON.stringify(cAllowed)} · vista previa ${JSON.stringify(js.ALLOWED)}`);
+    must(Object.keys(js.ALLOWED).every((m) => js.MOODS.includes(m)) && Object.values(js.ALLOWED).flat().every((a: any) => a in js.ACTIONS) && !js.ALLOWED.dormido && !js.ALLOWED.atento && !js.ALLOWED.buscando, 'permisos: solo ánimos y acciones que existen; dormido, atento y buscando no hacen acciones');
+    must(Number(/#define NAP_AFTER (\d+)/.exec(c)![1]) === js.NAP_AFTER && js.NAP_AFTER === 20 && Number(/#define ACT_EVERY_MIN (\d+)/.exec(c)![1]) === js.ACT_EVERY[0] && Number(/#define ACT_EVERY_MAX (\d+)/.exec(c)![1]) === js.ACT_EVERY[1] && js.ACT_EVERY.join() === '20,60', 'los tiempos (dormirse a los 20 s, acción cada 20 a 60 s) deben ser iguales');
+    // La prioridad se decide en el mismo orden en los dos (y es el orden de la lista).
+    const cOrder = [.../static int rest_mood[\s\S]*?\n\}/.exec(c)![0].matchAll(/return M_([A-Z]+)/g)].map((m) => m[1].toLowerCase());
+    const jOrder = [.../export function restMood[\s\S]*?\n\}/.exec(jsSrc)![0].matchAll(/return '([a-z]+)'/g)].map((m) => m[1]);
+    must(cOrder.join() === js.MOODS.join() && jOrder.join() === js.MOODS.join(), `la prioridad no sigue la lista: placa ${cOrder.join()} · vista previa ${jOrder.join()}`);
+    // Los mismos cuadros y las mismas reacciones en los dos, y todos existen en la cara (máximo 24 por capa).
+    const man = JSON.parse(src('public/bolsillo/cara.json')), mini = JSON.parse(src('public/bolsillo/mini/cara.json'));
+    const frames = new Set<string>(Object.values(man.capas).flatMap((l: any) => l.cuadros));
+    const cBody = c.slice(c.indexOf('// ---------- gestos')), jBody = jsSrc.slice(jsSrc.indexOf('export function createMind'));
+    const cWords = new Set([...cBody.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1])), jWords = new Set([...jBody.matchAll(/'([a-z0-9]+)'/g)].map((m) => m[1]));
+    const used = (w: Set<string>) => [...w].filter((x) => frames.has(x)).sort().join();
+    must(used(cWords) === used(jWords), `la placa y la vista previa no usan los mismos cuadros: ${used(cWords)} · ${used(jWords)}`);
+    for (const f of ['guino', 'arriba', 'bostezo1', 'bostezo2']) must(cWords.has(f) && frames.has(f), `falta el cuadro nuevo ${f}`);
+    const known = new Set([...js.MOODS, ...Object.keys(js.ACTIONS), 'idle', 'listening', 'thinking', 'speaking', 'away', 'fuera', 'reaccion']);
+    const reacts = (w: Set<string>) => [...w].filter((x) => !frames.has(x) && !known.has(x)).sort().join();
+    must(reacts(cWords) === reacts(jWords) && reacts(cWords) === 'alegria,celebracion,despedida,dinero,pena,pensativo,risa,sorpresa', `reacciones distintas: ${reacts(cWords)} · ${reacts(jWords)}`);
+    for (const m of [man, mini]) for (const [n, l] of Object.entries<any>(m.capas)) must(l.cuadros.length <= 24 && l.cuadros.join() === man.capas[n].cuadros.join(), `la capa ${n} pasa de 24 cuadros o la cara pequeña no trae los mismos`);
+    must(/mix: \['cerrados', 'frente'\]/.test(src('scripts/cara-2d.mjs')) && /el máximo es 24/.test(src('scripts/cara-2d.mjs')), 'el guiño se arma con dos cuadros del modelo y el generador respeta el máximo');
+
+    // 2. La prioridad, caso por caso.
+    const base = { hour: 15, nowifi: false, tired: false, down: false, notice: false, lead: false };
+    const mood = (over: object, untouched = 0) => js.restMood({ ...base, ...over }, untouched);
+    must(mood({}) === 'tranquilo' && mood({ hour: -1 }) === 'tranquilo' && mood({ hour: 7 }) === 'despertando' && mood({ hour: 9 }) === 'tranquilo' && mood({ hour: 23 }) === 'sonoliento' && mood({ hour: 2 }) === 'sonoliento' && mood({ hour: 6 }) === 'despertando' && mood({ hour: 21 }) === 'tranquilo', 'ánimo según la hora');
+    must(mood({ hour: 23 }, 19) === 'sonoliento' && mood({ hour: 23 }, 20) === 'dormido' && mood({ hour: 15 }, 500) === 'tranquilo' && mood({ hour: -1 }, 500) === 'tranquilo', 'solo se duerme de noche, a los 20 s sin tocarla (y nunca sin saber la hora)');
+    must(mood({ hour: 23, nowifi: true, tired: true, down: true, notice: true, lead: true }, 30) === 'dormido' && mood({ nowifi: true, tired: true, down: true, notice: true, lead: true }) === 'buscando' && mood({ tired: true, down: true, notice: true, lead: true }) === 'cansado' && mood({ down: true, notice: true, lead: true }) === 'preocupado' && mood({ notice: true, lead: true }) === 'atento' && mood({ lead: true, hour: 23 }) === 'contento' && mood({ lead: true }) === 'contento', 'si coinciden varios, gana el de más arriba en la lista');
+
+    // 3. El comportamiento (el archivo que usa la vista previa), a 25 cuadros por segundo.
+    const run = (mind: any, seconds: number, each?: (r: any, t: number) => void) => { let r: any; for (let i = 0; i < seconds * 25; i++) { r = mind.update(0.04, null); each?.(r, i / 25); } return r; };
+    const all = (list: any[], key: string) => [...new Set(list.map((r) => r.frames[key]))];
+    // De día: acciones cada 20 a 60 s, nunca la misma dos veces seguidas, cada una de 3 s o menos, solo con cuadros que existen.
+    { const mind = js.createMind(); mind.setContext({ ...base, visible: true }); const acts: { name: string; from: number; to: number }[] = []; const rs: any[] = [];
+      run(mind, 900, (r, t) => { rs.push(r); const last = acts[acts.length - 1]; if (r.act && (!last || last.to < t - 0.05 || last.name !== r.act)) acts.push({ name: r.act, from: t, to: t }); else if (r.act) last.to = t; });
+      must(acts.length >= 12 && acts.length <= 45, `en 15 minutos debe haber entre 15 y 45 acciones: ${acts.length}`);
+      must(acts.every((a, i) => !i || a.name !== acts[i - 1].name), `repitió una acción: ${acts.map((a) => a.name).join(' ')}`);
+      must(acts.every((a, i) => a.to - a.from <= 3 && (!i || (a.from - acts[i - 1].to >= 19.5 && a.from - acts[i - 1].to <= 60.5))), 'cada acción dura 3 s o menos y hay de 20 a 60 s entre una y otra');
+      must(new Set(acts.map((a) => a.name)).size === 5, `deben salir las cinco acciones: ${[...new Set(acts.map((a) => a.name))].join()}`);
+      must(rs.every((r) => r.mood === 'tranquilo' && Object.values(r.frames).every((f: any) => frames.has(f))), 'de día, tranquilo y con cuadros que existen');
+      must(all(rs, 'ojos').includes('guino') && all(rs, 'boca').includes('bostezo2') && all(rs, 'boca').includes('u1'), 'el guiño, el bostezo y el tarareo se ven'); }
+    // De noche: soñoliento, a los 20 s dormido con los ojos cerrados y algún sobresalto; ninguna acción dormido.
+    { const mind = js.createMind(); mind.setContext({ ...base, hour: 23, visible: true }); const a: any[] = [], b: any[] = [];
+      run(mind, 19, (r) => a.push(r)); run(mind, 100, (r) => b.push(r));
+      must(a.every((r) => r.mood === 'sonoliento') && all(a, 'ojos').includes('medio') && all(a, 'ojos').includes('cerrados') && !all(a, 'ojos').includes('izquierda'), `soñoliento: párpados a medias que se cierran (${all(a, 'ojos').join()})`);
+      const sleep = b.slice(30); must(sleep.every((r) => r.mood === 'dormido' && !r.act && r.frames.boca === 'reposo'), 'dormido: sin acciones');
+      const open = sleep.filter((r) => r.frames.ojos !== 'cerrados'); must(open.length > 0 && open.length < sleep.length * 0.06 && sleep.some((r) => r.frames.ojos === 'frente' && r.frames.cejas === 'arriba2'), `dormido: ojos cerrados con algún sobresalto (${open.length} de ${sleep.length} cuadros abiertos)`);
+      mind.touch(); must(run(mind, 0.04).mood === 'sonoliento', 'un toque lo despierta'); }
+    // Cada ánimo de contexto se ve en la cara.
+    const look = (over: object, seconds = 12) => { const mind = js.createMind(); mind.setContext({ ...base, visible: true, ...over }); const rs: any[] = []; run(mind, seconds, (r) => rs.push(r)); return rs; };
+    { const at = look({ notice: true }, 90); must(at.every((r) => r.mood === 'atento' && !r.act && r.frames.cejas === 'arriba1') && at.filter((r) => r.frames.ojos === 'arriba').length > at.length * 0.9, 'aviso sin abrir: cejas arriba, mira hacia arriba y no hace acciones');
+      const wf = look({ nowifi: true }, 90); must(wf.every((r) => r.mood === 'buscando' && !r.act && r.frames.cejas === 'tristes' && r.frames.ojos !== 'frente') && all(wf, 'ojos').includes('izquierda') && all(wf, 'ojos').includes('derecha'), 'sin Wi-Fi: busca a los lados con cejas tristes');
+      const dn = look({ down: true }); must(dn.every((r) => r.mood === 'preocupado' && r.frames.cejas === 'ceno'), 'servicio caído: ceño');
+      const ld = look({ lead: true }); must(ld.every((r) => r.mood === 'contento' && r.frames.boca === 'sonrisa2'), 'interesado reciente: sonrisa amplia');
+      const tr = look({ tired: true }, 200); must(tr.every((r) => r.mood === 'cansado' && ['', 'bostezo', 'lados'].includes(r.act)) && tr.filter((r) => !r.act).every((r) => ['medio', 'cerrados'].includes(r.frames.ojos)), 'poca batería: párpados a medias y solo bosteza o mira a los lados');
+      must(look({ visible: false }, 200).every((r) => !r.act), 'con la cara tapada (reloj o tarjeta) no empieza ninguna acción'); }
+    // El primer toque de la mañana: bostezo, una vez por día, y nunca fuera de 6 a 9.
+    { const mind = js.createMind(); mind.setContext({ ...base, hour: 7, day: 100, visible: true }); mind.touch();
+      must(run(mind, 0.04).act === 'bostezo' && run(mind, 1).frames.boca === 'bostezo2', 'primer toque de la mañana: bosteza');
+      mind.setState('listening'); const l = run(mind, 0.04); must(!l.act && l.mood === 'fuera' && l.frames.boca === 'sonrisa1' && l.frames.cejas === 'arriba1', 'al abrir la conversación el bostezo se corta: la escucha queda como siempre');
+      mind.setState('idle'); mind.touch(); must(!run(mind, 0.04).act, 'el mismo día no vuelve a bostezar por un toque');
+      mind.setContext({ day: 101 }); mind.touch(); must(run(mind, 0.04).act === 'bostezo', 'al día siguiente, otra vez');
+      const noon = js.createMind(); noon.setContext({ ...base, hour: 12, day: 100, visible: true }); noon.touch(); must(!run(noon, 0.04).act, 'a mediodía un toque no hace bostezar'); }
+    // Nunca interfiere fuera del reposo: ni ánimo ni acciones, y la boca que dicta el servidor manda.
+    for (const st of ['listening', 'thinking', 'speaking', 'away']) {
+      const mind = js.createMind(); mind.setContext({ ...base, hour: 23, nowifi: true, tired: true, down: true, notice: true, lead: true, visible: true }); mind.setState(st); mind.act('guino'); mind.skip(100);
+      const rs: any[] = []; for (let i = 0; i < 25 * 120; i++) rs.push(mind.update(0.04, null, st === 'speaking' ? 'a2' : undefined));
+      must(rs.every((r) => r.mood === 'fuera' && !r.act), `en «${st}» no hay ánimo de reposo ni acciones`);
+      must(!rs.some((r) => ['guino', 'arriba', 'bostezo1', 'bostezo2'].includes(r.frames.ojos) || ['bostezo1', 'bostezo2'].includes(r.frames.boca) || ['tristes', 'ceno'].includes(r.frames.cejas)), `en «${st}» no salen gestos del reposo`);
+      if (st === 'speaking') must(rs.every((r) => r.frames.boca === 'a2'), 'hablando, la boca es la que dicta el servidor');
+      if (st === 'away') must(rs.every((r) => r.frames.ojos === 'cerrados'), 'suspendido: ojos cerrados, como siempre');
+    }
+    { const mind = js.createMind(); mind.setContext({ ...base, down: true, visible: true }); mind.react('alegria'); const r = run(mind, 0.5); must(r.mood === 'reaccion' && r.frames.cejas === 'arriba1' && r.frames.boca === 'sonrisa2' && !r.act, 'una reacción manda sobre el ánimo'); }
+
+    // 4. El programa de la placa: solo capas, pantalla apagada sin animar, toque inmediato, reloj y apagado como antes.
+    const ui = src('placa/main/ui.c'), main = src('placa/main/main.c'), nc = src('placa/main/notices.c'), bj = src('public/js/bolsillo.js');
+    must(/resting = st == ST_IDLE \|\| st == ST_NOWIFI \|\| st == ST_CONNECTING/.test(c) && /if \(resting && !screen_on\) return;/.test(c) && /int mood = !resting \? M_FUERA : expr\[0\] \? M_REACCION : rest_mood\(/.test(c), 'placa: el ánimo solo en reposo y nada se anima con la pantalla apagada');
+    must(!/lv_obj_set_pos|lv_obj_align|lv_obj_invalidate/.test(c) && (cBody.match(/face_show\(/g) ?? []).length === 3, 'placa: el ánimo solo cambia las tres capas (no mueve ni redibuja la cara entera)');
+    must(/if \(st == ST_SPEAKING && audio_playing\(\)\) \{ int m = mouth_at\(audio_clock_ms\(\)\); if \(m >= 0\) mouth = m; \}\s+if \(mouth < 0\) \{/.test(c), 'placa: la boca que dicta el servidor va primero');
+    must(/mind_tick\(40, local_s, face_seen\)/.test(ui) && /face_seen = !tile_on && !clock_shown && !has_message/.test(ui), 'placa: las acciones solo con la cara grande a la vista');
+    must(/mind_screen\(percent > 0\)/.test(main) && /mind_touch\(\);/.test(main) && /if \(state == ST_IDLE\) \{ want_open = true; notices_forget\(\); \}/.test(main) && /mind_context\(notices_unseen\(\), down, lead, low_battery\)/.test(main) && /low_battery = pct >= 0 && pct < 20 && !charging/.test(main), 'placa: toque, pantalla, avisos y batería llegan al ánimo; el toque sigue abriendo la conversación de una');
+    must(/#define DIM_AFTER_S 45\b/.test(main) && /#define SLEEP_AFTER_S 300\b/.test(main) && /idle > SLEEP_AFTER_S && !on_power \? 0/.test(main), 'placa: el reloj a los 45 s y el apagado a los 5 min siguen igual');
+    must(/"animo"/.test(nc) && /"caido"/.test(nc) && /"interesado"/.test(nc) && /unseen = true/.test(nc) && /\|\| !clock_at\)/.test(nc), 'placa: lee el ánimo del servidor, recuerda el aviso sin abrir y pide la hora la primera vez');
+    must(/mind\.setContext\(restContext\(\)\)/.test(bj) && /mind\.touch\(\)/.test(bj) && /d\.animo/.test(bj) && /ctx: \{ hour: 23 \}/.test(bj) && /notice: true \}/.test(bj) && /act: 'bostezo'/.test(bj), 'la vista previa usa el mismo ánimo y su demostración lo muestra (noche, aviso, acción)');
+    return `9 ánimos, 5 acciones y sus permisos iguales en mind.c y cara2d.js; prioridad, sueño a los 20 s con sobresalto, bostezo del primer toque, sin repetir acción y nada fuera del reposo`;
   });
 
   await check('Javi de bolsillo: el paquete de la cara para la placa (cara.bin) coincide con la cara 2D', async () => {

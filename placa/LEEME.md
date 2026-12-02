@@ -33,6 +33,8 @@ Para volver a los ajustes: deja el dedo 3 segundos en la pantalla, o enciéndela
 | En la pantalla | Qué pasa |
 |---|---|
 | Cara tranquila, sin anillo | En reposo. **Un toque abre la conversación.** |
+| La cara cambia sola en reposo | Tiene ánimo, como una mascota. Gana el primero que se cumpla: **dormido** (de 10 p. m. a 6 a. m., a los 20 s sin tocarla: ojos cerrados y algún sobresalto) · **buscando** (sin Wi-Fi: mira a los lados, cejas tristes) · **cansado** (batería de la placa bajo 20 % y sin cargar: párpados a medias) · **preocupado** (un servicio caído: ceño) · **atento** (un aviso que nadie tocó: cejas arriba, mira hacia arriba; se le quita al tocarla) · **contento** (interesado nuevo en las últimas 3 horas: sonrisa amplia) · **soñoliento** (de 10 p. m. a 6 a. m.: se le cierran los ojos) · **despertando** (de 6 a 9 a. m.: bosteza con el primer toque del día) · **tranquilo**. Un toque abre la conversación igual, aunque esté dormido. |
+| Guiño, bostezo, sonrisa fija, tarareo o mirada a los lados | Acciones al azar cada 20 a 60 s, solo en reposo y con la cara a la vista; duran menos de 3 s y no repite la misma dos veces seguidas. Dormido, atento y buscando no las hace; cansado y soñoliento solo bostezan o miran a los lados. |
 | Anillo verde | Te oye (manos libres). |
 | Anillo ámbar | Prepara la respuesta. |
 | Anillo azul | Está hablando. **Un toque lo corta.** |
@@ -57,7 +59,7 @@ Por eso se le corta con un toque y no con la voz.
 | `main/main.c` | Arranque y estados (reposo, conectando, oyendo, pensando, hablando, suspendido). |
 | `main/session.c` | Conversación con el servidor por WebSocket seguro. |
 | `main/audio.c` | Parlante y micrófonos, a 16 kHz como el ejemplo del fabricante. |
-| `main/face.c`, `main/mind.c`, `main/ui.c` | La cara (grande y pequeña), sus gestos, la pantalla y las tarjetas de datos. |
+| `main/face.c`, `main/mind.c`, `main/ui.c` | La cara (grande y pequeña), sus gestos y su ánimo de reposo (las mismas listas que `public/js/cara2d.js`), la pantalla y las tarjetas de datos. |
 | `main/letra/` | Letra Montserrat (licencia OFL), para que salgan las tildes. |
 | `main/portal.c`, `main/config.c`, `main/net.c` | Página de ajustes, lo guardado y el Wi-Fi. |
 | `main/notices.c` | Avisos que llegan solos: enchufada espera el aviso al instante; con batería pregunta cada 5 minutos. |
@@ -80,5 +82,6 @@ este repositorio ni salen en el registro.
 - La tarjeta de música: que la carátula llegue y se vea, y que los toques caigan donde deben (si la pantalla táctil sale volteada, « y » quedarían al revés).
 - El toque largo, el botón BOOT (se asumió el pin 0) y la lectura de la batería.
 - Aprobar con el dedo (que no se confunda con el toque largo de 3 s de los ajustes), el reloj de reposo (brillo, que la hora no se atrase, que se corra cada minuto) y cómo se leen las listas de tres renglones.
+- El ánimo de reposo: que los gestos nuevos (guiño, bostezo, mirada arriba) se vean bien en la pantalla redonda (el bostezo abre la boca hasta el borde de abajo), que cambiar solo las tres capas no parpadee, que la hora llegue a tiempo para el ánimo de noche, que con batería baja se vea cansado (depende de la lectura de la batería) y que el toque abra la conversación de una estando dormido o en medio de una acción. De noche la cara solo se ve 45 s antes del reloj: por eso se duerme a los 20 s.
 - La página de ajustes desde un celular real y la conexión segura al servidor.
 - Cuánto dura la batería.

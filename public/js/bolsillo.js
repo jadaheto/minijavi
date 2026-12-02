@@ -61,7 +61,7 @@ function tickTiles(now) {
   if (holding) return; // con el dedo puesto, la tarjeta no cambia ni se va
   if (tiles.list.length > 1 && now >= tiles.next) { tiles.index = (tiles.index + 1) % tiles.list.length; tiles.next = now + stepOf(tiles.list[tiles.index]); drawTile(); }
   if (mind.state === 'speaking') tiles.until = 0; // mientras habla, se queda
-  else { tiles.until ||= now + Math.max(tiles.seconds * 1000, tiles.list.slice(tiles.index).reduce((a, t) => a + stepOf(t), 0)); if (now >= tiles.until) hideTiles(); } // un aviso que nadie tocó NO queda como visto: sigue pendiente en el panel y en Telegram
+  else { tiles.until ||= now + Math.max(tiles.seconds * 1000, tiles.list.slice(tiles.index).reduce((a, t) => a + stepOf(t), 0)); if (now >= tiles.until) { if (!live && !demo && tiles.list.some((t) => t.kind === 'notice' && t.id)) unseen = true; hideTiles(); } } // se fue sola: la cara queda atenta // un aviso que nadie tocó NO queda como visto: sigue pendiente en el panel y en Telegram
 }
 
 function setState(s) { mind.setState(s); $('screen').dataset.state = s; $('status').textContent = TEXT[s]; }
@@ -114,6 +114,8 @@ function shutdown(message) {
 // Con el pase puesto, la página hace lo mismo que la placa enchufada: deja una petición esperando y el aviso llega al
 // instante. Suena un tono corto y sale la tarjeta; tocarla abre la conversación para que el avatar lo cuente.
 let lastNotice = 0, polling = '', pendingNotice = null;
+let unseen = false; // llegó un aviso y nadie lo tocó: la cara queda atenta (cejas arriba, mira hacia donde salió)
+let animo = { caido: false, interesado: false }; // del reloj de reposo: servicio caído, interesado reciente
 function chime() {
   try {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
@@ -143,7 +145,7 @@ function noticeTouch(ev) {
   const t = tiles && tiles.list[tiles.index]; if (!t || t.kind !== 'notice') return false;
   const ids = tiles.list.filter((x) => x.kind === 'notice' && x.id).map((x) => x.id);
   const box = $('screen').getBoundingClientRect(), y = ev ? ((ev.clientY - box.top) / box.height) * 466 : 0;
-  hideTiles();
+  hideTiles(); unseen = false;
   if (y >= 270 || demo) { markSeen(ids); if (demo) $('said').textContent = y >= 270 ? 'Aviso quitado.' : 'Aquí se abriría la conversación y el avatar te lo cuenta.'; return true; }
   pendingNotice = ids; return false; // sigue a begin(): abre la conversación con esos avisos
 }
@@ -189,9 +191,25 @@ async function tickClock(now) {
   if (demo || live || tiles || !pase.startsWith('mjb.') || now - idleAt < 45000 || now - clockAsked < 20000) return;
   askClock();
 }
-async function askClock() {
-  clockAsked = performance.now();
-  try { const r = await fetch('api/placa/reposo', { headers: { Authorization: `Bearer ${$('pase').value.trim()}` }, cache: 'no-store' }); if (r.ok && !live && !tiles) showClock(await r.json()); } catch { /* sin red: sigue la cara */ }
+async function askClock(show = true) {
+  if (show) clockAsked = performance.now();
+  try {
+    const r = await fetch('api/placa/reposo', { headers: { Authorization: `Bearer ${$('pase').value.trim()}` }, cache: 'no-store' }); if (!r.ok) return;
+    const d = await r.json(); if (d.animo) animo = { caido: !!d.animo.caido, interesado: !!d.animo.interesado };
+    if (show && !live && !tiles) showClock(d);
+  } catch { /* sin red: sigue la cara */ }
+}
+
+// ---------- ánimo de reposo ----------
+// Lo mismo que sabe la placa: la hora (aquí, la de este computador), si hay un aviso sin abrir, y lo que dijo el servidor
+// con el reloj (servicio caído, interesado reciente). La batería y el Wi-Fi solo se ven en la demostración.
+let forced = null; // para pruebas: un contexto puesto a mano
+function restContext() {
+  const calm = { hour: 12, day: 0, nowifi: false, tired: false, down: false, notice: false, lead: false, visible: !tiles && !clock };
+  if (demo) return { ...calm, ...demo.ctx };
+  if (forced) return { ...calm, ...forced };
+  const n = new Date();
+  return { ...calm, hour: n.getHours(), day: Math.floor((n.getTime() - n.getTimezoneOffset() * 60000) / 86400000), notice: unseen, down: animo.caido, lead: animo.interesado };
 }
 
 /** Toque sobre la tarjeta de música: la carátula pausa o sigue, « y » cambian de canción. Devuelve si lo atendió. */
@@ -207,12 +225,13 @@ function musicTouch(ev) {
 
 async function begin(ev) {
   if (skipClick) { skipClick = false; return; } // ese toque fue el dedo sostenido que aprobó
-  idleAt = performance.now();
+  idleAt = performance.now(); mind.touch();
   if (clock) { hideClock(); if (demo) return; }
   if (tiles && musicTouch(ev)) return;
   if (tiles && noticeTouch(ev)) return;
   if (tiles) { hideTiles(); return; } // con una tarjeta en pantalla, el toque la quita
   if (demo) { demo = null; lips.reset(); }
+  unseen = false; // ya la tocó: deja de estar atenta (el aviso sigue pendiente en el panel)
   if (live && gadget && mind.state === 'speaking') { stopSpeech(); socket?.send({ type: 'stop' }); setState(rest()); return; } // como en la placa: un toque lo corta
   if (live) { if (suspended) socket?.send({ type: 'wake' }); return; }
   try {
@@ -248,7 +267,15 @@ const DEMO = [
   { at: 90.6, react: 'pena', said: 'Reacción: pena' },
   { at: 93.8, react: 'pensativo', said: 'Reacción: pensativo' },
   { at: 97, state: 'away', said: 'Suspendido' },
-  { at: 101, state: 'idle', said: '' },
+  // Ánimo de reposo: la cara cambia con la hora y con lo que pasa, y cada tanto hace algo pequeño.
+  { at: 101, state: 'idle', ctx: { hour: 23 }, said: 'De noche (10 p. m. a 6 a. m.): soñoliento. Se le cierran los ojos y se despabila.' },
+  { at: 111, skip: 20, said: 'A los 20 s sin tocarla se queda dormido; de vez en cuando se sobresalta.' },
+  { at: 127, ctx: { hour: 15, notice: true }, said: 'Aviso que nadie abrió: cejas arriba y mira hacia donde salió la tarjeta.' },
+  { at: 133, ctx: { hour: 15 }, act: 'bostezo', said: 'De día, cada 20 a 60 s hace algo al azar: un bostezo…' },
+  { at: 136.5, act: 'guino', said: '…un guiño…' },
+  { at: 138.5, act: 'tararear', said: '…o tararea (sin sonido).' },
+  { at: 142.5, ctx: { hour: 15, nowifi: true }, said: 'Sin Wi-Fi: lo busca a un lado y al otro.' },
+  { at: 148, ctx: {}, said: '' },
 ];
 // Música de EJEMPLO para la demostración: canciones inventadas y carátulas dibujadas aquí (no son de ningún disco).
 const DEMO_SONGS = [['Tarde en la sabana', 'Los de Ejemplo', '#c2410c', '#fbbf24'], ['Brisa del río', 'Conjunto Demo', '#0e7490', '#a7f3d0'], ['Noche de porro', 'La Banda Prueba', '#6d28d9', '#f9a8d4']];
@@ -267,13 +294,16 @@ function demoMusic(cmd) {
 function startDemo() {
   hideClock();
   if (live) { socket?.close(); shutdown(''); }
-  hideTiles(); demo = { t: 0, step: 0, speakAt: -1 }; lips.reset(); $('said').textContent = '';
+  hideTiles(); demo = { t: 0, step: 0, speakAt: -1, ctx: {} }; lips.reset(); $('said').textContent = '';
 }
 function runDemo(dt) {
   demo.t += dt;
   while (demo.step < DEMO.length && DEMO[demo.step].at <= demo.t) {
     const s = DEMO[demo.step++];
     if (s.state) setState(s.state);
+    if (s.ctx) demo.ctx = s.ctx;
+    if (s.skip) mind.skip(s.skip);
+    if (s.act) mind.act(s.act);
     if (s.react) mind.react(s.react);
     if (s.tiles) showTiles(s.tiles, 6);
     if (s.notice) { showTiles(s.notice, 12); chime(); }
@@ -298,7 +328,7 @@ $('device').addEventListener('pointerdown', holdStart);
 for (const e of ['pointerup', 'pointerleave', 'pointercancel']) $('device').addEventListener(e, holdEnd);
 $('demo').addEventListener('click', startDemo);
 // Al pegar el pase empiezan a llegar los avisos, como en la placa.
-$('pase').addEventListener('change', () => { const p = $('pase').value.trim(); if (p.startsWith('mjb.')) pollNotices(p); else polling = ''; });
+$('pase').addEventListener('change', () => { const p = $('pase').value.trim(); if (p.startsWith('mjb.')) { pollNotices(p); askClock(false); } else polling = ''; }); // la primera vez también pide el ánimo, como la placa
 $('real').addEventListener('click', () => { const on = $('device').classList.toggle('real'); $('real').setAttribute('aria-pressed', String(on)); });
 
 let last = performance.now(), shown = null;
@@ -317,6 +347,7 @@ function frame(now) {
     const ms = t * 1000; while (keyAt < keys.length && keys[keyAt][0] <= ms) keyAt++;
     given = mind.state === 'speaking' && keyAt > 0 ? keys[keyAt - 1][1] : '-';
   }
+  mind.setContext(restContext());
   shown = mind.update(dt, lips.update(mind.state === 'speaking' ? t : -1, dt), given);
   if (tiles) mini.draw(shown.frames, 0, 0); else face.draw(shown.frames, shown.dx, shown.dy);
   tickTiles(now); tickClock(now);
@@ -325,4 +356,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 if (new URLSearchParams(location.search).get('demo') === '1') startDemo();
 // Para pruebas: poner un cuadro a mano o leer lo que se está mostrando.
-window.__bolsillo = { clock: showClock, get clockOn() { return !!clock; }, holdStart, holdEnd, tiles: showTiles, get tile() { return tiles && tiles.list[tiles.index]; }, get shown() { return shown; }, get state() { return mind.state; }, react: (n) => mind.react(n), state_: setState, demo: startDemo, message: onMessage, draw: (frames) => face.draw(frames, 0, 0) };
+window.__bolsillo = { context: (c) => { forced = c; }, skip: (n) => mind.skip(n), act: (n) => mind.act(n), touch: () => mind.touch(), clock: showClock, get clockOn() { return !!clock; }, holdStart, holdEnd, tiles: showTiles, get tile() { return tiles && tiles.list[tiles.index]; }, get shown() { return shown; }, get state() { return mind.state; }, react: (n) => mind.react(n), state_: setState, demo: startDemo, message: onMessage, draw: (frames) => face.draw(frames, 0, 0) };

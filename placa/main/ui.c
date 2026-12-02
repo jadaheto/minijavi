@@ -164,8 +164,11 @@ static void tick(lv_timer_t *t)
             lv_obj_align(clock_box, LV_ALIGN_CENTER, SX[m % 5], SY[m % 5]); // se corre cada minuto: la pantalla AMOLED se marca si algo queda fijo
         }
     }
+    // Para el animo de reposo: la hora local (si ya llego) y si la cara grande esta a la vista.
+    int64_t local_s = clock_base ? clock_base + (now - clock_base_us) / 1000000LL : 0;
+    bool face_seen = !tile_on && !clock_shown && !has_message;
     xSemaphoreGive(lock);
-    if (!has_message) mind_tick(40);
+    if (!has_message) mind_tick(40, local_s, face_seen);
 }
 
 static void on_touch(lv_event_t *e)

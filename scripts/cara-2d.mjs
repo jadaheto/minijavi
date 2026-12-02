@@ -28,7 +28,12 @@ const CHROME = process.env.CHROME_BIN || '/Applications/Google Chrome.app/Conten
 const STRENGTH = { viseme_aa: 0.85, viseme_E: 0.7, viseme_I: 0.6, viseme_O: 0.75, viseme_U: 0.7, viseme_PP: 0.9, viseme_FF: 0.8, viseme_DD: 0.45 };
 const SHORT = { viseme_aa: 'a', viseme_E: 'e', viseme_I: 'i', viseme_O: 'o', viseme_U: 'u', viseme_PP: 'p', viseme_FF: 'f', viseme_DD: 'd' };
 
-/** Capas y cuadros. Cada cuadro: morphs del modelo y, en los ojos, hacia dónde miran (radianes, como en el visor). */
+/**
+ * Capas y cuadros (máximo 24 por capa: es lo que guarda la placa). Cada cuadro: morphs del modelo y, en los ojos, hacia
+ * dónde miran (radianes, como en el visor). `mix: [a, b]` arma un cuadro con la mitad izquierda de la imagen del cuadro
+ * `a` y la derecha del `b`: así sale el guiño, porque el modelo solo tiene un `eyeBlink` que cierra los dos ojos.
+ * El bostezo tampoco es un morph propio: es la «a» y la «o» juntas, más abiertas que al hablar.
+ */
 const LAYERS = {
   cejas: [
     { name: 'reposo', morphs: {} },
@@ -44,6 +49,8 @@ const LAYERS = {
     { name: 'izquierda', morphs: {}, gaze: [0, -0.22] },
     { name: 'derecha', morphs: {}, gaze: [0, 0.22] },
     { name: 'pensando', morphs: {}, gaze: [-0.18, 0.22] },
+    { name: 'arriba', morphs: {}, gaze: [-0.2, 0] }, // hacia donde sale la tarjeta de un aviso
+    { name: 'guino', morphs: {}, mix: ['cerrados', 'frente'] },
   ],
   boca: [
     { name: 'reposo', morphs: {} },
@@ -54,6 +61,8 @@ const LAYERS = {
     { name: 'sonrisa1', morphs: { mouthSmile: 0.25 } },
     { name: 'sonrisa2', morphs: { mouthSmile: 1 } },
     { name: 'triste', morphs: { mouthSad: 1 } },
+    { name: 'bostezo1', morphs: { viseme_aa: 0.5, viseme_O: 0.35 } },
+    { name: 'bostezo2', morphs: { viseme_aa: 1, viseme_O: 0.6 } },
   ],
 };
 
@@ -147,9 +156,16 @@ try {
   for (const [layer, frames] of Object.entries(LAYERS)) {
     const missing = frames.flatMap((f) => Object.keys(f.morphs)).filter((m) => !have.includes(m));
     if (missing.length) throw new Error(`al modelo le faltan formas para la capa ${layer}: ${[...new Set(missing)].join(', ')}`);
+    if (frames.length > 24) throw new Error(`la capa ${layer} tiene ${frames.length} cuadros: el máximo es 24`);
     const shots = []; let x0 = SIDE, x1 = -1, y0 = SIDE, y1 = -1;
     for (const f of frames) {
-      const png = await shot(f); shots.push(png);
+      let png;
+      if (f.mix) { // mitad izquierda de un cuadro y derecha de otro (la cara queda centrada en la imagen)
+        const [a, b] = f.mix.map((n) => shots[frames.findIndex((x) => x.name === n)]);
+        if (!a || !b) throw new Error(`el cuadro ${f.name} mezcla cuadros que van después de él o no existen`);
+        png = new PNG({ width: SIDE, height: SIDE }); b.data.copy(png.data); PNG.bitblt(a, png, 0, 0, SIDE >> 1, SIDE, 0, 0);
+      } else png = await shot(f);
+      shots.push(png);
       for (let i = 0; i < SIDE * SIDE; i++) {
         const p = i * 4; let d = 0;
         for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(png.data[p + c] - neutral.data[p + c]));

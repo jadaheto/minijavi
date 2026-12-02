@@ -23,6 +23,8 @@ static const char *TAG = "avisos";
 static int last_id;
 static int shown_ids[TILE_MAX], shown_count;
 static volatile bool seen_pending;
+static volatile bool unseen;         // llego un aviso y nadie lo ha tocado
+static volatile bool mood_down, mood_lead; // del reloj de reposo: servicio caido, interesado reciente
 static int seen_ids[TILE_MAX], seen_count;
 static char body[BODY_MAX]; static int body_len;
 static volatile int approve_id;      // solicitud que Javier aprobo dejando el dedo: la envia la tarea
@@ -105,7 +107,7 @@ static void show(const cJSON *list, int seconds)
         shown_ids[n] = tiles[n].notice; n++;
     }
     if (!n || app_state() != ST_IDLE) return; // justo se abrio una conversacion: quedan pendientes en el servidor
-    shown_count = n;
+    shown_count = n; unseen = true;
     ui_tiles(tiles, n, seconds);
     app_post(EV_NOTICE);
     chime();
@@ -114,9 +116,13 @@ static void show(const cJSON *list, int seconds)
 int notices_shown(int *ids, int max) { int n = shown_count < max ? shown_count : max; memcpy(ids, shown_ids, sizeof(int) * (size_t)n); return n; }
 
 /** Javier quito los avisos de la pantalla (o el avatar ya se los conto): se le dice al servidor en la siguiente vuelta. */
-void notices_seen(void) { seen_count = shown_count; memcpy(seen_ids, shown_ids, sizeof(seen_ids)); shown_count = 0; seen_pending = true; }
+void notices_seen(void) { unseen = false; seen_count = shown_count; memcpy(seen_ids, shown_ids, sizeof(seen_ids)); shown_count = 0; seen_pending = true; }
 
 void notices_approve(int id) { approve_id = id; }
+
+bool notices_unseen(void) { return unseen && !ui_tile_active(); }
+void notices_forget(void) { unseen = false; } // Javier ya la toco: la cara deja de estar atenta (el aviso sigue pendiente en el servidor)
+void notices_mood(bool *down, bool *lead) { *down = mood_down; *lead = mood_lead; }
 
 /** Aprueba la solicitud de un aviso y muestra lo que respondio el servidor (aprobada, o por que no). */
 static void approve(int id)
@@ -130,7 +136,7 @@ static void approve(int id)
     else { memset(&out, 0, sizeof(out)); out.ring = -1; out.tone = 2; out.notice = id; strlcpy(out.title, "No se aprobó", sizeof(out.title)); strlcpy(out.big, "No", sizeof(out.big)); strlcpy(out.lines, status == 404 ? "Ese aviso no se aprueba aquí" : status < 0 ? "Sin conexión" : "El servidor no respondió bien", sizeof(out.lines)); }
     out.hold = false;
     cJSON_Delete(m);
-    shown_ids[0] = out.notice; shown_count = 1;
+    shown_ids[0] = out.notice; shown_count = 1; unseen = false; // el resultado de aprobar no es un aviso pendiente
     ui_tiles(&out, 1, cJSON_IsNumber(sec) ? sec->valueint : 12);
     chime();
 }
@@ -143,6 +149,8 @@ static void clock_refresh(void)
     if (!api_url(url, sizeof(url), "reposo") || request(url, NULL, 12000) != 200) return;
     cJSON *m = cJSON_Parse(body);
     const cJSON *now = cJSON_GetObjectItem(m, "now"), *off = cJSON_GetObjectItem(m, "offset"), *w = cJSON_GetObjectItem(m, "weather"), *car = cJSON_GetObjectItem(m, "tesla");
+    const cJSON *mood = cJSON_GetObjectItem(m, "animo"); // para el animo de la cara en reposo
+    if (cJSON_IsObject(mood)) { mood_down = cJSON_IsTrue(cJSON_GetObjectItem(mood, "caido")); mood_lead = cJSON_IsTrue(cJSON_GetObjectItem(mood, "interesado")); }
     if (cJSON_IsNumber(now)) {
         const cJSON *temp = cJSON_GetObjectItem(w, "temp"), *level = cJSON_GetObjectItem(car, "level");
         const char *desc = cJSON_GetStringValue(cJSON_GetObjectItem(w, "desc"));
@@ -171,7 +179,8 @@ static void task(void *arg)
         if (app_state() != ST_IDLE || ui_tile_active()) { idle_s = 0; continue; } // en conversacion o con algo en pantalla: despues
         bool charging = false; power_battery_percent(&charging);
         // Reloj: se pide cuando va a verse (o, enchufada, cada 15 min para tenerlo al dia); con bateria y pantalla apagada, no.
-        if ((ui_clock_wanted() || charging) && (!clock_at || esp_timer_get_time() - clock_at > CLOCK_EVERY_US)) clock_refresh();
+        // La primera vez se pide siempre: de ahi sale la hora para el animo de la cara.
+        if ((ui_clock_wanted() || charging || !clock_at) && (!clock_at || esp_timer_get_time() - clock_at > CLOCK_EVERY_US)) clock_refresh();
         if (!charging && ++idle_s < BATTERY_EVERY_S) continue;
         idle_s = 0;
         snprintf(post, sizeof(post), "avisos?desde=%d&espera=%d", last_id, charging ? 25 : 0);

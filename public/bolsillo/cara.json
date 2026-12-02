@@ -31,7 +31,9 @@
         "cerrados",
         "izquierda",
         "derecha",
-        "pensando"
+        "pensando",
+        "arriba",
+        "guino"
       ]
     },
     "boca": {
@@ -61,7 +63,9 @@
         "d2",
         "sonrisa1",
         "sonrisa2",
-        "triste"
+        "triste",
+        "bostezo1",
+        "bostezo2"
       ]
     }
   }

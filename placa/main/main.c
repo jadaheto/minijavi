@@ -4,7 +4,7 @@
 //   - Un toque abre la conversacion; desde ahi oye con manos libres hasta que el servidor la cierra por inactividad.
 //   - Mientras el avatar habla el microfono no se envia (aun no hay cancelacion de eco): se le corta con un toque.
 //   - Dejar el dedo 3 s (o tener oprimido BOOT al encender) abre la pagina de ajustes.
-//   - En reposo muestra un reloj tenue (hora, clima, carro); enchufada se queda asi, con bateria se apaga a los 5 min.
+//   - En reposo la cara tiene animo (hora, avisos, bateria) y hace gestos al azar; a los 45 s muestra un reloj tenue (hora, clima, carro); enchufada se queda asi, con bateria se apaga a los 5 min.
 //   - Sobre el aviso de una solicitud por aprobar, dejar el dedo 2 s la aprueba.
 #include <stdio.h>
 #include <string.h>
@@ -30,12 +30,13 @@ static volatile app_state_t state = ST_BOOT;
 static int64_t idle_since;
 static int brightness = 100;
 static bool on_power;               // enchufada (cargando): el reloj de reposo no se apaga
+static bool low_battery;            // menos de 20 % y sin cargar: la cara se ve cansada
 
 void app_post(app_event_t ev) { if (events) xQueueSend(events, &ev, 0); }
 app_state_t app_state(void) { return state; }
 
 static void set_state(app_state_t s) { state = s; if (s == ST_IDLE || s == ST_NOWIFI) idle_since = esp_timer_get_time(); }
-static void light(int percent) { if (percent != brightness) { brightness = percent; bsp_display_brightness_set(percent); } }
+static void light(int percent) { if (percent != brightness) { brightness = percent; bsp_display_brightness_set(percent); mind_screen(percent > 0); } }
 
 static const char *why_closed(void)
 {
@@ -85,9 +86,9 @@ void app_main(void)
                     session_close(); set_state(ST_NOWIFI); ui_note("Sin Wi-Fi", 0);
                     break;
                 case EV_TOUCH:
-                    light(100); idle_since = esp_timer_get_time();
+                    light(100); idle_since = esp_timer_get_time(); mind_touch();
                     if (ui_tile_active()) { ui_tile_dismiss(); break; } // con una tarjeta en pantalla, el toque la quita
-                    if (state == ST_IDLE) want_open = true;
+                    if (state == ST_IDLE) { want_open = true; notices_forget(); }
                     else if (state == ST_NOWIFI) ui_note("Sin Wi-Fi", 4);
                     else if (state == ST_SPEAKING) { audio_flush(); session_send_json("{\"type\":\"stop\"}"); }
                     else if (state == ST_AWAY) session_send_json("{\"type\":\"wake\"}");
@@ -139,6 +140,11 @@ void app_main(void)
         }
         // Brillo: con conversacion abierta, pleno; en reposo baja y luego se apaga (la pantalla AMOLED se marca si queda fija).
         int64_t now = esp_timer_get_time();
+        // Un aviso que se fue solo de la pantalla cuenta como actividad: la cara vuelve 45 s (atenta) antes del reloj.
+        static bool had_tile;
+        if (had_tile && !ui_tile_active() && state == ST_IDLE) idle_since = now;
+        had_tile = ui_tile_active();
+        { bool down = false, lead = false; notices_mood(&down, &lead); mind_context(notices_unseen(), down, lead, low_battery); }
         if (state == ST_IDLE || state == ST_NOWIFI) {
             int64_t idle = (now - idle_since) / 1000000;
             bool resting = state == ST_IDLE && idle > DIM_AFTER_S && !ui_tile_active();
@@ -149,7 +155,7 @@ void app_main(void)
         if (now - last_battery > 60 * 1000000LL || !last_battery) {
             last_battery = now ? now : 1;
             bool charging = false; int pct = power_battery_percent(&charging);
-            ui_battery(pct, charging); on_power = charging;
+            ui_battery(pct, charging); on_power = charging; low_battery = pct >= 0 && pct < 20 && !charging;
         }
         // BOOT oprimido 3 s con la placa encendida: ajustes.
         static int boot_held;

@@ -7,6 +7,11 @@ import { ApprovalsService } from '../policy/approvals.service';
 import { TeslaService, teslaCard } from '../tesla/tesla.service';
 import { weatherNow } from '../tools/weather';
 import { wrapLines } from '../gadget/tiles';
+import { AlertsService } from '../ops/alerts.service';
+import { LeadsService } from '../leads/leads.service';
+
+/** Hasta cuántas horas después un interesado nuevo deja «contenta» la cara de la placa. */
+export const MOOD_LEAD_HOURS = 3;
 
 const ipOf = (req: Request) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',').pop()!.trim();
 
@@ -28,7 +33,8 @@ export function noticeTile(n: Notice, approval?: { what: string; who: string }):
 @Controller('api/placa')
 export class NoticesController {
   constructor(private readonly notices: NoticesService, private readonly owner: OwnerService, private readonly cfg: ConfigService,
-    @Optional() private readonly approvals?: ApprovalsService, @Optional() private readonly tesla?: TeslaService) {}
+    @Optional() private readonly approvals?: ApprovalsService, @Optional() private readonly tesla?: TeslaService,
+    @Optional() private readonly alerts?: AlertsService, @Optional() private readonly leads?: LeadsService) {}
 
   private async tile(n: Notice) {
     const pending = n.ref?.kind === 'aprobacion' && this.approvals ? await this.approvals.brief(Number(n.ref.id)).catch(() => undefined) : undefined;
@@ -85,6 +91,8 @@ export class NoticesController {
    * Lo que muestra la placa cuando nadie le habla: hora, fecha, clima y batería del carro. La placa no tiene reloj propio:
    * toma la hora de aquí y sigue contando sola. El clima se consulta como mucho cada 20 min y el Tesla cada
    * `RELOJ_TESLA_MIN` (120; 0 = sin Tesla), nunca en el horario silencioso y sin despertar el carro.
+   * `animo`: lo que cambia la cara de la placa en reposo: si hay un servicio caído y si llegó un interesado en las últimas
+   * `MOOD_LEAD_HOURS` horas (solo sí o no: ningún dato del interesado sale de aquí).
    */
   @Get('reposo')
   async clock(@Req() req: Request) {
@@ -107,6 +115,8 @@ export class NoticesController {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(now)).map((p) => [p.type, p.value]));
     const local = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
     const date = new Intl.DateTimeFormat('es-CO', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(now));
-    return { now, offset: Math.round((local - now) / 60_000), date: date.replace(/^./, (c) => c.toUpperCase()), quiet: this.notices.quiet(), weather: this.clockWeather.value, tesla: every > 0 ? this.clockTesla?.value ?? null : null };
+    const lead = this.leads ? await this.leads.leadsSince(new Date(now - MOOD_LEAD_HOURS * 3_600_000).toISOString()).then((l) => l.length > 0, () => false) : false;
+    const animo = { caido: (this.alerts?.down().length ?? 0) > 0, interesado: lead };
+    return { now, offset: Math.round((local - now) / 60_000), date: date.replace(/^./, (c) => c.toUpperCase()), quiet: this.notices.quiet(), weather: this.clockWeather.value, tesla: every > 0 ? this.clockTesla?.value ?? null : null, animo };
   }
 }

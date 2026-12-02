@@ -21,6 +21,9 @@ export class AlertsService {
   get enabled() { return !!(this.cfg.telegramBotToken && this.cfg.telegramChatId); }
   status(): Record<string, ServiceState> { return Object.fromEntries([...this.states].map(([k, v]) => [k, { ok: v.ok, detail: v.detail, since: v.since }])); }
 
+  /** Servicios caídos de verdad (ya se avisó por ellos; un tropiezo aislado no cuenta). */
+  down(): string[] { return [...this.states].filter(([, v]) => !v.ok && v.alerted).map(([k]) => k); }
+
   /** Resultado de una comprobacion. Avisa tras `after` fallos seguidos (un tropiezo aislado de red no cuenta) y al volver. */
   set(service: string, ok: boolean, detail = '', after = 3) {
     const prev = this.states.get(service), now = new Date().toISOString();
