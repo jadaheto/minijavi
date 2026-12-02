@@ -304,6 +304,15 @@ function showMarkets(msg) { hideCard(); if (gallery) hideGallery(); tesla.hide()
 
 function stopSpeech() { player?.stop(); lips.reset(); speechId = -1; subChars = []; }
 
+/** Le manda al servidor la ubicacion de este navegador, o que no la entrega (sin soporte, sin permiso o sin señal). */
+function sendLocation() {
+  if (!navigator.geolocation) { socket?.send({ type: 'location', error: 'sin soporte' }); return; }
+  navigator.geolocation.getCurrentPosition(
+    (p) => socket?.send({ type: 'location', lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
+    (e) => socket?.send({ type: 'location', error: e.code === 1 ? 'sin permiso' : 'no disponible' }),
+    { enableHighAccuracy: true, timeout: 6500, maximumAge: 60000 });
+}
+
 function onMessage(msg) {
   switch (msg.type) {
     case 'ready':
@@ -311,6 +320,7 @@ function onMessage(msg) {
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now();
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
+      if (car && msg.owner) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
       $('owner').hidden = !msg.owner; // aviso visible de que esta sesion tiene las herramientas privadas
       if (msg.page) showBrand(msg.page);
       else if (NEGOCIO) showBrand({ business: NEGOCIO.nombre, color: NEGOCIO.color, questions: NEGOCIO.preguntas, own: true });
@@ -376,12 +386,7 @@ function onMessage(msg) {
     case 'look': // el avatar va a mirar porque la persona se lo pidio: una foto de la camara, o el aviso de que esta apagada
       look.take(); break;
     case 'locate': // el servidor necesita la ubicacion (trayecto o cargadores): el navegador pide permiso una vez
-      if (!navigator.geolocation) { socket?.send({ type: 'location', error: 'sin soporte' }); break; }
-      navigator.geolocation.getCurrentPosition(
-        (p) => socket?.send({ type: 'location', lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
-        (e) => socket?.send({ type: 'location', error: e.code === 1 ? 'sin permiso' : 'no disponible' }),
-        { enableHighAccuracy: true, timeout: 6500, maximumAge: 60000 });
-      break;
+      sendLocation(); break;
     case 'panel': // dolar y Bitcoin, servicios, consumo
       hideCard(); if (gallery) hideGallery(); tesla.hide(); news.hide(); markets.hide(); dataPanel.show(msg); break;
     case 'spotify_token': { // respuesta al token pedido por el reproductor de Spotify

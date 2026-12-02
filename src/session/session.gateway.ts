@@ -126,6 +126,9 @@ interface Session {
   gadgetRate?: number;   // frecuencia del audio que pidio la placa (16000 o 24000)
   gadget?: boolean;      // Javi de bolsillo: una placa con pantalla pequeña (audio en binario, bocas ya calculadas, sin paneles)
   car?: boolean;         // modo carro: solo atiende las frases que traen su nombre (o las que siguen a una respuesta)
+  carDirty?: boolean;    // la frase en curso empezo a oirse mientras el avatar hablaba (o justo despues): puede ser su propio eco
+  carChain?: number;     // respuestas seguidas sin oir su nombre (tope: asi un bucle de eco se corta solo)
+  geoOff?: boolean;      // el navegador ya dijo que no entrega la ubicacion (el del Tesla): no se le vuelve a esperar
   carHeard?: boolean;    // la frase en curso ya fue aceptada (para no soltarla a la mitad cuando se cierra la ventana)
   starting?: boolean;    // ya llego el saludo del navegador y se esta abriendo la sesion
   gallery?: GalleryState; // fotos o bocetos que se ven al lado del avatar (no en llamadas)
@@ -580,7 +583,7 @@ export class SessionGateway implements OnGatewayConnection {
       // Respuesta del navegador a una peticion de ubicacion (o que no la dio). Solo cuenta en sesiones del dueño.
       if (msg?.type === 'location') {
         const lat = Number(msg.lat), lng = Number(msg.lng), ok = s.owner && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
-        if (ok) s.location = { lat, lng, at: Date.now() };
+        if (ok) { s.location = { lat, lng, at: Date.now() }; s.geoOff = false; } else if (s.owner) s.geoOff = true;
         const waiting = s.locating ?? []; s.locating = [];
         for (const done of waiting) done(ok ? { lat, lng } : undefined);
         return;
@@ -761,11 +764,16 @@ export class SessionGateway implements OnGatewayConnection {
       // seguir la conversacion) o si ya venia aceptada. Lo demas no va al modelo ni a la pantalla. Mientras el avatar
       // habla, su propia voz por los parlantes (puede decir "Javier") no cuenta como llamado.
       const heard = [...s.finals, text].join(' '), busy = !!s.turn || s.clientPlaying;
+      const last = Math.max(s.lastTurnEnd, s.lastPlayEnd), since = Date.now() - last;
+      // Su propia voz sale por los parlantes y el microfono la oye: una frase que empezo a oirse mientras hablaba, o en el
+      // primer segundo despues (la transcripcion llega con retraso), no sirve para seguir la conversacion sin el nombre.
+      if (text && !s.carHeard && (busy || (last > 0 && since < this.cfg.carEchoMs))) s.carDirty = true;
       const called = this.hasWakeWord(heard) && !(busy && this.isEcho(s, heard, true));
-      const open = !busy && Date.now() - Math.max(s.lastTurnEnd, s.lastPlayEnd) < this.cfg.carFollowSeconds * 1000 && Math.max(s.lastTurnEnd, s.lastPlayEnd) > 0 && !s.music?.playing; // con musica sonando no hay ventana: la letra de la cancion se tomaria como una orden
+      const chained = this.cfg.carFollowMax > 0 && (s.carChain ?? 0) >= this.cfg.carFollowMax; // ya contesto varias veces seguidas sin oir su nombre
+      const open = !busy && !s.carDirty && !chained && since < this.cfg.carFollowSeconds * 1000 && last > 0 && !s.music?.playing; // con musica sonando no hay ventana: la letra de la cancion se tomaria como una orden
       if (!s.carHeard && !called && !(open && !!text)) {
         if (text && isFinal) { s.finals.push(text); if (lang) s.langs.push(lang); if (s.finals.length > 6) { s.finals.shift(); s.langs.shift(); } } // el nombre puede llegar mas adelante en la misma frase
-        if (speechFinal) { s.finals = []; s.langs = []; }
+        if (speechFinal) { s.finals = []; s.langs = []; s.carDirty = false; }
         return;
       }
       if (text) s.carHeard = true;
@@ -797,11 +805,13 @@ export class SessionGateway implements OnGatewayConnection {
     const text = s.finals.join(' ').trim();
     const lang = settleLang(s, s.finals.join(' '), s.langs.sort((a, b) => s.langs.filter((v) => v === b).length - s.langs.filter((v) => v === a).length)[0] ?? 'es', true);
     s.finals = []; s.langs = []; clearTimeout(s.specTimer);
-    const carHeard = !!s.carHeard; s.carHeard = false;
+    const carHeard = !!s.carHeard; s.carHeard = false; s.carDirty = false;
     if (!text || s.suspended) return;
     if (s.car) {
       if (!carHeard) return; // fin de una frase que nadie le dirigio (UtteranceEnd de Deepgram)
-      if (this.isEcho(s, text, true) && Date.now() - Math.max(s.lastTurnEnd, s.lastPlayEnd) < 6000) return; // la cola de su propia voz por los parlantes
+      // La cola de su propia voz por los parlantes. En el carro el eco llega deformado: basta que la mitad de las palabras coincida.
+      if (this.isEcho(s, text, true, 0.5) && Date.now() - Math.max(s.lastTurnEnd, s.lastPlayEnd) < 6000) return;
+      s.carChain = this.hasWakeWord(text) ? 0 : (s.carChain ?? 0) + 1;
       // Solo su nombre: contesta que esta atento (y la ventana queda abierta para la orden).
       if (plainWords(text).filter((w) => !this.cfg.wakeWords.includes(w)).length < 1 && !(s.turn || s.clientPlaying)) { this.greetAwake(client, s); return; }
     }
@@ -820,18 +830,22 @@ export class SessionGateway implements OnGatewayConnection {
    * Con la voz del navegador el cancelador de eco no siempre quita lo que dice el avatar: si casi todas las palabras
    * reconocidas estan en lo que el avatar esta diciendo (o acaba de decir), es su propio eco y no una interrupcion.
    */
-  private isEcho(s: Session, heard: string, always = false): boolean {
+  private isEcho(s: Session, heard: string, always = false, ratio = 0.7): boolean {
     if (!s.browserTts && !always) return false;
     const wordsOf = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9ñ]+/).filter(Boolean);
     const spoken = new Set(wordsOf(`${s.turn?.spoken ?? ''} ${s.lastSpoken}`));
     const list = wordsOf(heard);
     if (!list.length || !spoken.size) return false;
-    return list.filter((w) => spoken.has(w)).length / list.length >= 0.7;
+    return list.filter((w) => spoken.has(w)).length / list.length >= ratio;
   }
 
-  /** Pide la ubicacion al navegador y espera hasta 8 s. Una ubicacion de hace menos de 2 minutos se reutiliza. */
+  /**
+   * Pide la ubicacion al navegador y espera hasta 8 s. Una ubicacion de hace menos de 2 minutos se reutiliza. Si el
+   * navegador ya dijo que no la entrega (pasa en el del Tesla), no se espera otra vez: quien llama usa la del carro.
+   */
   private locate(client: WebSocket, s: Session): Promise<{ lat: number; lng: number } | undefined> {
     if (s.location && Date.now() - s.location.at < 120_000) return Promise.resolve({ lat: s.location.lat, lng: s.location.lng });
+    if (s.geoOff) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       let settled = false;
       const done = (p?: { lat: number; lng: number }) => { if (settled) return; settled = true; clearTimeout(timer); resolve(p); };
@@ -1094,7 +1108,7 @@ export class SessionGateway implements OnGatewayConnection {
             result = 'NO se ejecutó. Por seguridad, esta acción no corre en la misma respuesta en que leíste datos de terceros ni en un aviso automático. Dile a Javier qué ibas a hacer y pídele que te lo confirme; si dice que sí, vuelve a llamar la herramienta.';
           }
           else {
-            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc')) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
+            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc')) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
             if (c.name === 'buscar_imagenes' && out.gallery) s.imageSearches++;

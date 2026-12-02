@@ -158,6 +158,8 @@ export class ConfigService {
   readonly suspendMaxMinutes: number;
   /** Modo carro (?carro=1): segundos tras cada respuesta en que se puede seguir sin decir el nombre, y tope de la sesion. */
   readonly carFollowSeconds: number;
+  readonly carEchoMs: number;
+  readonly carFollowMax: number;
   readonly carMaxMinutes: number;
   /** Umbral de volumen (0..1) de la compuerta del microfono en esperas largas; 0 = sin compuerta. */
   readonly micGateRms: number;
@@ -459,6 +461,8 @@ export class ConfigService {
     this.musicMaxMinutes = int('MUSIC_MAX_MINUTES', 90, 1);
     this.suspendMaxMinutes = int('SUSPEND_MAX_MINUTES', 120, 1);
     this.carFollowSeconds = Math.min(60, int('CARRO_SEGUIR_SEGUNDOS', 8, 0));
+    this.carEchoMs = Math.min(5000, int('CARRO_ECO_MS', 1000, 0));
+    this.carFollowMax = int('CARRO_SEGUIDAS', 3, 0);
     this.carMaxMinutes = int('CARRO_MAX_MINUTOS', 180, 1);
     this.micGateRms = process.env.MIC_GATE === '0' ? 0 : Math.min(0.2, Math.max(0.002, Number(process.env.MIC_GATE_RMS) || 0.012));
     this.tallerAutoFix = process.env.TALLER_AUTO_FIX !== '0';

@@ -11,21 +11,27 @@ import { UsageService } from '../usage/usage.service';
  *  - Token: POST https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token (form-urlencoded; `audience` = URL base de la
  *    region). El token de refresco es DE UN SOLO USO: cada refresco entrega uno nuevo que hay que guardar; vence a los 3 meses.
  *  - Permisos pedidos: `openid offline_access vehicle_device_data`. NO se pide `vehicle_cmds`: sin el, Tesla rechaza
- *    cualquier comando (abrir, arrancar, despertar), lo pida quien lo pida. Tampoco `vehicle_location`.
+ *    cualquier comando (abrir, arrancar, despertar), lo pida quien lo pida.
+ *  - Ubicacion (decision de Javier del 2026-12-02; documentacion releida ese dia): permiso `vehicle_location` («Allow access
+ *    to vehicle location information»); en carros con software 2023.38 o mas nuevo hay que pedir `location_data` y el carro
+ *    muestra el icono de compartir ubicacion; `vehicle_data_cached` nunca trae ubicacion. NO documentado en esas paginas: el
+ *    nombre del parametro (`endpoints=location_data`) ni los campos (`drive_state.latitude/longitude`): vienen de conocimiento
+ *    previo y hay que confirmarlos con una respuesta real. Solo se usa en modo carro, cuando el navegador no da la ubicacion.
  *  - Lectura: GET /api/1/vehicles; GET /api/1/vehicles/{vin}/vehicle_data (llamada en vivo; 408 si el carro no esta en
  *    linea) y /vehicle_data_cached (lo ultimo que reporto; nunca lo despierta; puede tener horas).
  *  - Se cobra por uso (todo lo que responda < 500): por eso hay cache y un tope diario propio.
  * NO documentado en las paginas leidas: los nombres de los campos de vehicle_data y sus unidades. Los que se usan aqui
  * hay que confirmarlos con una respuesta real (`fields()` deja ver que nombres llegaron, sin valores).
  */
-const SCOPES = 'openid offline_access vehicle_device_data';
+export const TESLA_SCOPES = 'openid offline_access vehicle_device_data vehicle_location';
+const SCOPES = TESLA_SCOPES;
 const META_KEY = 'tesla_auth';
 const AUTH_URL = 'https://auth.tesla.com/oauth2/v3/authorize';
 const TOKEN_URL = 'https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token';
 const REFRESH_DAYS = 90;
 const API_HOST = /^fleet-api\.prd\.[a-z]{2}\.vn\.cloud\.tesla\.(com|cn)$/;
 
-interface Stored { refresh: string; at: string; base: string; }
+interface Stored { refresh: string; at: string; base: string; loc?: boolean; } // loc: la cuenta se conecto ya con el permiso de ubicacion
 export interface TeslaVehicle { vin: string; name: string; state: string; }
 export interface TeslaReport { vehicle: TeslaVehicle; live: boolean; at?: number; data: any; }
 
@@ -48,6 +54,9 @@ export class TeslaService implements OnModuleInit {
 
   get configured() { return !!(this.cfg.teslaClientId && this.cfg.teslaClientSecret && this.cfg.teslaRedirectUri); }
   get connected() { return this.configured && !!this.stored?.refresh; }
+  /** La cuenta se conecto con el permiso de ubicacion (las conectadas antes del 2026-12-02 deben volver a conectarse). */
+  get canLocate() { return this.connected && !!this.stored?.loc; }
+  private place?: { at: number; lat: number; lng: number };
 
   async onModuleInit() {
     if (!this.configured) return;
@@ -61,7 +70,7 @@ export class TeslaService implements OnModuleInit {
   get status() {
     const at = this.stored?.at ? new Date(this.stored.at) : undefined;
     return { configured: this.configured, connected: this.connected, since: at?.toISOString() ?? '', expires: at ? new Date(at.getTime() + REFRESH_DAYS * 86400_000).toISOString() : '',
-      vehicles: this.vehicleList.map((v) => v.name || 'Tesla'), usedToday: this.today(), dailyLimit: this.cfg.teslaDailyCalls, error: this.lastError };
+      location: this.canLocate, vehicles: this.vehicleList.map((v) => v.name || 'Tesla'), usedToday: this.today(), dailyLimit: this.cfg.teslaDailyCalls, error: this.lastError };
   }
   /** Nombres de los campos que llegaron en la ultima respuesta (sin valores), para confirmar que el codigo lee los correctos. */
   fields() { return this.seen; }
@@ -108,12 +117,15 @@ export class TeslaService implements OnModuleInit {
       const u = new URL(String(((await r.json()) as any)?.response?.fleet_api_base_url ?? ''));
       if (r.ok && u.protocol === 'https:' && API_HOST.test(u.hostname)) base = u.origin;
     } catch { /* se queda con la region configurada */ }
-    await this.save({ refresh: String(d.refresh_token), at: new Date().toISOString(), base });
+    // Tesla puede devolver los permisos concedidos (`scope`); si no los dice, valen los que se pidieron.
+    const granted = typeof d.scope === 'string' && d.scope.trim() ? d.scope.split(/\s+/).includes('vehicle_location') : true;
+    await this.save({ refresh: String(d.refresh_token), at: new Date().toISOString(), base, loc: granted });
+    this.place = undefined;
     this.lastError = ''; this.vehiclesAt = 0; this.reports.clear();
     this.log.log(`Tesla: cuenta conectada (${new URL(base).hostname})`);
   }
 
-  async disconnect() { this.access = undefined; this.vehicleList = []; this.vehiclesAt = 0; this.reports.clear(); await this.save(undefined); this.log.log('Tesla: cuenta desconectada'); }
+  async disconnect() { this.place = undefined; this.access = undefined; this.vehicleList = []; this.vehiclesAt = 0; this.reports.clear(); await this.save(undefined); this.log.log('Tesla: cuenta desconectada'); }
 
   private async accessToken(): Promise<string> {
     if (!this.connected) throw new TeslaError('Tesla no está conectado: se conecta en el panel, pestaña Dispositivos');
@@ -159,6 +171,24 @@ export class TeslaService implements OnModuleInit {
     };
     this.log.warn(`Tesla respondió ${res.status} en ${path.replace(/[A-HJ-NPR-Z0-9]{17}/, '<vin>')}: ${detail}`);
     throw new TeslaError(why[res.status] ?? `Tesla respondió ${res.status}`, res.status);
+  }
+
+  /**
+   * Donde esta el carro, SOLO si esta en linea (nunca lo despierta) y con el permiso de ubicacion. Una lectura en vivo que
+   * cuenta en el tope diario; se recuerda 60 s. El carro muestra el icono de compartir ubicacion.
+   */
+  async locate(): Promise<{ lat: number; lng: number }> {
+    if (!this.canLocate) throw new TeslaError('la cuenta de Tesla está conectada sin el permiso de ubicación');
+    if (this.place && Date.now() - this.place.at < 60_000) return { lat: this.place.lat, lng: this.place.lng };
+    const all = await this.vehicles();
+    const vehicle = all.find((v) => v.state === 'online');
+    if (!vehicle) throw new TeslaError(all.length ? 'el carro está dormido o sin conexión' : 'la cuenta de Tesla no tiene vehículos');
+    const d = await this.get(`/api/1/vehicles/${vehicle.vin}/vehicle_data?endpoints=location_data`);
+    const src = d?.drive_state ?? d?.location_data ?? {}, lat = Number(src.latitude), lng = Number(src.longitude);
+    this.seen = { ...this.seen, ...Object.fromEntries(Object.entries(d ?? {}).filter(([, v]) => v && typeof v === 'object' && !Array.isArray(v)).map(([k, v]) => [`ubicacion.${k}`, Object.keys(v as object).sort()])) };
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) throw new TeslaError('Tesla no entregó la ubicación del carro');
+    this.place = { at: Date.now(), lat, lng };
+    return { lat, lng };
   }
 
   async vehicles(maxAgeMs = 60_000): Promise<TeslaVehicle[]> {

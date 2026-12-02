@@ -1073,7 +1073,7 @@ async function loadTesla() {
   if (!st.configured) return;
   $('tesla-state').textContent = st.connected ? `Conectado desde ${fecha(st.since)}${st.vehicles.length ? ` · ${st.vehicles.join(', ')}` : ''}.` : 'Sin conectar: el avatar no puede consultar el carro.';
   $('tesla-state').className = st.connected ? 'ok' : '';
-  $('tesla-note').textContent = [TESLA_BACK[teslaBack] || '', st.error || '', st.connected ? `Solo lectura. Consultas de hoy: ${st.usedToday} de ${st.dailyLimit} (Tesla cobra por uso). Hay que volver a conectar cada 3 meses (hacia ${fecha(st.expires)}).` : 'Te lleva a Tesla para autorizar y vuelve aquí. Solo se pide permiso para leer datos del vehículo, no para enviarle órdenes.'].filter(Boolean).join(' ');
+  $('tesla-note').textContent = [TESLA_BACK[teslaBack] || '', st.error || '', st.connected && !st.location ? 'Falta el permiso de ubicación (sirve para trayectos y cargadores cuando el navegador del carro no la entrega): pulsa «Volver a conectar».' : '', st.connected ? `Solo lectura${st.location ? ' (datos del carro y su ubicación)' : ''}. Consultas de hoy: ${st.usedToday} de ${st.dailyLimit} (Tesla cobra por uso). Hay que volver a conectar cada 3 meses (hacia ${fecha(st.expires)}).` : 'Te lleva a Tesla para autorizar y vuelve aquí. Solo se pide permiso para leer datos del vehículo y su ubicación, no para enviarle órdenes.'].filter(Boolean).join(' ');
   $('tesla-connect').textContent = st.connected ? 'Volver a conectar' : 'Conectar Tesla';
   $('tesla-disconnect').hidden = !st.connected;
 }

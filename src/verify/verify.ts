@@ -1081,14 +1081,14 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     await c.hear('Javi, ¿cuánta batería tengo?');
     must(asked.length === 1 && /bater/.test(asked[0]) && /ochenta/.test(said), `con el nombre debía responder: ${JSON.stringify(asked)} «${said}»`);
     // Ventana para seguir la conversacion sin repetir el nombre; cerrada, vuelve a exigirlo.
-    c.sess.clientPlaying = false; c.sess.lastSpoken = ''; c.sess.lastTurnEnd = Date.now(); c.sess.lastPlayEnd = Date.now();
+    c.sess.clientPlaying = false; c.sess.lastSpoken = ''; c.sess.lastTurnEnd = c.sess.lastPlayEnd = Date.now() - 1500;
     await c.hear('¿y cuánto me falta para llegar?');
     must(asked.length === 2, 'justo después de una respuesta debía poder seguir sin decir el nombre');
     c.sess.clientPlaying = false; c.sess.lastTurnEnd = c.sess.lastPlayEnd = Date.now() - (b.cfg.carFollowSeconds + 2) * 1000;
     await c.hear('mira ese carro tan bonito');
     must(asked.length === 2, 'pasada la ventana, una frase sin el nombre no debía llegar al modelo');
     // Con musica sonando no hay ventana: la letra de la cancion no es una orden.
-    c.sess.music = { playing: true, queue: [], index: 0, volume: 15, since: Date.now() }; c.sess.lastTurnEnd = c.sess.lastPlayEnd = Date.now();
+    c.sess.music = { playing: true, queue: [], index: 0, volume: 15, since: Date.now() }; c.sess.lastTurnEnd = c.sess.lastPlayEnd = Date.now() - 1500;
     await c.hear('en la ciudad de la furia me verás caer');
     must(asked.length === 2, 'con música sonando no debe haber ventana de seguimiento');
     c.sess.music = undefined;
@@ -1105,6 +1105,35 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(interrupts === 0 && asked.length === 3, 'su propio eco no debía contar como llamado');
     await c.hear('Javi para la música ya');
     must(interrupts === 1, 'con el nombre debía poder interrumpir lo que está diciendo');
+    // --- Que no se conteste a sí mismo (su voz sale por los parlantes del carro y el micrófono la oye).
+    await wait(300); c.sess.clientPlaying = false; c.sess.turn = undefined; c.sess.finals = []; c.sess.carHeard = false; c.sess.carDirty = false; c.sess.carChain = 0;
+    const after = (ms: number, spoken = '') => { c.sess.clientPlaying = false; c.sess.lastSpoken = spoken; c.sess.lastTurnEnd = c.sess.lastPlayEnd = Date.now() - ms; };
+    let n0 = asked.length;
+    must(b.cfg.carEchoMs === 1000 && b.cfg.carFollowMax === 3, `valores aprobados: 1 s de guarda y 3 seguidas (${b.cfg.carEchoMs}, ${b.cfg.carFollowMax})`);
+    after(300); await c.hear('qué bonito está el día');
+    must(asked.length === n0, 'lo que se oye en el primer segundo después de que termina de hablar no abre la ventana (es la cola de su voz)');
+    after(300); await c.hear('Javi qué hora es'); must(asked.length === n0 + 1, 'con el nombre sí, aunque sea en el primer segundo'); n0 = asked.length;
+    // Una frase que empezó a oírse mientras hablaba y termina después: sigue siendo su eco.
+    c.sess.clientPlaying = true; c.gw.onTranscript(c.client, c.sess, 'son las tres de', false, false, 'es'); after(2000); await c.hear('son las tres de la arde');
+    must(asked.length === n0 && c.sess.carDirty === false, 'lo que empezó a oírse mientras hablaba no cuenta como continuación');
+    after(2000); await c.hear('¿y mañana va a llover?'); must(asked.length === n0 + 1, 'la frase siguiente, limpia, sí sigue la conversación'); n0 = asked.length;
+    // El eco llega deformado: con la mitad de las palabras iguales a lo que acaba de decir, se descarta.
+    after(2000, 'Tienes ochenta por ciento de batería, Javier.'); await c.hear('tienes ochenta ciento vatería ya');
+    must(asked.length === n0, 'el eco deformado (3 de 5 palabras) no debía responderse');
+    after(2000, 'Tienes ochenta por ciento de batería, Javier.'); await c.hear('pon música de salsa por favor'); must(asked.length === n0 + 1, 'una frase distinta a lo que dijo sí se responde'); n0 = asked.length;
+    // Freno: tres respuestas seguidas sin oír su nombre; la cuarta lo exige, y con el nombre vuelve a empezar.
+    c.sess.carChain = 0;
+    for (const f of ['¿y el clima?', '¿y el dólar?', '¿y las noticias?']) { after(2000); await c.hear(f); }
+    must(asked.length === n0 + 3 && c.sess.carChain === 3, `tres seguidas sin el nombre: ${asked.length - n0} (cadena ${c.sess.carChain})`);
+    after(2000); await c.hear('¿y la agenda?'); must(asked.length === n0 + 3, 'la cuarta seguida sin el nombre no debía responderse (así un bucle de eco se corta solo)');
+    after(2000); await c.hear('Javi, ¿y la agenda?'); must(asked.length === n0 + 4 && c.sess.carChain === 0, 'con el nombre responde y la cuenta vuelve a cero');
+    after(2000); await c.hear('¿y el correo?'); must(asked.length === n0 + 5, 'y se puede seguir otra vez sin el nombre');
+    // Ubicación: si el navegador dice que no la entrega (el del Tesla), no se le vuelve a esperar.
+    { let sentLocate = 0; const cl = { ...c.client, send: (raw: string) => { if (JSON.parse(raw).type === 'locate') sentLocate++; } };
+      c.sess.geoOff = true; const t0 = Date.now(), got = await (c.gw as any).locate(cl, c.sess);
+      must(got === undefined && sentLocate === 0 && Date.now() - t0 < 200, 'si el navegador ya dijo que no da la ubicación, no se le espera otros 8 s');
+      const gsrc = readFileSync(resolve(__dirname, '../../src/session/session.gateway.ts'), 'utf8'), mjs = readFileSync(resolve(__dirname, '../../public/js/main.js'), 'utf8');
+      must(/else if \(s\.owner\) s\.geoOff = true;/.test(gsrc) && /car: !!s\.car,/.test(gsrc) && /if \(car && msg\.owner\) sendLocation\(\);/.test(mjs), 'el permiso se pide al abrir en modo carro y la negativa queda anotada'); }
     c.stop();
     // Sin modo carro todo sigue igual: saluda y responde sin nombre.
     said = ''; const n = mk(false); await wait(150);
@@ -1120,7 +1149,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     Object.assign(process.env, { TESLA_CLIENT_ID: 'id-tesla', TESLA_CLIENT_SECRET: 'secreto-tesla', TESLA_REDIRECT_URI: 'https://avatar.invalid/api/tesla/callback', TESLA_CONSULTAS_DIA: '14' });
     const tcfg = new ConfigService(), tesla = new TeslaService(tcfg, P.db, usage); await tesla.onModuleInit();
     const J = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status });
-    const VIN = '5YJ3E1EA7KF000001', calls: string[] = []; let state = 'asleep', refreshN = 0, live = 200;
+    const VIN = '5YJ3E1EA7KF000001', calls: string[] = []; let state = 'asleep', refreshN = 0, live = 200; let place: any = { drive_state: { latitude: 9.3047, longitude: -75.3978, heading: 90 } };
     const DATA = (level: number) => ({ charge_state: { battery_level: level, battery_range: 200, charge_limit_soc: 80, charging_state: 'Charging', time_to_full_charge: 1.5, charger_power: 11, timestamp: Date.now() - 3 * 3600_000 },
       vehicle_state: { locked: true, df: 0, dr: 0, pf: 1, pr: 0, ft: 0, rt: 0, sentry_mode: true, odometer: 10000, car_version: '2026.32.1 abc', timestamp: Date.now() - 3 * 3600_000 }, climate_state: { inside_temp: 27.4, outside_temp: 31, is_climate_on: false, timestamp: Date.now() - 3 * 3600_000 } });
     teslaFetch = (url, init) => {
@@ -1135,15 +1164,19 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       if (!url.startsWith('https://fleet-api.prd.eu.vn.cloud.tesla.com')) return J({ error: 'región equivocada' }, 421);
       if (url.endsWith('/api/1/vehicles')) return J({ response: [{ vin: VIN, display_name: 'Rayo', state }] });
       if (url.endsWith('/vehicle_data_cached')) return J({ response: DATA(64) });
+      if (url.endsWith('/vehicle_data?endpoints=location_data')) return live === 200 ? J({ response: place }) : J({ error: 'vehicle unavailable' }, live);
       if (url.endsWith('/vehicle_data')) return live === 200 ? J({ response: DATA(71) }) : J({ error: 'vehicle unavailable' }, live);
       return J({}, 404);
     };
     must(tesla.configured && !tesla.connected && await tesla.report().then(() => false, (e) => /no está conectado/.test(e.message)), 'sin conectar debía decirlo');
     const url = new URL(tesla.authUrl()), scope = url.searchParams.get('scope') ?? '';
-    must(url.origin + url.pathname === 'https://auth.tesla.com/oauth2/v3/authorize' && scope === 'openid offline_access vehicle_device_data' && !/cmds|location/.test(scope) && !url.toString().includes('secreto-tesla'), `permisos pedidos: ${scope}`);
+    must(url.origin + url.pathname === 'https://auth.tesla.com/oauth2/v3/authorize' && scope === 'openid offline_access vehicle_device_data vehicle_location' && !/cmds/.test(scope) && !url.toString().includes('secreto-tesla'), `permisos pedidos: ${scope}`);
     must(await tesla.finish('codigo-bueno', 'inventado').then(() => false, () => true), 'un state inventado debe rechazarse');
     await tesla.finish('codigo-bueno', url.searchParams.get('state')!);
     must(tesla.connected && !JSON.stringify(tesla.status).includes('refresco'), 'debía quedar conectado sin exponer el token');
+    // Ubicación del carro: solo con el permiso, solo si está en línea (dormido no se despierta ni se le pregunta).
+    must(tesla.canLocate && tesla.status.location === true, 'recién conectado debía tener el permiso de ubicación');
+    calls.length = 0; must(await tesla.locate().then(() => false, (e) => /dormido/.test(e.message)) && !calls.some((c) => /vehicle_data|wake_up/.test(c)), `dormido no se le pregunta la ubicación: ${calls}`); (tesla as any).vehiclesAt = 0;
     // Dormido: lo ultimo que reporto, sin despertarlo, y se dice que no es de ahora.
     calls.length = 0;
     const a = await tesla.report(), ta = describeTesla(a, 'America/Bogota');
@@ -1154,6 +1187,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     // En linea: datos en vivo. Si el carro no contesta (408), se usa lo guardado.
     (tesla as any).reports.clear(); (tesla as any).vehiclesAt = 0; state = 'online';
     must((await tesla.report()).live && /71 %/.test(describeTesla(await tesla.report(), 'America/Bogota')), 'en línea debía dar los datos en vivo');
+    calls.length = 0; const here = await tesla.locate(), here2 = await tesla.locate();
+    must(here.lat === 9.3047 && here.lng === -75.3978 && here2.lat === here.lat && calls.filter((c) => /vehicle_data$/.test(c)).length === 1 && !JSON.stringify(tesla.fields()).includes('9.3'), `en línea da la ubicación con una sola consulta (la segunda sale de la memoria): ${calls}`);
+    (tesla as any).place = undefined; place = { drive_state: {} }; must(await tesla.locate().then(() => false, (e) => /no entregó la ubicación/.test(e.message)), 'si Tesla no manda coordenadas, no se inventan');
+    place = { drive_state: { latitude: 0, longitude: 0 } }; must(await tesla.locate().then(() => false, () => true), 'un 0,0 no es una ubicación');
+    place = { drive_state: { latitude: 9.3047, longitude: -75.3978 } };
+    { const st = (tesla as any).stored; st.loc = false; calls.length = 0; must(!tesla.canLocate && tesla.status.location === false && await tesla.locate().then(() => false, (e) => /sin el permiso/.test(e.message)) && calls.length === 0, 'una cuenta conectada antes (sin el permiso) no pregunta la ubicación'); st.loc = true; }
     (tesla as any).reports.clear(); live = 408;
     must(!(await tesla.report()).live, 'si el carro no contesta debía usar lo guardado');
     must(Object.keys(tesla.fields()).includes('charge_state') && !JSON.stringify(tesla.fields()).includes('64'), 'los nombres de los campos deben poder verse sin valores');
@@ -1511,6 +1550,16 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must((tight.panel as any).battery.arrive === 3 && /muy justo/.test(tight.text), `llegada muy justa: ${JSON.stringify((tight.panel as any).battery)}`);
       const broken = await withCar({ configured: true, connected: true, report: async () => { throw new Error('el carro no responde'); } }).run('trayecto', '{"destino":"Montería"}', true, ctx);
       must((broken.panel as any)?.kind === 'route' && (broken.panel as any).battery === undefined && !/Batería/.test(broken.text), 'si el Tesla falla, el trayecto se responde igual, sin inventar batería');
+      // Ubicación del propio carro: solo en modo carro, solo si el navegador no la dio, y solo con su permiso.
+      (maps as any).used = 0; let asks = 0;
+      const gps = (over: object = {}) => ({ ...car(64, 200), canLocate: true, locate: async () => { asks++; return { lat: 9.3047, lng: -75.3978 }; }, ...over });
+      const none = { ...ctx, locate: async () => undefined };
+      const byCar = await withCar(gps()).run('trayecto', '{"destino":"Montería"}', true, { ...none, car: true });
+      must(asks === 1 && (byCar.panel as any)?.kind === 'route' && /la ubicación del carro/.test(JSON.stringify(byCar)), `en modo carro, sin ubicación del navegador, debía usar la del Tesla: ${byCar.text.slice(0, 160)}`);
+      asks = 0; await withCar(gps()).run('trayecto', '{"destino":"Montería"}', true, { ...ctx, car: true }); must(asks === 0, 'si el navegador sí la da, no se le pregunta al carro');
+      const desk = await withCar(gps()).run('trayecto', '{"destino":"Montería"}', true, none); must(asks === 0 && !desk.panel && /No tengo la ubicación/.test(desk.text), 'fuera del modo carro no se usa la ubicación del carro');
+      const old = await withCar(gps({ canLocate: false })).run('cargadores', '{}', true, { ...none, car: true }); must(asks === 0 && !old.panel && /Volver a conectar/.test(old.text), `sin el permiso lo dice y no pregunta: ${old.text}`);
+      const asleep = await withCar(gps({ locate: async () => { throw new Error('el carro está dormido o sin conexión'); } })).run('cargadores', '{}', true, { ...none, car: true }); must(!asleep.panel && /dormido/.test(asleep.text) && /Pregúntale/.test(asleep.text), 'si el carro no la da, se pregunta el lugar: no se inventa');
       (maps as any).used = 5;
     }
     // Tope diario propio (9 llamadas a Google en esta prueba).

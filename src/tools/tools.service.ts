@@ -102,6 +102,8 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   news?: { index: number; part?: number; section?: string };
   /** Pide la ubicacion al navegador de esta sesion (el dueño debe permitirla); undefined si no la dio o no hay navegador. */
   locate?: () => Promise<{ lat: number; lng: number } | undefined>;
+  /** Modo carro: si el navegador no entrega la ubicacion, se usa la del propio Tesla (si esta autorizada). */
+  car?: boolean;
   /** Cargadores mostrados por ultima vez (para "llévame al 2") y desde donde se buscaron. */
   places?: { chargers: Charger[]; from?: Place };
   /** Mercados de prediccion mostrados por ultima vez en esta conversacion (para "abre el mercado 3"). */
@@ -544,7 +546,14 @@ export class ToolsService {
     const whereFrom = async (said: string, ctx: ToolContext): Promise<Place | string> => {
       if (said.trim()) return maps!.geocode(said);
       const here = await ctx.locate?.();
-      return here && validPlace(here.lat, here.lng) ? { ...here, label: 'tu ubicación' } : 'No tengo la ubicación de Javier (el navegador no la entregó o no dio permiso). Pregúntale desde dónde sale o cerca de qué lugar buscar, y vuelve a llamar la herramienta con ese lugar.';
+      if (here && validPlace(here.lat, here.lng)) return { ...here, label: 'tu ubicación' };
+      // En el carro: el navegador del Tesla no suele entregar la ubicacion; la da el propio carro (solo lectura, sin despertarlo).
+      let why = '';
+      if (ctx.owner && ctx.car && tesla?.connected) {
+        if (!tesla.canLocate) why = ' El Tesla está conectado sin el permiso de ubicación: dile que entre al panel, pestaña Dispositivos, y pulse «Volver a conectar» en Tesla.';
+        else try { const p = await tesla.locate(); if (validPlace(p.lat, p.lng)) return { ...p, label: 'la ubicación del carro' }; } catch (e) { why = ` Tampoco se pudo con el carro: ${(e as Error).message}.`; }
+      }
+      return `No tengo la ubicación de Javier (el navegador no la entregó o no dio permiso).${why} Pregúntale desde dónde sale o cerca de qué lugar buscar, y vuelve a llamar la herramienta con ese lugar.`;
     };
     const hm = (s: number) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} minutos` : `${Math.floor(m / 60)} hora${m >= 120 ? 's' : ''}${m % 60 ? ` y ${m % 60} minutos` : ''}`; };
     if (maps?.enabled) this.ownerTools.trayecto = {
