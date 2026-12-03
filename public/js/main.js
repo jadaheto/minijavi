@@ -13,6 +13,7 @@ import { createDemoDoc } from './demo-doc.js';
 import { BrowserVoice } from './browser-voice.js';
 import { createGate } from './mic-gate.js';
 import { createCall } from './call.js';
+import { createDiag } from './diag.js';
 import { createLook } from './look.js';
 
 const $ = (id) => document.getElementById(id);
@@ -222,6 +223,8 @@ const carParam = new URLSearchParams(location.search).get('carro');
 try { if (carParam === '1') localStorage.setItem('carro', '1'); else if (carParam === '0') localStorage.removeItem('carro'); } catch { /* sin almacenamiento */ }
 const CAR = carParam === '1' || (carParam !== '0' && (() => { try { return localStorage.getItem('carro') === '1'; } catch { return false; } })());
 let car = false;
+// Medidor de la escucha (?diag=1): para ajustar los umbrales con el telefono real.
+const diag = new URLSearchParams(location.search).get('diag') === '1' ? createDiag($('diag')) : null;
 function visitorId() {
   if (KIOSK) return undefined;
   try {
@@ -314,6 +317,7 @@ function sendLocation() {
 }
 
 function onMessage(msg) {
+  diag?.on(msg);
   switch (msg.type) {
     case 'ready':
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
@@ -420,7 +424,7 @@ function startSession() {
   if (live || connecting) return;
   connecting = true; closeReason = '';
   socket?.close();
-  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {});
+  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}) });
 }
 
 /** Franja de marca del enlace de una demo: nombre del negocio, aviso de que es una demo con IA, preguntas sugeridas y contacto. */
@@ -500,9 +504,12 @@ function onMicChunk(buffer) {
   if (live) {
     const now = performance.now();
     if (state === 'speaking' || state === 'thinking') lastTalk = now;
-    if (!gate) socket.sendAudio(buffer); else for (const b of gate.push(buffer, ecoMode(now))) socket.sendAudio(b);
+    let out = 0;
+    if (!gate) { socket.sendAudio(buffer); out = 1; } else for (const b of gate.push(buffer, ecoMode(now))) { socket.sendAudio(b); out++; }
+    diag?.chunk(buffer, out > 0);
     return;
   }
+  diag?.chunk(buffer, false);
   if (!armed || dormant) return; // suspendido sin sesion: no se oye nada; solo despierta con un toque
   prebuffer.push(buffer); if (prebuffer.length > 50) prebuffer.shift(); // ~2 s
   if (connecting || performance.now() < retryAt) { loud = 0; return; }
@@ -521,7 +528,7 @@ async function begin() {
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     await audioCtx.resume();
     serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer;
-    if (!mic) mic = await startMic(audioCtx, onMicChunk);
+    if (!mic) { mic = await startMic(audioCtx, onMicChunk); diag?.mic(audioCtx.sampleRate, mic.settings); }
     armed = true; retryAt = 0; dormant = false;
     startSession();
   } catch (e) {

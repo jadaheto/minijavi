@@ -1057,6 +1057,38 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'sin conectar → YouTube; conectado → Spotify; error, vacío, límite, conexión vencida o reproductor fallido → YouTube; state de un solo uso; token solo para el dueño';
   });
 
+  await check('Escucha: español por defecto; otro alfabeto y frases cortas dudosas no llegan a la pantalla ni al modelo', async () => {
+    const { heardDrop, foreignScript } = await import('../stt/filter');
+    must(!foreignScript('¿Qué hora es, Javi? 3 pm 😀') && foreignScript('Пара.') && foreignScript('hola 你好') && foreignScript('مرحبا'), 'solo las letras de otro alfabeto cuentan');
+    must(heardDrop('Пара.', 0.99, false, 0.4) === 'alfabeto' && heardDrop('ei ei', 0.2, true, 0.4) === 'confianza', 'motivos de descarte');
+    must(heardDrop('ei ei', 0.2, false, 0.4) === '' && heardDrop('ei ei', 0.2, true, 0) === '' && heardDrop('ei ei', undefined, true, 0.4) === '' && heardDrop('hola', 0.9, true, 0.4) === '', 'adelantos, filtro apagado, sin dato y confianza alta no se descartan');
+    must(heardDrop('quiero saber cuánto cuesta un bot de WhatsApp', 0.2, true, 0.4) === '', 'una frase larga no se descarta por confianza');
+    const noop = () => undefined, b = noJev;
+    must(b.cfg.deepgramLanguage === 'es' || !!process.env.DEEPGRAM_LANGUAGE, 'el idioma de la escucha por defecto es español');
+    const asked: string[] = [], shown: any[] = []; let h: any;
+    const llm = { chat: async function* (messages: any[]) { asked.push(String(messages.filter((m) => m.role === 'user').at(-1)?.content ?? '').split('\n')[0]); yield { type: 'text', delta: 'Son las tres.' }; }, complete: async () => '{}' } as any;
+    const gw = new (SessionGateway as any)(b.cfg, {}, { open: (handlers: any) => { h = handlers; return { send: noop, close: noop }; } }, llm, { definitions: async () => [], run: async () => ({ text: 'hecho' }) }, { verify: () => null }, { get: noop, ids: () => [] }, { get: async () => null, valid: () => false, save: async () => undefined },
+      { enabled: false }, { enabled: false, onDone: noop, onAudit: noop, onProgress: noop, busy: () => undefined, unseen: () => [], pendingAudits: () => [], defaultModel: { label: '' } }, { enabled: false }, usage, { get: async () => undefined, logConversation: noop }, { enabled: false, canGenerate: false, newState: () => ({ title: '', kind: '', items: [], index: 0 }) },
+      alerts, { prompt: () => '' }, { add: async () => undefined, analyze: async () => ({}) }, b.optout, b.guard, b.capable, b.catalog);
+    const client = { readyState: 1, OPEN: 1, send: (raw: string) => { shown.push(JSON.parse(raw)); }, on: noop, close: noop };
+    const sess: any = { n: 1, ready: false, owner: true, diag: true, history: [], finals: [], turnId: 0, clientPlaying: false, lastActivity: Date.now(), leads: 0, userTurns: 0, langs: [], timers: [], notes: [], startedAt: Date.now(), lastTurnEnd: 0, lastStatus: 0, imageSearches: 0, leadIds: [], demos: 0, cases: 0, demo: { on: false, business: '', kind: '', turns: 0 }, suspended: false, suspendedAt: 0, waking: false, canSuspend: true, browserTts: true, lastSpoken: '', lastPlayEnd: 0, origin: '' };
+    gw.start(client, sess, null); await wait(300); // el saludo
+    sess.turn = undefined; sess.clientPlaying = false; shown.length = 0; asked.length = 0;
+    h.onTranscript('Пара.', false, false, undefined, 0.9); h.onTranscript('Пара.', true, true, undefined, 0.9); await wait(150);
+    h.onTranscript('ei ei', true, true, undefined, 0.21); await wait(150);
+    must(!asked.length && !shown.some((m) => m.type === 'user_partial' || m.type === 'user_final'), `el ruido no debe llegar al modelo ni a la pantalla: ${JSON.stringify(asked)}`);
+    must(shown.filter((m) => m.type === 'diag').map((m) => m.drop).join() === 'alfabeto,alfabeto,confianza' && shown.find((m) => m.type === 'diag' && m.drop === 'confianza')?.conf === 21, 'el medidor recibe qué se descartó y por qué');
+    h.onTranscript('¿Qué hora es?', true, true, undefined, 0.93); await wait(300);
+    must(asked.length === 1 && asked[0].includes('Qué hora es') && shown.some((m) => m.type === 'user_final'), `una frase clara sí se atiende: ${JSON.stringify(asked)}`);
+    must(sess.lastLang === 'es' || !!process.env.DEEPGRAM_LANGUAGE, 'sin detección de idioma, el idioma del turno es el configurado');
+    for (const t of sess.timers) { clearInterval(t); clearTimeout(t); } sess.ready = false;
+    const off: any = { ...sess, diag: false, ready: false, history: [], finals: [], langs: [], timers: [], turn: undefined }; const before = shown.length;
+    gw.start(client, off, null); await wait(200); shown.length = 0; h.onTranscript('ei ei', true, true, undefined, 0.2); await wait(100);
+    must(!shown.some((m) => m.type === 'diag'), 'sin ?diag=1 no se envía nada del medidor'); void before;
+    for (const t of off.timers) { clearInterval(t); clearTimeout(t); } off.ready = false;
+    return 'español fijo; cirílico, chino y árabe descartados; «ei ei» con confianza 0,21 descartado; frase larga o clara pasa; el medidor solo con ?diag=1';
+  });
+
   await check('Modo carro: solo atiende las frases con su nombre (o las que siguen a una respuesta) y no saluda', async () => {
     const noop = () => undefined, b = noJev;
     const asked: string[] = []; let said = '', interrupts = 0, ready: any;

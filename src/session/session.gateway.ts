@@ -28,6 +28,7 @@ import { MemoryService, VisitorMemory } from '../memory/memory.service';
 import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { GalleryItem, GalleryState, ImagesService } from '../images/images.service';
 import { DeepgramService, SttStream } from '../stt/deepgram.service';
+import { heardDrop } from '../stt/filter';
 import { asData, demoTurns, DemoState, ToolsService } from '../tools/tools.service';
 import { DemoDocsService, DemoPage, DocUpdate } from '../demo/demo-docs.service';
 import { DemoSendService } from '../demo/demo-send.service';
@@ -86,6 +87,7 @@ interface Session {
   userTurns: number;
   langs: string[];       // idiomas detectados en la frase en curso
   lastLang: string;      // idioma del ultimo texto reconocido (tambien en resultados parciales)
+  diag?: boolean;        // la pagina pidio el medidor de la escucha (?diag=1)
   convLang?: string;     // idioma en que va la conversacion (lo fijan las frases de 3 palabras o mas)
   spec?: Spec;
   ctxCache?: { key: string; ctx: Promise<string> }; // contexto de la base de conocimiento para la frase en curso
@@ -534,6 +536,7 @@ export class SessionGateway implements OnGatewayConnection {
         if (this.active >= this.cfg.maxSessions) { this.send(client, { type: 'error', reason: 'ocupado' }); client.close(4429, 'ocupado'); return; }
         if (!s.owner && this.memory.valid(msg.visitor)) s.visitor = msg.visitor;
         if (msg.car === true && !internal) s.car = true; // modo carro: lo pide la pagina con ?carro=1
+        if (msg.diag === true && !internal) s.diag = true; // medidor (?diag=1): la pagina muestra que oyo la escucha y con que confianza
         if (internal && typeof msg.phone === 'string' && /^\+?\d{8,15}$/.test(msg.phone)) s.callerPhone = msg.phone;
         clearTimeout(authTimer);
         if (s.starting) return; s.starting = true;
@@ -622,7 +625,16 @@ export class SessionGateway implements OnGatewayConnection {
       // Idioma: en modo carro la escucha es solo en español (con ruido y musica la deteccion de idioma falla y el avatar
       // terminaba respondiendo en ingles). En una sesion del dueño con musica sonando tampoco se cambia de idioma por lo
       // que se oiga: la letra de una cancion en ingles no es Javier hablando en ingles.
-      onTranscript: (text, isFinal, speechFinal, lang) => this.onTranscript(client, s, text, isFinal, speechFinal, s.car || s.music?.playing ? 'es' : lang),
+      onTranscript: (text, isFinal, speechFinal, lang, conf) => {
+        // Ruido: lo que llega en otro alfabeto, o un par de palabras de las que la escucha no esta segura, no es la
+        // persona hablando. No va a la pantalla ni al modelo; el fin de frase si se respeta.
+        const drop = heardDrop(text, conf, isFinal, this.cfg.listenMinConfidence);
+        if (drop) this.usage.add(`escucha_descartado_${drop}`);
+        if (s.diag && text && (isFinal || drop)) this.send(client, { type: 'diag', text: text.slice(0, 80), conf: typeof conf === 'number' ? Math.round(conf * 100) : null, drop });
+        // Con la escucha en un solo idioma Deepgram no dice el idioma: es el configurado.
+        const mono = this.cfg.deepgramLanguage === 'multi' ? undefined : this.cfg.deepgramLanguage.slice(0, 2);
+        this.onTranscript(client, s, drop ? '' : text, isFinal, speechFinal, s.car || s.music?.playing ? 'es' : lang ?? mono);
+      },
       onUtteranceEnd: () => this.commit(client, s),
       onClose: (reason) => { if (s.ready) { this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`); this.alerts.report('Deepgram (escucha)', `la conexión se cerró (${reason})`); this.send(client, { type: 'error', reason: 'escucha' }); client.close(1011, 'stt'); } },
     }, s.car ? 'es' : undefined, s.car ? ['Javi', 'Javier'] : []); // en el carro, que oiga bien su nombre entre el ruido

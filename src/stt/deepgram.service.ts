@@ -5,7 +5,7 @@ import { UsageService } from '../usage/usage.service';
 
 export interface SttHandlers {
   /** Texto reconocido. isFinal: el tramo ya no cambia. speechFinal: Deepgram detecto fin de frase. */
-  onTranscript(text: string, isFinal: boolean, speechFinal: boolean, lang?: string): void;
+  onTranscript(text: string, isFinal: boolean, speechFinal: boolean, lang?: string, conf?: number): void;
   /** Respaldo del fin de frase: no hubo palabras nuevas durante utterance_end_ms. */
   onUtteranceEnd(): void;
   onClose(reason: string): void;
@@ -24,7 +24,7 @@ export class DeepgramService {
   constructor(private readonly cfg: ConfigService, private readonly usage: UsageService) {}
 
   /**
-   * `language` fija el idioma de esta escucha (el modo carro usa solo español); sin el, el configurado (multi).
+   * `language` fija el idioma de esta escucha (el modo carro usa solo español); sin el, el configurado (español desde el 2026-12-03; `multi` detecta el idioma pero con ruido escribe en otros alfabetos).
    * `keyterms`: palabras que el modelo debe reconocer mejor (Keyterm Prompting de nova-3, documentacion leida el
    * 2026-11-20: parametro `keyterm` repetido por cada termino, tambien en streaming).
    */
@@ -43,7 +43,7 @@ export class DeepgramService {
     ws.on('open', () => { for (const b of pending.splice(0)) ws.send(b); });
     ws.on('message', (raw) => {
       let m: any; try { m = JSON.parse(raw.toString()); } catch { return; }
-      if (m.type === 'Results') h.onTranscript((m.channel?.alternatives?.[0]?.transcript ?? '').trim(), !!m.is_final, !!m.speech_final, m.channel?.alternatives?.[0]?.languages?.[0]); // languages solo llega con language=multi
+      if (m.type === 'Results') h.onTranscript((m.channel?.alternatives?.[0]?.transcript ?? '').trim(), !!m.is_final, !!m.speech_final, m.channel?.alternatives?.[0]?.languages?.[0], typeof m.channel?.alternatives?.[0]?.confidence === 'number' ? m.channel.alternatives[0].confidence : undefined); // languages solo llega con language=multi
       else if (m.type === 'UtteranceEnd') h.onUtteranceEnd();
       else if (m.type === 'Error') this.log.error(`Deepgram: ${m.description ?? m.message ?? 'error'}`);
     });

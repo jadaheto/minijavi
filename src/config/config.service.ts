@@ -19,6 +19,8 @@ export class ConfigService {
   readonly deepgramApiKey: string;
   readonly deepgramModel: string;
   readonly deepgramLanguage: string;
+  /** Confianza minima de un tramo corto de la escucha para tomarlo en cuenta (ESCUCHA_CONFIANZA; 0 = no se mira). */
+  readonly listenMinConfidence: number;
   readonly deepseekApiKey: string;
   readonly deepseekModel: string;
   readonly systemPrompt: string;
@@ -355,7 +357,8 @@ export class ConfigService {
     this.elevenModelId = str('ELEVENLABS_MODEL_ID', 'eleven_v4_turbo');
     this.deepgramApiKey = required('DEEPGRAM_API_KEY');
     this.deepgramModel = str('DEEPGRAM_MODEL', 'nova-3');
-    this.deepgramLanguage = str('DEEPGRAM_LANGUAGE', 'multi');
+    this.deepgramLanguage = str('DEEPGRAM_LANGUAGE', 'es'); // solo español (decision de Javier, 2026-12-03); 'multi' detecta el idioma
+    this.listenMinConfidence = Math.min(0.95, Math.max(0, process.env.ESCUCHA_CONFIANZA === undefined || process.env.ESCUCHA_CONFIANZA === '' ? 0.4 : Number(process.env.ESCUCHA_CONFIANZA) || 0));
     this.deepseekApiKey = required('DEEPSEEK_API_KEY');
     this.deepseekModel = str('DEEPSEEK_MODEL', 'deepseek-flash');
     this.timezone = str('TIMEZONE', 'America/Bogota');

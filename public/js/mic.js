@@ -8,5 +8,5 @@ export async function startMic(ctx, onChunk) {
   const node = new AudioWorkletNode(ctx, 'mic-processor', { numberOfInputs: 1, numberOfOutputs: 0 });
   node.port.onmessage = (ev) => onChunk(ev.data);
   source.connect(node);
-  return { stop() { try { source.disconnect(); node.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); } };
+  return { settings: stream.getAudioTracks()[0]?.getSettings?.() ?? {}, stop() { try { source.disconnect(); node.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); } };
 }

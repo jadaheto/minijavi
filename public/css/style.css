@@ -574,3 +574,11 @@ body.showing:has(.call:not([hidden])) .subtitles { bottom: calc(var(--strip) + 1
 .self-seeing { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 4px 6px; border-radius: 8px; background: rgba(10, 13, 17, .78); font-size: 13px; text-align: center; }
 .self-seeing[hidden] { display: none; }
 .self.seeing { box-shadow: 0 10px 34px rgba(0, 0, 0, .5), 0 0 0 3px #8fb8ff; }
+
+/* Medidor de la escucha (?diag=1) */
+.diag { box-sizing: border-box; position: fixed; right: 8px; top: calc(max(8px, env(safe-area-inset-top)) + 4px); z-index: 20; width: min(92vw, 340px); padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, .78); color: #e8eef5; font: 11px/1.45 ui-monospace, Menlo, monospace; pointer-events: none; overflow-wrap: anywhere; }
+.diag[hidden] { display: none; }
+.diag-bar { position: relative; height: 8px; margin: 4px 0; border-radius: 4px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+.diag-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #199e70; }
+.diag-bar b { position: absolute; top: 0; bottom: 0; width: 2px; background: #c98500; }
+.diag-drop { color: #f0a48a; }
