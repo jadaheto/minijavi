@@ -5,6 +5,9 @@ export interface TgButton { text: string; data: string }
 /** Un boton pulsado en un mensaje del bot. `answer` le responde a quien lo pulso; `edit` cambia el mensaje y le quita los botones. */
 export interface TgPress { data: string; answer(text: string): Promise<void>; edit(text: string): Promise<void> }
 
+/** Un mensaje que Javier le escribió al bot en su chat privado. Solo llega lo ya comprobado (chat configurado, privado, de una persona). */
+export interface TgMessage { id: number; at: Date; text: string; voice?: { fileId: string; seconds: number; bytes: number }; photo?: { fileId: string; bytes: number }[]; other?: string }
+
 /**
  * Telegram con botones (etapa 2b, pedida por Javier el 2026-11-18). Hasta ahora el avatar solo ENVIABA por Telegram; para
  * que Javier apruebe o rechace con un toque hay que recibir la pulsacion. Decision de Javier: por consulta periodica
@@ -26,6 +29,7 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
   private readonly log = new Logger(TelegramService.name);
   private handler?: (press: TgPress) => Promise<void>;
   private prefixed = new Map<string, (press: TgPress) => Promise<void>>();
+  private inbox?: (msg: TgMessage) => Promise<void>;
   private stop = new AbortController();
   private offset = 0;
   /** Por que no hay botones ('' = funcionando o aun sin arrancar). Lo muestra el panel. */
@@ -36,6 +40,47 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
   get enabled() { return !!(this.cfg.telegramBotToken && this.cfg.telegramChatId); }
   private api(method: string, body: unknown, signal?: AbortSignal) {
     return fetch(`https://api.telegram.org/bot${this.cfg.telegramBotToken}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal ?? AbortSignal.timeout(10_000) });
+  }
+
+  /**
+   * Quien atiende los MENSAJES de Javier (el chat de modo dueño). Bot API 10.5 leída el 2026-12-11: getUpdates con
+   * allowed_updates ["message", "callback_query"]; Message {message_id, from{is_bot}, chat{id, type "private"|…}, date en
+   * segundos, text, voice{file_id, duration, file_size}, photo[]{file_id, file_size}}; sendChatAction "typing" dura 5 s o
+   * hasta que llega un mensaje del bot; getFile → file_path, descarga en /file/bot<token>/<file_path>, hasta 20 MB.
+   */
+  onMessage(fn: (msg: TgMessage) => Promise<void>) { this.inbox = fn; }
+  /** "Escribiendo…" (o "grabando audio…") en el chat de Javier. */
+  async action(kind: 'typing' | 'record_voice' = 'typing'): Promise<void> { if (this.enabled) await this.api('sendChatAction', { chat_id: this.cfg.telegramChatId, action: kind }, AbortSignal.timeout(5000)).catch(() => undefined); }
+  /** Un texto largo, partido en mensajes de hasta 3.800 caracteres por párrafos. Devuelve cuántos salieron. */
+  async say(text: string): Promise<number> {
+    let rest = text.trim(), n = 0;
+    while (rest && n < 6) {
+      let cut = rest.length <= 3800 ? rest.length : Math.max(rest.lastIndexOf('\n', 3800), rest.lastIndexOf('. ', 3800) + 1);
+      if (cut < 1000) cut = Math.min(rest.length, 3800);
+      if ((await this.send(rest.slice(0, cut).trim())) === null) break;
+      n++; rest = rest.slice(cut).trim();
+    }
+    return n;
+  }
+  /** Nota de voz (Ogg/Opus) al chat de Javier. */
+  async voice(audio: Buffer): Promise<boolean> {
+    if (!this.enabled) return false;
+    try {
+      const form = new FormData(); form.append('chat_id', this.cfg.telegramChatId); form.append('voice', new Blob([new Uint8Array(audio)], { type: 'audio/ogg' }), 'respuesta.ogg');
+      return (await fetch(`https://api.telegram.org/bot${this.cfg.telegramBotToken}/sendVoice`, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) })).ok;
+    } catch { return false; }
+  }
+  /** Baja un archivo que Javier mandó (nota de voz, foto), con tope de tamaño. Los errores no llevan la dirección (trae el token). */
+  async download(fileId: string, maxBytes: number): Promise<Buffer> {
+    const info: any = await (await this.api('getFile', { file_id: fileId })).json().catch(() => ({}));
+    const path = String(info?.result?.file_path ?? ''), size = Number(info?.result?.file_size) || 0;
+    if (!info?.ok || !path || /\.\.|^\/|[^\w./-]/.test(path)) throw new Error('Telegram no entregó el archivo');
+    if (size > maxBytes) throw new Error('el archivo es demasiado grande');
+    let res: Response; try { res = await fetch(`https://api.telegram.org/file/bot${this.cfg.telegramBotToken}/${path}`, { signal: AbortSignal.timeout(30_000) }); } catch (e) { throw new Error(`no se pudo bajar el archivo (${(e as Error).name})`); }
+    if (!res.ok) throw new Error(`Telegram respondió ${res.status} al bajar el archivo`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error('el archivo es demasiado grande');
+    return buf;
   }
 
   /** Quien atiende las pulsaciones (la bandeja de aprobaciones). */
@@ -84,7 +129,7 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
     await this.api('editMessageText', { chat_id: this.cfg.telegramChatId, message_id: messageId, text: text.slice(0, 3900), reply_markup: { inline_keyboard: [] } }).catch(() => undefined);
   }
 
-  onApplicationBootstrap() { if (this.enabled && this.cfg.telegramButtons && (this.handler || this.prefixed.size)) void this.start(); else if (this.enabled && !this.cfg.telegramButtons) this.problem = 'los botones están apagados (TELEGRAM_BUTTONS=0)'; }
+  onApplicationBootstrap() { if (this.enabled && this.cfg.telegramButtons && (this.handler || this.prefixed.size || this.inbox)) void this.start(); else if (this.enabled && !this.cfg.telegramButtons) this.problem = 'los botones están apagados (TELEGRAM_BUTTONS=0)'; }
   onModuleDestroy() { this.stop.abort(); }
 
   private async start() {
@@ -93,7 +138,7 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
       const info: any = await (await this.api('getWebhookInfo', {})).json();
       if (info?.result?.url) { this.problem = 'el bot tiene un webhook registrado; los botones no funcionan así (aprueba desde el panel)'; this.log.warn(`botones de Telegram apagados: ${this.problem}`); return; }
     } catch { /* sin red al arrancar: se intenta la consulta igual */ }
-    this.polling = true; this.log.log('botones de Telegram: escuchando pulsaciones');
+    this.polling = true; this.log.log(`Telegram: escuchando pulsaciones${this.inbox ? ' y mensajes de Javier' : ''}`);
     void this.loop();
   }
 
@@ -101,7 +146,7 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
     let wait = 1000;
     while (!this.stop.signal.aborted) {
       try {
-        const res = await this.api('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['callback_query'] }, AbortSignal.any([this.stop.signal, AbortSignal.timeout(35_000)]));
+        const res = await this.api('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: this.inbox ? ['callback_query', 'message'] : ['callback_query'] }, AbortSignal.any([this.stop.signal, AbortSignal.timeout(35_000)]));
         const d: any = await res.json().catch(() => ({}));
         if (res.status === 409) { this.problem = 'otro proceso está leyendo las pulsaciones de este bot (¿un servidor local con el mismo token?)'; await sleep(30_000, this.stop.signal); continue; }
         if (!res.ok || !d.ok) throw new Error(`Telegram respondió ${res.status}`);
@@ -116,6 +161,16 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Una novedad de Telegram. Publico para poder probarlo sin red. */
   async handle(update: any): Promise<void> {
+    const m = update?.message;
+    if (m && this.inbox) {
+      // Solo vale un mensaje del chat PRIVADO configurado, escrito por una persona. Todo lo demás se ignora sin responder.
+      if (String(m.chat?.id ?? '') !== String(this.cfg.telegramChatId) || m.chat?.type !== 'private' || m.from?.is_bot !== false) { this.log.warn('mensaje de un chat que no es el de Javier: ignorado'); return; }
+      const photo = Array.isArray(m.photo) ? m.photo.filter((x: any) => typeof x?.file_id === 'string').map((x: any) => ({ fileId: String(x.file_id), bytes: Number(x.file_size) || 0 })) : undefined;
+      await this.inbox({ id: Number(m.message_id) || 0, at: new Date((Number(m.date) || 0) * 1000), text: String(m.text ?? m.caption ?? '').slice(0, 4000),
+        ...(m.voice?.file_id ? { voice: { fileId: String(m.voice.file_id), seconds: Number(m.voice.duration) || 0, bytes: Number(m.voice.file_size) || 0 } } : {}), ...(photo?.length ? { photo } : {}),
+        ...(!m.text && !m.voice && !photo?.length ? { other: m.audio ? 'audio' : m.document ? 'documento' : m.video || m.video_note ? 'video' : m.sticker ? 'sticker' : m.location ? 'ubicación' : 'otro' } : {}) });
+      return;
+    }
     const q = update?.callback_query;
     if (!q?.id || typeof q.data !== 'string') return;
     const answer = async (text: string) => { await this.api('answerCallbackQuery', { callback_query_id: q.id, text: text.slice(0, 190) }).catch(() => undefined); };

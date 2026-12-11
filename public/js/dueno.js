@@ -68,7 +68,7 @@ const pretty = (k) => String(k).replace(/_/g, ' ').replace(/^formulario:/, 'form
 const SOURCE = (k) => (k === 'sin dato' ? 'Sin dato (anteriores)' : k === 'voz' ? 'Conversación en el sitio' : k === 'llamada' ? 'Llamada de WhatsApp' : pretty(k));
 
 // ---------- pestañas ----------
-const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, adk: loadAdk, dispositivos: loadDevices };
+const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, adk: loadAdk, dispositivos: loadDevices };
 function show(tab) {
   if (!loaders[tab]) tab = 'resumen';
   for (const b of $('tabs').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -875,6 +875,43 @@ async function loadIdeas() {
   }));
 }
 $('idea-form')?.addEventListener('submit', async (e) => { e.preventDefault(); if (await ideaAct('', { text: $('idea-text').value }, 'Anotando…')) $('idea-text').value = ''; });
+
+// Rutinas: consultas con horario que el avatar corre solo. Se crean por voz; aquí se ven, se pausan, se prueban y se borran.
+async function loadRoutines(keep) {
+  const d = await json('rutinas'), list = d.routines || [], alive = list.filter((r) => r.status !== 'terminada');
+  $('rut-count').textContent = d.enabled ? `(${alive.length} de ${d.max})` : '';
+  $('rut-note').textContent = !d.enabled ? 'Las rutinas están apagadas.'
+    : `Se crean hablando con el avatar: «todos los lunes a las 8 dime los interesados calientes», «a las 5 dime cómo va la batería del carro». Solo consultan: no cambian ni envían nada. Te llegan por Telegram y a tu placa; de noche esperan a la mañana, salvo las urgentes. Hoy van ${d.today} de ${d.daily} ejecuciones.`;
+  if (!keep) $('rut-msg').textContent = '';
+  const STATUS = { activa: ['Activa', 'ok'], pausada: ['En pausa', 'warn'], terminada: ['Terminada', ''] };
+  const btn = (text, fn, cls = 'small') => { const b = el('button', { type: 'button', className: cls, textContent: text }); b.addEventListener('click', () => fn(b)); return b; };
+  const sure = (text, fn) => btn(text, (b) => { if (b.dataset.sure) fn(); else { b.dataset.sure = '1'; b.textContent = '¿Seguro? Toca otra vez'; } }, 'small danger');
+  const act = async (id, body, working, out) => {
+    $('rut-msg').textContent = working || 'Un momento…';
+    const r = await api(`rutinas/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), x = await r.json().catch(() => ({}));
+    await loadRoutines(true); $('rut-msg').textContent = x.message || (r.ok ? 'Hecho.' : `No se pudo (${r.status}).`);
+    if (out && x.result) { const box = $(`rut-out-${id}`); if (box) { box.textContent = x.result; box.hidden = false; } }
+  };
+  $('rut-list').replaceChildren(...list.map((r) => {
+    const [label, tone] = STATUS[r.status] || [r.status, ''];
+    return el('li', {},
+      el('div', { className: 'row between' }, el('strong', { textContent: r.title }), el('span', {}, r.urgent ? el('span', { className: 'chip warn', textContent: 'Urgente' }) : null, ' ', el('span', { className: `chip ${tone}`, textContent: label }))),
+      el('small', { className: 'muted', textContent: [r.when, r.status === 'activa' && r.next_at ? `próxima ${fecha(r.next_at)}` : '', `${r.runs} ejecuci${r.runs === 1 ? 'ón' : 'ones'}`, r.fails ? `${r.fails} fallo${r.fails === 1 ? '' : 's'} seguido${r.fails === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') }),
+      el('p', { style: 'margin:6px 0 0', textContent: r.prompt }),
+      r.last_at ? el('details', {}, el('summary', { textContent: `Último resultado (${fecha(r.last_at)}${r.last_ok ? '' : ', falló'})` }), el('pre', { className: 'adk-pre', textContent: r.last_result })) : null,
+      el('pre', { className: 'adk-pre', hidden: true, id: `rut-out-${r.id}` }),
+      el('div', { className: 'row', style: 'margin-top:8px' },
+        btn('Probar ahora', () => act(r.id, { accion: 'probar' }, 'Corriendo la rutina… puede tardar hasta un minuto.', true), 'small primary'),
+        r.status === 'activa' ? btn('Pausar', () => act(r.id, { accion: 'pausar' })) : r.status === 'pausada' ? btn('Reanudar', () => act(r.id, { accion: 'reanudar' })) : null,
+        r.status !== 'terminada' ? btn(r.urgent ? 'Quitar urgente' : 'Marcar urgente', () => act(r.id, { accion: 'urgente', urgente: !r.urgent })) : null,
+        sure('Borrar', () => act(r.id, { accion: 'borrar' }))));
+  }));
+  const runs = d.runs || []; $('rut-runs-title').hidden = !runs.length;
+  $('rut-runs').replaceChildren(...runs.map((x) => el('li', {},
+    el('div', { className: 'row between' }, el('strong', { textContent: x.title }), el('span', { className: `chip ${!x.ok ? 'bad' : x.silent ? '' : 'ok'}`, textContent: !x.ok ? 'Falló' : x.silent ? 'Sin novedades' : x.delivered === 'pendiente' ? 'Esperando entrega' : x.delivered === 'descartada' ? 'No se entregó' : 'Entregada' })),
+    el('small', { className: 'muted', textContent: [fecha(x.at), `${(x.ms / 1000).toFixed(1)} s`, x.untrusted ? 'incluye texto de terceros' : ''].filter(Boolean).join(' · ') }),
+    x.silent ? null : el('p', { style: 'margin:6px 0 0; white-space:pre-wrap', textContent: x.result }))));
+}
 
 async function loadImages() {
   const { enabled, images } = await json('images');

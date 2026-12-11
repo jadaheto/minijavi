@@ -269,6 +269,14 @@ export class ConfigService {
   readonly vision: boolean;
   /** Ideas del dueño: anotarlas, pensarlas con el avatar y dejar un borrador (IDEAS=0 lo apaga). */
   readonly ideas: boolean;
+  /** Rutinas programadas por voz (solo dueño): activas, cuantas puede haber y cuantas ejecuciones al dia. */
+  readonly routines: boolean;
+  readonly routinesMax: number;
+  readonly routinesDaily: number;
+  /** Hablarle al avatar por Telegram en modo dueño: activo, respuestas por hora y dias que se guarda el hilo. */
+  readonly telegramChat: boolean;
+  readonly telegramChatHour: number;
+  readonly telegramChatDays: number;
   /** Tareas de agentes ADK en Plane (ADK_TAREAS=0 lo apaga): etiqueta que las marca, cada cuantos minutos se mira, proyectos (vacio = todos) y tope del PDF del flujo. */
   readonly adk: boolean;
   readonly adkLabel: string;
@@ -501,6 +509,12 @@ export class ConfigService {
     this.imagesPerSession = int('IMAGES_PER_SESSION', 4, 0);
     this.vision = str('VISION', '1') !== '0';
     this.ideas = str('IDEAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
+    this.routines = str('RUTINAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
+    this.routinesMax = Math.min(100, int('RUTINAS_MAX', 20, 1));
+    this.routinesDaily = int('RUTINAS_DIA', 40, 0);
+    this.telegramChat = str('TELEGRAM_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('TELEGRAM_BOT_TOKEN') && !!str('TELEGRAM_CHAT_ID');
+    this.telegramChatHour = int('TELEGRAM_CHAT_HORA', 60, 1);
+    this.telegramChatDays = int('TELEGRAM_CHAT_DIAS', 7, 1);
     this.adk = str('ADK_TAREAS', '1') !== '0';
     this.adkLabel = str('ADK_ETIQUETA', 'adk').slice(0, 40) || 'adk';
     this.adkCheckMin = int('ADK_REVISAR_MIN', 10, 0);
@@ -626,7 +640,7 @@ ${readFileSync(costenoFile, 'utf8').trim()}` : '';
       Object.assign(this as any, {
         business: b, greeting: b.saludo, elevenVoiceId: b.voz || this.elevenVoiceId, costenoPrompt: '',
         ownerSecret: '', claudeToken: '', planeMcpUrl: '', youtubeApiKey: '', spotifyClientId: '', spotifyClientSecret: '', teslaClientId: '', teslaClientSecret: '',
-        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false, ideas: false,
+        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false, ideas: false, routines: false, telegramChat: false,
         briefHour: -1, followupHour: -1, demoDocs: false, knowDocs: false, avatarCustom: false, vaultKey: '', callMode: 'rechazar', whatsappReplies: this.whatsappReplies === 'avatar' ? 'avatar' : 'off', n8nWebhookUrl: '', leadsWebhookUrl: '', visitorMemoryDays: 0, visitReports: false,
       });
     }

@@ -29,6 +29,7 @@
         <div class="group"><h2>Hoy</h2>
           <button role="tab" data-tab="resumen">Resumen</button>
           <button role="tab" data-tab="ideas">Ideas <span class="count" data-count="ideas"></span></button>
+          <button role="tab" data-tab="rutinas">Rutinas <span class="count" data-count="rutinas"></span></button>
           <button role="tab" data-tab="aprobaciones">Aprobaciones <span class="count" data-count="aprobaciones"></span></button>
         </div>
         <div class="group"><h2>Clientes</h2>
@@ -260,6 +261,15 @@
           </form>
           <p class="muted" id="idea-msg" aria-live="polite"></p>
           <ul class="list" id="idea-list"></ul>
+        </section>
+
+        <section data-view="rutinas" class="card" hidden>
+          <h2>Rutinas <small id="rut-count"></small></h2>
+          <p class="muted" id="rut-note">Consultas que el avatar hace solo a una hora y te manda por Telegram y a tu placa.</p>
+          <p class="muted" id="rut-msg" aria-live="polite"></p>
+          <ul class="list" id="rut-list"></ul>
+          <h3 id="rut-runs-title" hidden>Últimas ejecuciones</h3>
+          <ul class="list" id="rut-runs"></ul>
         </section>
 
         <section data-view="adk" class="card" hidden>
