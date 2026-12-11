@@ -77,6 +77,7 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private me: string | undefined;
   private labels = new Map<string, { at: number; id: string }>();
+  private denied = new Set<string>(); // proyectos que Plane no deja leer (ya avisados en el registro)
   private readonly uploads = new Map<string, Upload>();
   private scanning?: Promise<{ found: number; fresh: AdkTask[]; error?: string }>;
   lastScan = 0; lastError = '';
@@ -140,15 +141,28 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
       let projects: any[] = ((await this.plane.read('list_projects', { per_page: 100 }))?.results ?? []).filter((p: any) => p?.id && !p.archived_at);
       if (this.cfg.adkProjects.length) projects = projects.filter((p) => this.cfg.adkProjects.some((x) => plain(x) === plain(String(p.name)) || plain(x) === plain(String(p.identifier)) || x.toLowerCase() === String(p.id).toLowerCase()));
       const seen: AdkTask[] = [], fresh: AdkTask[] = [], now = new Date().toISOString();
-      for (const p of projects.slice(0, 60)) {
-        // La etiqueta es de cada proyecto: se busca una vez cada 6 horas (un proyecto sin la etiqueta no gasta mas consultas).
-        let lab = this.labels.get(String(p.id));
-        if (!lab || Date.now() - lab.at > 6 * 3600_000) {
-          const all: any[] = (await this.plane.read('list_labels', { project_id: p.id }))?.results ?? [];
-          lab = { at: Date.now(), id: String(all.find((l) => plain(String(l?.name)) === want)?.id ?? '') }; this.labels.set(String(p.id), lab);
+      const list = projects.slice(0, 60); let failed = 0, firstError = '';
+      for (const p of list) {
+        // Un proyecto que falla no tumba la revision de los demas. Sin permiso (403: Javier ve el proyecto pero no es miembro) se deja
+        // de mirar por 6 horas; cualquier otro fallo se reintenta en la vuelta siguiente.
+        let lab = this.labels.get(String(p.id)); let states: any, items: any;
+        try {
+          // La etiqueta es de cada proyecto: se busca una vez cada 6 horas (un proyecto sin la etiqueta no gasta mas consultas).
+          if (!lab || Date.now() - lab.at > 6 * 3600_000) {
+            const all: any[] = (await this.plane.read('list_labels', { project_id: p.id }))?.results ?? [];
+            lab = { at: Date.now(), id: String(all.find((l) => plain(String(l?.name)) === want)?.id ?? '') }; this.labels.set(String(p.id), lab);
+          }
+          if (!lab.id) continue;
+          [states, items] = await Promise.all([this.plane.read('list_states', { project_id: p.id }), this.plane.read('list_work_items', { project_id: p.id, per_page: 100, order_by: '-updated_at' })]);
+        } catch (e) {
+          const why = (e as Error).message; failed++; firstError ||= why;
+          if (/\b403\b|forbidden|permission/i.test(why)) {
+            if (!this.denied.has(String(p.id))) { this.denied.add(String(p.id)); this.log.warn(`Plane no deja leer el proyecto «${clean(p.name, 60)}» (sin permiso): se salta`); }
+            this.labels.set(String(p.id), { at: Date.now(), id: '' });
+          } else this.log.warn(`no se pudo revisar el proyecto «${clean(p.name, 60)}» de Plane (${why.slice(0, 160)})`);
+          continue;
         }
-        if (!lab.id) continue;
-        const [states, items] = await Promise.all([this.plane.read('list_states', { project_id: p.id }), this.plane.read('list_work_items', { project_id: p.id, per_page: 100, order_by: '-updated_at' })]);
+        if (!lab?.id) continue;
         const closed = new Set<string>(((states?.results ?? []) as any[]).filter((s) => ['completed', 'cancelled'].includes(String(s?.group))).map((s) => String(s.id)));
         for (const i of (items?.results ?? []) as any[]) {
           if (!i?.id || !Array.isArray(i.labels) || !i.labels.map(String).includes(lab.id) || closed.has(String(i.state))) continue;
@@ -163,6 +177,7 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
           seen.push(t);
         }
       }
+      if (list.length && failed === list.length) throw new Error(firstError); // ninguno respondio: es un fallo de Plane, no de un proyecto
       this.lastScan = Date.now(); this.lastError = '';
       if (fresh.length) this.announce(fresh);
       return { found: seen.length, fresh };

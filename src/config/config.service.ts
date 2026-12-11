@@ -271,6 +271,10 @@ export class ConfigService {
   readonly ideas: boolean;
   /** Rutinas programadas por voz (solo dueño): activas, cuantas puede haber y cuantas ejecuciones al dia. */
   readonly routines: boolean;
+  /** Conversaciones pasadas del dueño: guardarlas para poder buscarlas; días que se conserva el texto y el resumen. */
+  readonly ownerTalks: boolean;
+  readonly ownerTalksDays: number;
+  readonly ownerTalksSummaryDays: number;
   readonly routinesMax: number;
   readonly routinesDaily: number;
   /** Hablarle al avatar por Telegram en modo dueño: activo, respuestas por hora y dias que se guarda el hilo. */
@@ -510,6 +514,9 @@ export class ConfigService {
     this.vision = str('VISION', '1') !== '0';
     this.ideas = str('IDEAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
     this.routines = str('RUTINAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
+    this.ownerTalks = str('MIS_CONVERSACIONES', '1') !== '0' && str('OWNER_SECRET').length >= 16;
+    this.ownerTalksDays = int('MIS_CONVERSACIONES_DIAS', 90, 0);
+    this.ownerTalksSummaryDays = int('MIS_CONVERSACIONES_RESUMEN_DIAS', 365, 0);
     this.routinesMax = Math.min(100, int('RUTINAS_MAX', 20, 1));
     this.routinesDaily = int('RUTINAS_DIA', 40, 0);
     this.telegramChat = str('TELEGRAM_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('TELEGRAM_BOT_TOKEN') && !!str('TELEGRAM_CHAT_ID');
@@ -640,7 +647,7 @@ ${readFileSync(costenoFile, 'utf8').trim()}` : '';
       Object.assign(this as any, {
         business: b, greeting: b.saludo, elevenVoiceId: b.voz || this.elevenVoiceId, costenoPrompt: '',
         ownerSecret: '', claudeToken: '', planeMcpUrl: '', youtubeApiKey: '', spotifyClientId: '', spotifyClientSecret: '', teslaClientId: '', teslaClientSecret: '',
-        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false, ideas: false, routines: false, telegramChat: false,
+        googleMapsKey: '', openChargeMapKey: '', polymarket: false, newsUrl: '', newsColombia: false, unsplashAccessKey: '', magnificApiKey: '', imageOpenAiKey: '', web: false, braveKey: '', tavilyKey: '', ownerMemory: false, adk: false, ideas: false, routines: false, telegramChat: false, ownerTalks: false,
         briefHour: -1, followupHour: -1, demoDocs: false, knowDocs: false, avatarCustom: false, vaultKey: '', callMode: 'rechazar', whatsappReplies: this.whatsappReplies === 'avatar' ? 'avatar' : 'off', n8nWebhookUrl: '', leadsWebhookUrl: '', visitorMemoryDays: 0, visitReports: false,
       });
     }

@@ -6,6 +6,7 @@ import { DeepSeekService } from '../llm/deepseek.service';
 import { OwnerMemoryService } from '../memory/owner-memory.service';
 import { TelegramService, TgMessage } from '../ops/telegram.service';
 import { RoutinesService } from '../routines/routines.service';
+import { OwnerTalksService } from '../talks/owner-talks.service';
 import { CONNECTION_RULES, DATA_RULES, GOOGLE_READS } from '../session/session.gateway';
 import { ToolContext, ToolsService } from '../tools/tools.service';
 import { asData } from '../tools/data';
@@ -38,7 +39,7 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {},
   tareas_adk: { guard: only('ver') }, estado_taller: {},
   consumo: {}, estado_servicios: {}, que_hiciste: {}, resumen_del_dia: {},
-  memoria: {}, rutinas: {},
+  memoria: {}, rutinas: {}, conversaciones: {},
   ideas: { guard: only('anotar', 'ver', 'abrir') },
 };
 export const TG_RULES = `
@@ -50,7 +51,7 @@ CANAL: esta conversación es un CHAT DE TELEGRAM con Javier (es él: el servidor
 - Aquí solo tienes herramientas de consulta, su memoria, anotar ideas y sus rutinas. Lo demás (taller, imágenes, música, crear documentos, mapas, cambiar interesados) se hace hablando con el avatar en la página: si lo pide, díselo en una frase.
 - Si escribe /nuevo empieza una conversación desde cero (eso lo hace el servidor).`;
 
-const HELP = 'Soy el asistente con IA de Javier. Escríbeme o mándame una nota de voz y te respondo con tus datos: agenda, correo, interesados, Tesla, clima, dólar, noticias, tareas, consumo, búsquedas en la web, tu memoria, tus ideas y tus rutinas.\n\n/nuevo — empezar de cero\n/rutinas — ver tus rutinas';
+const HELP = 'Soy el asistente con IA de Javier. Escríbeme o mándame una nota de voz y te respondo con tus datos: agenda, correo, interesados, Tesla, clima, dólar, noticias, tareas, consumo, búsquedas en la web, tu memoria, tus ideas, tus rutinas y lo que hemos hablado antes.\n\n/nuevo — empezar de cero\n/rutinas — ver tus rutinas';
 const clean = (t: string) => t.replace(/\[[rfc]:[^\]]*\]/g, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 interface Item { text: string; voice?: boolean; /** trae la descripcion de una foto: texto de terceros */ photo?: boolean }
 
@@ -69,7 +70,7 @@ export class TelegramChatService implements OnModuleInit {
   now: () => Date = () => new Date();
 
   constructor(private readonly cfg: ConfigService, private readonly db: DbService, private readonly tg: TelegramService, private readonly llm: DeepSeekService, private readonly tools: ToolsService, private readonly usage: UsageService,
-    @Optional() private readonly memory?: OwnerMemoryService, @Optional() private readonly routines?: RoutinesService, @Optional() private readonly vision?: VisionService) {
+    @Optional() private readonly memory?: OwnerMemoryService, @Optional() private readonly routines?: RoutinesService, @Optional() private readonly vision?: VisionService, @Optional() private readonly talks?: OwnerTalksService) {
     // Se registra al construirse: TelegramService decide al arrancar si escucha, y para entonces ya debe saber que hay quien atienda.
     if (this.enabled) this.tg.onMessage((m) => this.onMessage(m));
   }
@@ -92,7 +93,7 @@ export class TelegramChatService implements OnModuleInit {
     return rows.reverse().map((r) => ({ role: r.role === 'assistant' ? 'assistant' as const : 'user' as const, content: String(r.content) }));
   }
   /** Empezar de cero: se borra el hilo y lo que la conversación recordaba. */
-  async reset() { await this.db.query('DELETE FROM tg_messages'); this.st = this.fresh(); this.turn = 0; this.queue = []; }
+  async reset() { await this.talks?.closeOpen('telegram'); await this.db.query('DELETE FROM tg_messages'); this.st = this.fresh(); this.turn = 0; this.queue = []; }
 
   /** Un mensaje de Javier (ya comprobado por TelegramService). Público para las pruebas. */
   async onMessage(m: TgMessage): Promise<void> {
@@ -171,7 +172,7 @@ export class TelegramChatService implements OnModuleInit {
       const defs = (await this.tools.definitions(true)).filter((d: any) => TG_TOOLS[d?.function?.name]);
       const messages: any[] = [{ role: 'system', content: await this.prompt() }, ...(await this.thread()), { role: 'user', content: byVoice ? `${text}\n\n(Nota del sistema: esto llegó como nota de voz transcrita; puede traer errores de transcripción.)` : text }];
       await this.store('user', text);
-      const signal = AbortSignal.timeout(120_000), sources = new Set<string>(); let tainted = withPhoto /* lo que se ve en una foto es de terceros */, out = '';
+      const signal = AbortSignal.timeout(120_000), sources = new Set<string>(), used: string[] = []; let tainted = withPhoto /* lo que se ve en una foto es de terceros */, out = '';
       for (let round = 0; round < 6; round++) {
         let said = '', calls: { id: string; name: string; arguments: string }[] = [];
         for await (const ev of this.llm.chat(messages, round < 5 ? defs : [], signal, 900)) { if (ev.type === 'tool_calls') calls = ev.calls; else if (ev.type === 'text') said += ev.delta; }
@@ -190,6 +191,7 @@ export class TelegramChatService implements OnModuleInit {
             const ctx: ToolContext = { origin: '', source: 'telegram', turn, auto: false, tainted, docs: st.docs, mail: st.mail, files: st.files, web: st.web, news: st.news,
               privateRead: [...st.cxSeen.keys()].some((k) => k !== 'web'),
               cxRead: (slug, raw) => { if (!st.cxSeen.has(slug)) st.cxSeen.set(slug, new Set()); remember(st.cxSeen.get(slug)!, raw); } };
+            used.push(c.name);
             const res = await this.tools.run(c.name, JSON.stringify(args), true, ctx);
             result = res.text; if (res.untrusted) { tainted = true; sources.add(res.cx ? `cx:${res.cx}` : c.name); }
           }
@@ -198,6 +200,8 @@ export class TelegramChatService implements OnModuleInit {
       }
       out = clean(out) || 'No me salió una respuesta. ¿Me lo repites de otra forma?';
       await this.store('assistant', out);
+      // Conversaciones pasadas: lo que escribió Javier (sin la descripción de la foto, que es de terceros) y lo respondido.
+      void this.talks?.append('telegram', [{ who: 'J', text: text.split('\n\n(Nota del sistema:')[0] + (withPhoto ? ' (mandó una foto)' : '') }, ...used.map((n) => ({ who: 'N' as const, text: `consultó ${n}` })), { who: 'A', text: out }]);
       await this.tg.say(out); this.usage.add('telegram_respuestas');
       // Si Javier mandó una nota de voz, la respuesta va también en voz (si hay voz clonada y no es demasiado larga).
       if (byVoice && this.cfg.ttsProvider === 'elevenlabs' && out.length <= 900) {

@@ -1,5 +1,6 @@
 import { IdeasService } from '../ideas/ideas.service';
 import { RoutinesService } from '../routines/routines.service';
+import { OwnerTalksService, TalkLine } from '../talks/owner-talks.service';
 import { AdkTasksService } from '../adk/adk-tasks.service';
 import { OwnerMemoryService } from '../memory/owner-memory.service';
 import { LOOK_MAX_BYTES, LOOK_TOOL, VisionService, isJpeg } from '../vision/vision.service';
@@ -101,6 +102,8 @@ interface Session {
   mail?: { items: { id: string; from: string; subject: string }[] }; // correos listados en esta conversacion
   files?: { items: { id: string; name: string }[] };                  // archivos de Drive listados en esta conversacion
   idea?: { id?: number; title?: string }; // sesion de ideas abierta: lo que diga Javier se anota en esa idea
+  /** Lo dicho en esta conversacion del dueño (él, el avatar y qué se consultó), para guardarla al cerrar y poder buscarla despues. */
+  talk?: TalkLine[];
   ownerSaid?: string[]; // lo que dijo el dueño en esta conversacion (para el repaso de la memoria al cerrar)
   web?: { items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } }; // busqueda web y pagina abierta
   docs?: { pending?: { key: string; turn: number } };                 // documento que el avatar propuso crear y espera el «sí»
@@ -418,6 +421,7 @@ export class SessionGateway implements OnGatewayConnection {
     @Optional() private readonly adk?: AdkTasksService,
     @Optional() private readonly ideas?: IdeasService,
     @Optional() private readonly routines?: RoutinesService,
+    @Optional() private readonly talks?: OwnerTalksService,
   ) {
     // Cuando Claude Code termina un encargo, se le cuenta a Javier en las sesiones de dueño abiertas.
     this.workshop.onDone((d) => { for (const [s, client] of this.owners) void this.workshopNote(client, s, d.project.slug); });
@@ -764,6 +768,8 @@ export class SessionGateway implements OnGatewayConnection {
     } // la charla de prueba cuenta para el tope del dia de esa demo
     // Memoria del dueño: repaso en segundo plano de lo que dijo Javier (no en la placa ni en el carro: ahi hay mas ruido).
     if (s.owner && s.ownerSaid?.length) void this.ownerMemory?.review(s.ownerSaid);
+    // Conversaciones pasadas: lo dicho queda guardado (con un resumen) para poder buscarlo despues. Nunca lo que devolvieron las herramientas.
+    if (s.owner && s.talk?.length) void this.talks?.save(s.gadget ? 'placa' : s.car ? 'carro' : 'voz', s.startedAt, s.talk);
     // Una sesion de ideas que quedo abierta al colgar: el borrador se redacta igual y queda en el panel.
     if (s.owner && s.idea?.id) { void this.ideas?.draft(s.idea.id); s.idea = {}; }
     if (!s.owner && s.userTurns > 0 && !s.page && !this.biz?.on) void this.wrapUp(s); // la charla con el asistente de un negocio no es una visita de un interesado
@@ -1044,6 +1050,7 @@ export class SessionGateway implements OnGatewayConnection {
     turn.lang = lang; if (!auto) s.userTurns++;
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
     if (!auto && s.owner && !s.gadget && !s.car && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
+    if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: userText });
     // Respuesta adelantada: sirve solo si se pidio con el mismo texto que quedo como definitivo.
     const spec = s.spec && norm(s.spec.text) === norm(userText) && s.spec.lang === lang && !s.spec.err ? s.spec : undefined;
     if (!spec) s.spec?.ctrl.abort();
@@ -1135,6 +1142,7 @@ export class SessionGateway implements OnGatewayConnection {
             result = 'NO se ejecutó. Por seguridad, esta acción no corre en la misma respuesta en que leíste datos de terceros ni en un aviso automático. Dile a Javier qué ibas a hacer y pídele que te lo confirme; si dice que sí, vuelve a llamar la herramienta.';
           }
           else {
+            if (s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'N', text: `consultó ${c.name}` });
             const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc')) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
@@ -1258,6 +1266,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (!aborted && turn.mouth) { const keys = turn.mouth.close(turn.samples / TTS_SAMPLE_RATE); if (keys.length) this.send(client, { type: 'mouth', id: turn.id, k: keys }); } // la boca vuelve a reposo
     if (!aborted) this.send(client, { type: 'speech_end', id: turn.id });
     if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
+    if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
     if (s.turn === turn) s.turn = undefined;
     s.lastTurnEnd = Date.now(); if (turn.spoken) s.lastSpoken = turn.spoken;
     const ms = (t?: number) => (t ? `${t - turn.t0} ms` : 'n/d');

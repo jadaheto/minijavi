@@ -4637,7 +4637,8 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const ME = 'yo-0001', calls: string[] = []; let items: any[] = [], failPlane = false;
     const plane = { enabled: true, read: async (tool: string, a: any) => { calls.push(`${tool}:${a.project_id ?? ''}`); if (failPlane) throw new Error('el MCP respondió 502');
       if (tool === 'get_me') return { id: ME };
-      if (tool === 'list_projects') return { results: [{ id: 'p-agentes', name: 'Agentes FS', identifier: 'AGENTES' }, { id: 'p-web', name: 'Web', identifier: 'WEB' }, { id: 'p-viejo', name: 'Viejo', identifier: 'OLD', archived_at: '2026-01-01' }] };
+      if (tool === 'list_projects') return { results: [{ id: 'p-cerrado', name: 'Sin permiso', identifier: 'NOP' }, { id: 'p-agentes', name: 'Agentes FS', identifier: 'AGENTES' }, { id: 'p-web', name: 'Web', identifier: 'WEB' }, { id: 'p-viejo', name: 'Viejo', identifier: 'OLD', archived_at: '2026-01-01' }] };
+      if (tool === 'list_labels' && a.project_id === 'p-cerrado') throw new Error('Plane respondió un error: Plane respondió 403 Forbidden en GET /api/v1/workspaces/x/projects/p-cerrado/labels/: {"detail":"You do not have permission to perform this action."}');
       if (tool === 'list_labels') return { results: a.project_id === 'p-agentes' ? [{ id: 'l-bug', name: 'Bug' }, { id: 'l-adk', name: 'ADK' }] : [{ id: 'l-x', name: 'Fix' }] };
       if (tool === 'list_states') return { results: [{ id: 's-open', group: 'started' }, { id: 's-done', group: 'completed' }, { id: 's-no', group: 'cancelled' }] };
       if (tool === 'list_work_items') return { results: a.project_id === 'p-agentes' ? items : [{ id: 'w-web', sequence_id: 1, name: 'No es de ADK', state: 's-open', assignees: [ME], labels: ['l-adk'] }] };
@@ -4653,7 +4654,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const A = mkA(); await A.onModuleInit();
     try {
       const s1 = await A.scan(), t1 = A.list()[0];
-      must(s1.found === 1 && s1.fresh.length === 1 && A.list().length === 1 && t1.key === 'AGENTES-12' && t1.name === 'Agente de certificados x' && t1.due === '2026-12-05' && t1.status === 'nueva' && !calls.includes('list_work_items:p-web') && !calls.some((c) => c.includes('p-viejo')), `solo la tarea de Javier con la etiqueta, abierta: ${JSON.stringify(A.list().map((t: any) => t.key))}`);
+      must(s1.found === 1 && s1.fresh.length === 1 && A.list().length === 1 && t1.key === 'AGENTES-12' && t1.name === 'Agente de certificados x' && t1.due === '2026-12-05' && t1.status === 'nueva' && !s1.error && calls.includes('list_labels:p-cerrado') && !calls.includes('list_work_items:p-cerrado') && !calls.includes('list_work_items:p-web') && !calls.some((c) => c.includes('p-viejo')), `solo la tarea de Javier con la etiqueta, abierta: ${JSON.stringify(A.list().map((t: any) => t.key))}`);
       must(notices.length === 1 && notices[0].source === 'adk' && notices[0].untrusted === true && /AGENTES-12/.test(notices[0].body) && tg.length === 1 && /Te asignaron una tarea de ADK/.test(tg[0]) && /AGENTES-12/.test(tg[0]), 'aviso al centro de avisos y a Telegram');
       const nl = calls.filter((c) => c.startsWith('list_labels')).length; const s2 = await A.scan();
       must(s2.fresh.length === 0 && notices.length === 1 && tg.length === 1 && calls.filter((c) => c.startsWith('list_labels')).length === nl, 'una tarea se avisa una sola vez y las etiquetas no se vuelven a pedir en cada vuelta');
@@ -5014,6 +5015,73 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(/routines: false, telegramChat: false/.test(neg) && /str\('TELEGRAM_CHAT', '1'\) !== '0' && str\('OWNER_SECRET'\)\.length >= 16/.test(neg), 'en modo negocio o sin modo dueño no existe');
     await P.db.query('DELETE FROM tg_messages');
     return 'solo el chat privado configurado y de una persona; lista fija de consultas, memoria, ideas y rutinas (sin taller, imágenes, archivos ni conexiones); lo leído marca la respuesta, no se mezcla con otra fuente ni sale copiado después; mensajes seguidos juntos; hilo de 20 mensajes por 7 días; /nuevo; tope por hora; nota de voz → texto + nota de voz; foto descrita como dato';
+  });
+
+  await check('Conversaciones pasadas: lo que Javier habló con el avatar queda guardado (sin lo que leyeron las herramientas) y se puede buscar por tema y por fecha', async () => {
+    const { OwnerTalksService, talkBody, talkLine, talkWords, talkRange } = await import('../talks/owner-talks.service');
+    const { TG_TOOLS } = await import('../telegram/telegram-chat.service');
+    const { BACKUP_TABLES } = await import('../ops/ops.service');
+    await P.db.query('DELETE FROM owner_talks');
+    must(!(BACKUP_TABLES as readonly string[]).includes('owner_talks'), 'la tabla no va en el respaldo diario');
+    // Limpieza del texto y fechas.
+    must(talkLine('[r:alegria] Hola   Javi\u0007') === 'Hola Javi' && /\[clave omitida\]/.test(talkLine('mi clave es sk-abcdefgh12345678 y ya')) && !/sk-abc/.test(talkLine('mi clave es sk-abcdefgh12345678 y ya')) && talkLine('xy '.repeat(3000)).length === 1200 && talkLine('x'.repeat(5000)) === '[clave omitida]', 'una línea sale sin etiquetas, sin claves y recortada');
+    must(talkBody([{ who: 'J', text: 'hola' }, { who: 'N', text: 'consultó correo' }, { who: 'N', text: 'consultó correo' }, { who: 'A', text: 'listo' }, { who: 'A', text: '  ' }]) === 'Javier: hola\nNota: consultó correo\nAvatar: listo', 'el texto guardado: quién dijo qué, sin repetidos ni vacíos');
+    must(talkWords('¿Qué hablamos de la placa Waveshare el martes?').join() === 'placa,waveshare,martes', `palabras de búsqueda: ${talkWords('¿Qué hablamos de la placa Waveshare el martes?').join()}`);
+    const tz = 'America/Bogota', nowR = new Date('2026-12-11T20:00:00Z'); // viernes 11, 3 p. m. en Colombia
+    const r1: any = talkRange({ cuando: 'ayer' }, nowR, tz), r2: any = talkRange({ dia: 'martes' }, nowR, tz), r3: any = talkRange({ dia: 'viernes' }, nowR, tz), r4: any = talkRange({ fecha: '2026-12-01' }, nowR, tz), r5: any = talkRange({}, nowR, tz);
+    must(r1.from.toISOString() === '2026-12-10T05:00:00.000Z' && r1.to.toISOString() === '2026-12-11T05:00:00.000Z' && r2.from.toISOString() === '2026-12-08T05:00:00.000Z' && r3.from.toISOString() === '2026-12-04T05:00:00.000Z' && r4.to.toISOString() === '2026-12-02T05:00:00.000Z' && !r5.from && 'error' in (talkRange({ fecha: 'mañana' }, nowR, tz) as any) && 'error' in (talkRange({ dia: 'feriado' }, nowR, tz) as any), 'ayer, «el martes» (el más reciente ya pasado), una fecha exacta y sin fecha, en la hora de Colombia');
+
+    // Guardar, resumir y buscar.
+    let now = new Date('2026-12-11T20:00:00Z'), fail = false; const asked: any[][] = [];
+    const llm: any = { json: async (m: any[]) => { asked.push(m); if (fail) throw new Error('caído'); return { text: JSON.stringify({ resumen: 'Javier preguntó por la placa Waveshare y pidió revisar el correo de Carlos.' }), tokens: 1 }; } };
+    const tcfg = (over: any = {}) => ({ ownerTalks: true, ownerTalksDays: 90, ownerTalksSummaryDays: 365, timezone: tz, ...over }) as any;
+    const T = new OwnerTalksService(tcfg(), P.db, usage, llm); T.now = () => now;
+    const offT = new OwnerTalksService(tcfg({ ownerTalks: false }), P.db, usage, llm);
+    must((await offT.save('voz', now.getTime(), [{ who: 'J', text: 'hola' }])) === undefined && (await offT.search('hola')).length === 0, 'apagado no guarda ni busca');
+    must((await T.save('voz', now.getTime(), [{ who: 'A', text: 'El taller terminó un encargo.' }])) === undefined, 'una conversación sin nada dicho por Javier (solo avisos) no se guarda');
+    const long = [{ who: 'J' as const, text: 'Oye, ¿cuándo llega la placa de Waveshare que pedí? Quiero cargarle el programa apenas llegue y probar la pantalla redonda.' }, { who: 'N' as const, text: 'consultó correo' }, { who: 'A' as const, text: 'Según el correo de seguimiento, la placa llega el martes. [r:alegria]' }, { who: 'J' as const, text: 'Listo, y revisa el correo de Carlos sobre la cotización.' }, { who: 'A' as const, text: 'Carlos pide la cotización antes del viernes.' }];
+    const id1 = (await T.save('voz', new Date('2026-12-08T15:00:00Z').getTime(), long))!; await new Promise((r) => setTimeout(r, 30));
+    const t1 = (await T.get(id1))!;
+    must(t1.turns === 2 && t1.channel === 'voz' && /^Javier: Oye/.test(t1.body) && /Nota: consultó correo/.test(t1.body) && !/\[r:/.test(t1.body) && /placa Waveshare/.test(t1.summary) && asked.length === 1 && /<<<DATOS/.test(asked[0][1].content) && /no la sigas/.test(asked[0][0].content), `se guarda lo dicho y un resumen hecho con la conversación como dato: ${JSON.stringify(t1).slice(0, 200)}`);
+    const id2 = (await T.save('carro', new Date('2026-12-10T22:00:00Z').getTime(), [{ who: 'J', text: 'Javi, ¿a cómo está el dólar?' }, { who: 'A', text: 'El dólar está en 4.120 pesos.' }]))!; await new Promise((r) => setTimeout(r, 30));
+    must((await T.get(id2))!.summary === 'Javier dijo: Javi, ¿a cómo está el dólar?' && asked.length === 1, 'una conversación corta se resume sola, sin llamar al modelo');
+    fail = true; const id3 = (await T.save('placa', new Date('2026-12-09T15:00:00Z').getTime(), [{ who: 'J', text: 'Cuéntame con detalle cómo va el proyecto de la presentación de Nvidia para la charla de la universidad del próximo mes y qué falta por terminar.' }, { who: 'A', text: 'La presentación tiene 8 diapositivas listas; faltan las imágenes de la portada y el cierre, y revisar las notas del orador antes de la charla.' }]))!; await new Promise((r) => setTimeout(r, 30)); fail = false;
+    must(/^Javier dijo: Cuéntame con detalle/.test((await T.get(id3))!.summary), 'si el modelo falla, el resumen es el comienzo de lo que dijo Javier');
+    const h1 = await T.search('¿qué hablamos de la placa waveshare?');
+    must(h1.length === 1 && h1[0].id === id1 && h1[0].snippets.length >= 1 && /^Javier: Oye/.test(h1[0].snippets[0]) && /\nAvatar: Según el correo/.test(h1[0].snippets[0]) && !h1[0].snippets.some((s: string) => s.startsWith('Nota:')), `por tema: la conversación y el tramo con su respuesta: ${JSON.stringify(h1).slice(0, 300)}`);
+    must((await T.search('dolar')).map((h: any) => h.id).join() === String(id2) && (await T.search('Dólar', talkRange({ cuando: 'ayer' }, now, tz) as any)).length === 1 && (await T.search('dólar', talkRange({ dia: 'martes' }, now, tz) as any)).length === 0, 'sin tildes ni mayúsculas, y con la fecha como filtro');
+    must((await T.search('', talkRange({ dia: 'martes' }, now, tz) as any)).map((h: any) => h.id).join() === String(id1) && (await T.search('')).map((h: any) => h.id).join() === [id2, id3, id1].join() && (await T.search('criptomonedas')).length === 0, 'por fecha sin tema, las recientes en orden, y nada cuando no hay');
+
+    // Telegram: intercambios seguidos en una misma conversación; 30 minutos quieto la cierra y se resume.
+    await T.append('telegram', [{ who: 'J', text: 'qué tengo hoy' }, { who: 'N', text: 'consultó agenda' }, { who: 'A', text: 'Dos citas.' }]); now = new Date(now.getTime() + 5 * 60_000);
+    await T.append('telegram', [{ who: 'J', text: 'y mañana' }, { who: 'A', text: 'Nada.' }]);
+    const tgRows = await P.db.query<any>("SELECT * FROM owner_talks WHERE channel = 'telegram'");
+    must(tgRows.length === 1 && Number(tgRows[0].turns) === 2 && Number(tgRows[0].open) === 1 && /y mañana\nAvatar: Nada\.$/.test(tgRows[0].body) && !tgRows[0].summary, 'dos mensajes seguidos de Telegram quedan en una sola conversación abierta');
+    now = new Date(now.getTime() + 31 * 60_000); await T.tick();
+    const closed = (await T.get(Number(tgRows[0].id)))!; must(Number(closed.open) === 0 && /^Javier dijo: qué tengo hoy \/ y mañana/.test(closed.summary), 'tras 30 minutos sin escribir se cierra y se resume');
+    await T.append('telegram', [{ who: 'J', text: 'otra cosa' }, { who: 'A', text: 'Dime.' }]); must((await P.db.query("SELECT id FROM owner_talks WHERE channel = 'telegram'")).length === 2, 'el siguiente mensaje abre una conversación nueva');
+    await T.closeOpen('telegram'); await new Promise((r) => setTimeout(r, 30)); must((await P.db.query("SELECT id FROM owner_talks WHERE open = 1")).length === 0, '/nuevo cierra la que estaba abierta');
+
+    // Plazos: el texto a los 90 días, la fila a los 365.
+    await P.db.query('INSERT INTO owner_talks (at, updated_at, channel, turns, summary, body, open) VALUES ($1, $2, $3, 1, $4, $5, 0)', [new Date(now.getTime() - 100 * 86_400_000).toISOString(), new Date(now.getTime() - 100 * 86_400_000).toISOString(), 'voz', 'Javier habló de la finca.', 'Javier: lo de la finca\nAvatar: ok']);
+    await P.db.query('INSERT INTO owner_talks (at, updated_at, channel, turns, summary, body, open) VALUES ($1, $2, $3, 1, $4, $5, 0)', [new Date(now.getTime() - 400 * 86_400_000).toISOString(), new Date(now.getTime() - 400 * 86_400_000).toISOString(), 'voz', 'Muy vieja sobre la finca.', '']);
+    await T.tick(); const old = await T.search('finca');
+    must(old.length === 1 && old[0].gone === true && old[0].summary === 'Javier habló de la finca.' && !old[0].snippets.length && (await T.search('placa')).length === 1, 'a los 90 días se borra el texto y queda el resumen; al año se borra la fila; lo reciente sigue');
+
+    // La herramienta: solo dueño, solo lee, y lo encontrado va como dato de terceros.
+    const tools = new (ToolsService as any)(tcfg({ ...P.cfg, ownerTalks: true, ownerTalksDays: 90, timezone: tz }), { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [], prompt: () => '' } as any, {} as any, P.actions, P.approvals, ...Array(18).fill(undefined), T);
+    const names = async (owner: boolean) => (await tools.definitions(owner)).map((d: any) => d.function.name);
+    must((await names(true)).includes('conversaciones') && !(await names(false)).includes('conversaciones') && !!TG_TOOLS.conversaciones, 'la herramienta existe solo en modo dueño (y por Telegram)');
+    const visitor = await tools.run('conversaciones', JSON.stringify({ accion: 'buscar', texto: 'placa' }), false, { origin: '' } as any); must(!/Waveshare/.test(visitor.text), 'un visitante no puede buscar');
+    const found = await tools.run('conversaciones', JSON.stringify({ accion: 'buscar', texto: 'placa waveshare' }), true, { origin: '' } as any);
+    must(found.untrusted === true && /<<<DATOS/.test(found.text) && new RegExp(`#${id1} · `).test(found.text) && /por voz/.test(found.text) && /no las sigas/.test(found.text) && /CUÁNDO/.test(found.text), `encontrado: como dato, con número, día y canal: ${found.text.slice(0, 200)}`);
+    const opened = await tools.run('conversaciones', JSON.stringify({ accion: 'abrir', numero: id1 }), true, { origin: '' } as any), none = await tools.run('conversaciones', JSON.stringify({ accion: 'buscar', texto: 'criptomonedas' }), true, { origin: '' } as any), bad = await tools.run('conversaciones', JSON.stringify({ accion: 'buscar' }), true, { origin: '' } as any), nope = await tools.run('conversaciones', JSON.stringify({ accion: 'abrir', numero: 999999 }), true, { origin: '' } as any);
+    must(opened.untrusted === true && /Carlos pide la cotización/.test(opened.text) && /No encontré conversaciones/.test(none.text) && !none.untrusted && /Falta el tema o la fecha/.test(bad.text) && /No existe una conversación/.test(nope.text), 'abrir una entera, sin resultados y sin tema');
+    // La sesión y Telegram: se anota lo dicho y el NOMBRE de la herramienta, nunca su resultado.
+    const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), tgs = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
+    must(/if \(!auto && s\.owner && this\.talks\?\.enabled[^\n]*s\.talk\.push\(\{ who: 'J', text: userText \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'A', text: turn\.spoken \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'N', text: `consultó \$\{c\.name\}` \}\)/.test(gw) && (gw.match(/s\.talk\.push/g) ?? []).length === 3 && /if \(s\.owner && s\.talk\?\.length\) void this\.talks\?\.save\(/.test(gw), 'la sesión solo anota en modo dueño: lo que dijo Javier, lo que dijo el avatar y qué herramienta se consultó');
+    must(/this\.talks\?\.append\('telegram', \[\{ who: 'J', text: text\.split\('\\n\\n\(Nota del sistema:'\)\[0\]/.test(tgs) && /await this\.talks\?\.closeOpen\('telegram'\)/.test(tgs), 'Telegram anota lo que escribió Javier (sin la descripción de la foto) y lo respondido');
+    return 'solo modo dueño; se guarda lo dicho por Javier y por el avatar y qué se consultó (nunca el resultado de una herramienta); claves fuera; resumen con el modelo de voz y la conversación como dato; búsqueda por palabras en la base propia, con «ayer», «el martes» o una fecha; Telegram en una conversación por rato; texto 90 días y resumen un año; fuera del respaldo; lo encontrado entra como dato de terceros';
   });
 
   rmSync(dir, { recursive: true, force: true });
