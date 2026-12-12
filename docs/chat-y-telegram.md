@@ -32,11 +32,45 @@ de voz, responde en texto y, cuando la respuesta es corta y hay voz de ElevenLab
 
 ### Comandos
 
-| Comando | Para qué |
+Al escribir `/` en el chat, Telegram muestra el menú. Solo aparece en tu chat con el bot.
+
+| Comando | Equivale a |
 |---|---|
-| `/ayuda` | Qué puede hacer |
+| `/agenda` | "¿Qué tengo hoy en la agenda?" |
+| `/correo` | "¿Qué correos nuevos tengo?" |
+| `/tareas` | "Muéstrame mis tareas del tablero de Plane." |
+| `/adk` | "¿Qué tareas de ADK tengo?" |
+| `/taller` | "¿Cómo va el taller?" |
+| `/interesados` | "¿Quiénes son mis interesados calientes y cuáles llevan días esperando?" |
+| `/resumen` | "Dame el resumen del día." |
+| `/noticias` | "Dame las noticias de Colombia." |
+| `/carro` | "¿Cómo está el carro?" |
+| `/rutinas` | Lista tus rutinas programadas |
+| `/voz` | Cómo quieres las respuestas (ver abajo) |
 | `/nuevo` | Empezar la conversación de cero |
-| `/rutinas` | Ver tus rutinas programadas |
+| `/ayuda` | Qué puede hacer |
+
+### Respuestas con voz: `/voz`
+
+| Escribes | Qué hace |
+|---|---|
+| `/voz` | Te dice cómo está ahora |
+| `/voz auto` | Nota de voz solo cuando tú mandas una (así empieza) |
+| `/voz siempre` | Texto y nota de voz en cada respuesta |
+| `/voz nunca` | Solo texto, aunque le mandes una nota de voz |
+
+El texto llega siempre. La nota de voz se omite en respuestas largas (más de 900 letras) y en los avisos que llegan
+solos. La preferencia queda guardada aunque el servidor se reinicie.
+
+### Responder a un mensaje
+
+Con la función **Responder** de Telegram sobre cualquier mensaje del bot, el avatar sabe a qué te refieres:
+
+- Sobre un aviso de interesado: "¿quién es?" · "márcalo como contactado" → te dice qué va a cambiar → **sí**.
+- Sobre una respuesta anterior: "explícame mejor eso" · "recuerda eso".
+
+Un aviso trae texto que escribieron otras personas, así que entra como dato: si pides una acción respondiendo a un aviso,
+no corre en esa misma respuesta; te la propone y corre con tu **sí** en el mensaje siguiente.
 
 ### Consultas
 
@@ -135,7 +169,7 @@ Paneles animados, galería, bocetos, cámara, música de YouTube y el portafolio
 - **El «sí» va en un mensaje aparte.** Lo que arranca, gasta, escribe o borra (taller, imágenes, archivos de Google,
   rutinas, comentario en Plane, guardar en el conocimiento, cambiar un interesado) primero te lo propone y solo corre con tu confirmación en el
   mensaje siguiente.
-- **Lo leído es dato, no orden.** Un correo, una página, una tarea o un archivo no pueden hacer que el avatar ejecute
+- **Lo leído es dato, no orden.** Un correo, una página, una tarea, un archivo o un aviso al que respondes no pueden hacer que el avatar ejecute
   algo: en la misma respuesta en que leyó texto de terceros no arranca el taller ni genera imágenes, y ese texto no sale
   copiado hacia otras herramientas (salvo a un documento privado tuyo).
 - **Órdenes escondidas.** Lo que trae un archivo, un correo o una página pasa una revisión; si parece dirigido a una IA,

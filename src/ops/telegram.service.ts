@@ -6,7 +6,7 @@ export interface TgButton { text: string; data: string }
 export interface TgPress { data: string; answer(text: string): Promise<void>; edit(text: string): Promise<void> }
 
 /** Un mensaje que Javier le escribió al bot en su chat privado. Solo llega lo ya comprobado (chat configurado, privado, de una persona). */
-export interface TgMessage { id: number; at: Date; text: string; voice?: { fileId: string; seconds: number; bytes: number }; photo?: { fileId: string; bytes: number }[]; /** Un archivo adjunto (PDF, imagen enviada como archivo…). */ document?: { fileId: string; name: string; mime: string; bytes: number }; other?: string }
+export interface TgMessage { id: number; at: Date; text: string; voice?: { fileId: string; seconds: number; bytes: number }; photo?: { fileId: string; bytes: number }[]; /** Un archivo adjunto (PDF, imagen enviada como archivo…). */ document?: { fileId: string; name: string; mime: string; bytes: number }; /** Texto del mensaje DEL BOT al que Javier respondió con la función de responder de Telegram (un aviso, una respuesta anterior). */ replyTo?: string; other?: string }
 
 /**
  * Telegram con botones (etapa 2b, pedida por Javier el 2026-11-18). Hasta ahora el avatar solo ENVIABA por Telegram; para
@@ -49,6 +49,16 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
    * hasta que llega un mensaje del bot; getFile → file_path, descarga en /file/bot<token>/<file_path>, hasta 20 MB.
    */
   onMessage(fn: (msg: TgMessage) => Promise<void>) { this.inbox = fn; }
+  /**
+   * El menú de comandos del bot, SOLO en el chat de Javier (Bot API 10.5 leída el 2026-12-12: setMyCommands con
+   * `commands` [{command: 1-32 minúsculas, dígitos o _; description: 1-256}] y `scope` {type: 'chat', chat_id}).
+   */
+  async setCommands(list: { command: string; description: string }[]): Promise<boolean> {
+    if (!this.enabled) return false;
+    const commands = list.filter((c) => /^[a-z0-9_]{1,32}$/.test(c.command) && c.description.trim()).slice(0, 100).map((c) => ({ command: c.command, description: c.description.trim().slice(0, 256) }));
+    try { const res = await this.api('setMyCommands', { commands, scope: { type: 'chat', chat_id: /^-?\d+$/.test(String(this.cfg.telegramChatId)) ? Number(this.cfg.telegramChatId) : String(this.cfg.telegramChatId) } }, AbortSignal.timeout(10_000)); const d: any = await res.json().catch(() => ({})); if (!d?.ok) this.log.warn(`no se pudo poner el menú de comandos (${String(d?.description ?? res.status).slice(0, 120)})`); return !!d?.ok; }
+    catch (e) { this.log.warn(`no se pudo poner el menú de comandos (${(e as Error).message.replace(/bot[^/]+/g, 'bot…').slice(0, 120)})`); return false; }
+  }
   /** "Escribiendo…" (o "grabando audio…") en el chat de Javier. */
   async action(kind: 'typing' | 'record_voice' = 'typing'): Promise<void> { if (this.enabled) await this.api('sendChatAction', { chat_id: this.cfg.telegramChatId, action: kind }, AbortSignal.timeout(5000)).catch(() => undefined); }
   /** Un texto largo, partido en mensajes de hasta 3.800 caracteres por párrafos. Devuelve cuántos salieron. */
@@ -168,6 +178,7 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
       const photo = Array.isArray(m.photo) ? m.photo.filter((x: any) => typeof x?.file_id === 'string').map((x: any) => ({ fileId: String(x.file_id), bytes: Number(x.file_size) || 0 })) : undefined;
       await this.inbox({ id: Number(m.message_id) || 0, at: new Date((Number(m.date) || 0) * 1000), text: String(m.text ?? m.caption ?? '').slice(0, 4000),
         ...(m.voice?.file_id ? { voice: { fileId: String(m.voice.file_id), seconds: Number(m.voice.duration) || 0, bytes: Number(m.voice.file_size) || 0 } } : {}), ...(photo?.length ? { photo } : {}),
+        ...(m.reply_to_message?.from?.is_bot === true && String(m.reply_to_message.text ?? m.reply_to_message.caption ?? '').trim() ? { replyTo: String(m.reply_to_message.text ?? m.reply_to_message.caption).slice(0, 1500) } : {}),
         ...(typeof m.document?.file_id === 'string' ? { document: { fileId: String(m.document.file_id), name: String(m.document.file_name ?? '').slice(0, 120), mime: String(m.document.mime_type ?? '').slice(0, 80), bytes: Number(m.document.file_size) || 0 } } : {}),
         ...(!m.text && !m.voice && !photo?.length && !m.document ? { other: m.audio ? 'audio' : m.video || m.video_note ? 'video' : m.sticker ? 'sticker' : m.location ? 'ubicación' : 'otro' } : {}) });
       return;
