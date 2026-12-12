@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { DeepgramService } from '../stt/deepgram.service';
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, Optional } from '@nestjs/common';
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -24,7 +25,7 @@ export const BACKUP_TABLES = ['leads', 'conversations', 'visitors', 'uso', 'devi
 export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(OpsService.name);
   private timers: NodeJS.Timeout[] = [];
-  constructor(private readonly cfg: ConfigService, private readonly db: DbService, private readonly leads: LeadsService, private readonly alerts: AlertsService) {}
+  constructor(private readonly cfg: ConfigService, private readonly db: DbService, private readonly leads: LeadsService, private readonly alerts: AlertsService, @Optional() private readonly stt?: DeepgramService) {}
 
   onApplicationBootstrap() {
     if (this.cfg.alertCheckMinutes > 0) {
@@ -53,6 +54,8 @@ export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
     const get = async (url: string, headers: Record<string, string>) => fetch(url, { headers, signal: AbortSignal.timeout(8000) });
     await Promise.all([
       (async () => { try { await this.db.query('SELECT 1 AS ok'); this.alerts.set('La base de datos', true, this.db.kind); } catch (e) { this.alerts.set('La base de datos', false, (e as Error).message.slice(0, 160), 2); } })(),
+      // Deepgram: se abre de verdad la escucha en vivo (la consulta de proyectos responde 200 aunque no haya saldo).
+      this.stt ? (async () => { try { await this.stt!.check(); this.alerts.set('Deepgram (escucha)', true); } catch (e) { const why = (e as Error).message; if (/HTTP 40[123]/.test(why)) this.alerts.failNow('Deepgram (escucha)', `${why}: el avatar no puede oír a nadie`); else this.alerts.set('Deepgram (escucha)', false, why.slice(0, 160)); } })() :
       probe('Deepgram (escucha)', async () => { const r = await get('https://api.deepgram.com/v1/projects', { Authorization: `Token ${this.cfg.deepgramApiKey}` }); if (!r.ok) throw new Error(r.status === 401 ? 'la clave fue rechazada' : `respondió ${r.status}`); return ''; }),
       probe('DeepSeek (modelo)', async () => {
         const r = await get('https://api.deepseek.com/user/balance', { Authorization: `Bearer ${this.cfg.deepseekApiKey}` });

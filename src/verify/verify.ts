@@ -4300,6 +4300,32 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'resultado tardío a su sitio, relleno para la que no respondió, sueltos fuera; se repara antes de cada frase y una herramienta que lanza un error no deja la llamada sin respuesta';
   });
 
+  await check('Escucha rechazada (sin saldo o clave mala): la sesión no queda sorda, Javier recibe la alerta de inmediato y la página lo dice', async () => {
+    const { AlertsService } = await import('../ops/alerts.service'); const { DeepgramService } = await import('../stt/deepgram.service'); const { OpsService } = await import('../ops/ops.service');
+    const al = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any), sent: string[] = []; (al as any).send = async (t: string) => { sent.push(t); return ''; };
+    must(/no tiene saldo \(HTTP 402\)/.test(DeepgramService.why(402)) && /clave fue rechazada/.test(DeepgramService.why(401)) && /HTTP 500/.test(DeepgramService.why(500)), 'el motivo se dice claro: sin saldo, clave rechazada u otro código');
+    al.set('Deepgram (escucha)', true); al.failNow('Deepgram (escucha)', 'la cuenta no tiene saldo (HTTP 402): el avatar no puede oír a nadie');
+    must(sent.length === 1 && /⚠️ Deepgram \(escucha\) no está funcionando: la cuenta no tiene saldo \(HTTP 402\)/.test(sent[0]) && al.down().includes('Deepgram (escucha)'), `al primer rechazo sale la alerta, sin esperar tres fallos: ${sent[0]}`);
+    al.failNow('Deepgram (escucha)', 'otra vez'); al.set('Deepgram (escucha)', false, 'sigue'); must(sent.length === 1, 'mientras siga caído no se repite el aviso');
+    al.set('Deepgram (escucha)', true); must(sent.length === 2 && /volvió a funcionar/.test(sent[1]) && !al.down().length, 'al volver se avisa una vez');
+    const al2 = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any), sent2: string[] = []; (al2 as any).send = async (t: string) => { sent2.push(t); return ''; };
+    al2.set('Deepgram (escucha)', false, 'tropiezo de red'); al2.failNow('Deepgram (escucha)', 'la cuenta no tiene saldo (HTTP 402)'); must(sent2.length === 1, 'también avisa si antes solo había un tropiezo sin alerta');
+    // La vigilancia abre la escucha de verdad (la consulta de proyectos responde 200 aunque no haya saldo).
+    const al3 = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any), sent3: string[] = []; (al3 as any).send = async (t: string) => { sent3.push(t); return ''; };
+    let dgFail: string | undefined = 'la cuenta no tiene saldo (HTTP 402)'; const prevF = globalThis.fetch; globalThis.fetch = (async () => new Response('{}', { status: 200 })) as any;
+    try {
+      const ops = new OpsService({ alertCheckMinutes: 0, deepgramApiKey: 'k', deepseekApiKey: 'k', ttsProvider: 'browser', timezone: 'America/Bogota' } as any, { query: async () => [{ ok: 1 }], kind: 'sqlite' } as any, {} as any, al3, { check: async () => { if (dgFail) throw new Error(dgFail); } } as any);
+      await ops.check(); must(sent3.some((t) => /Deepgram \(escucha\) no está funcionando: la cuenta no tiene saldo/.test(t)), `la revisión periódica detecta la falta de saldo en la primera vuelta: ${JSON.stringify(sent3)}`);
+      const n3 = sent3.length; await ops.check(); must(sent3.length === n3, 'y no repite el aviso en cada vuelta');
+      dgFail = undefined; await ops.check(); must(sent3.some((t) => /Deepgram \(escucha\) volvió a funcionar/.test(t)), 'cuando la escucha abre de nuevo, avisa que volvió');
+    } finally { globalThis.fetch = prevF; }
+    const dg = readFileSync(join(__dirname, '..', '..', 'src', 'stt', 'deepgram.service.ts'), 'utf8'), gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8');
+    must(/ws\.on\('unexpected-response', \(req, res\) => \{[\s\S]{0,400}h\.onClose\(`HTTP \$\{res\.statusCode\}`, Number\(res\.statusCode\) \|\| 0\)/.test(dg), 'un rechazo al abrir llega a la sesión con su código (antes quedaba abierta y sorda)');
+    must(/if \(status\) \{ this\.alerts\.failNow\('Deepgram \(escucha\)'[^\n]*this\.send\(client, \{ type: 'error', reason: 'sin_escucha' \}\); client\.close\(1011, 'stt'\); return; \}/.test(gw), 'la sesión avisa a Javier, le dice a la página el motivo y se cierra');
+    must(/sin_escucha: 'En este momento no puedo oírte/.test(mj) && /msg\.reason === 'sin_escucha'\) retryAt = performance\.now\(\) \+ 60000/.test(mj), 'la página muestra que no puede oír y no vuelve a abrir con cada ruido');
+    return 'un rechazo de Deepgram al abrir (402 sin saldo, 401/403 clave) corta la sesión con su motivo; alerta inmediata a Telegram y a la placa, una sola vez, y otra al volver; la vigilancia abre la escucha en vivo de verdad; la página dice que no puede oír y espera un minuto antes de reintentar';
+  });
+
   await check('Conversación larga: lo más viejo se resume en segundo plano en vez de solo cortarse, y la voz no espera', async () => {
     const { SessionGateway, trimHistory, digestBlock, HISTORY_KEEP, HISTORY_CHUNK } = await import('../session/session.gateway');
     const mk = (n: number) => { const h: any[] = [{ role: 'system', content: 'PROMPT' }]; for (let k = 1; k <= n; k++) h.push(k % 2 ? { role: 'user', content: `pregunta ${k}` } : { role: 'assistant', content: `[r:alegria] respuesta ${k}` }); return h; };

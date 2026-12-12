@@ -24,6 +24,7 @@ const ERRORS = {
   codigo: 'Escribe el código de acceso.', ocupado: 'Estoy ocupado con otra persona. Intenta en un momento.',
   tiempo: 'Llegamos al tiempo máximo. Háblame para empezar otra conversación.', inactividad: '',
   escucha: 'Se perdió la conexión con el servicio de escucha. Háblame para reintentar.',
+  sin_escucha: 'En este momento no puedo oírte: el servicio de escucha no está disponible. Ya se avisó para arreglarlo; inténtalo más tarde.',
   demo_tiempo: 'La charla de prueba llegó a su tiempo máximo. Toca para empezar otra.', demo_limite: 'Esta demostración llegó a su límite de uso de hoy. Vuelve mañana.',
   demo_vencida: 'Esta demostración ya venció.', demo_no_existe: 'Esta demostración no existe.', demo_no_lista: 'Esta demostración todavía se está preparando. Intenta en un rato.',
 };
@@ -335,6 +336,7 @@ function onMessage(msg) {
       closeReason = ERRORS[msg.reason] ?? 'Ocurrió un problema. Háblame para reintentar.';
       if (msg.reason === 'codigo') { $('code').hidden = false; armed = false; }
       if (msg.reason === 'ocupado') retryAt = performance.now() + 15000;
+      if (msg.reason === 'sin_escucha') retryAt = performance.now() + 60000; // no se reabre con cada ruido: el mensaje se queda a la vista
       if (msg.reason === 'suspension') { closeReason = ''; dormant = true; }
       if (String(msg.reason).startsWith('demo_')) armed = false; // en el enlace de una demo no se vuelve a abrir solo con la voz: hace falta un toque // sigue suspendido, ya sin oir: solo despierta con un toque
       break;

@@ -674,7 +674,13 @@ export class SessionGateway implements OnGatewayConnection {
         this.onTranscript(client, s, drop ? '' : text, isFinal, speechFinal, s.car || s.music?.playing ? 'es' : lang ?? mono);
       },
       onUtteranceEnd: () => this.commit(client, s),
-      onClose: (reason) => { if (s.ready) { this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`); this.alerts.report('Deepgram (escucha)', `la conexión se cerró (${reason})`); this.send(client, { type: 'error', reason: 'escucha' }); client.close(1011, 'stt'); } },
+      onClose: (reason, status) => {
+        if (!s.ready) return;
+        this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`);
+        // Rechazo al abrir (sin saldo o clave mala): no es un corte pasajero. Se avisa a Javier de inmediato y a la persona se le dice que no se le puede oir.
+        if (status) { this.alerts.failNow('Deepgram (escucha)', `${DeepgramService.why(status)}: el avatar no puede oír a nadie`); this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return; }
+        this.alerts.report('Deepgram (escucha)', `la conexión se cerró (${reason})`); this.send(client, { type: 'error', reason: 'escucha' }); client.close(1011, 'stt');
+      },
     }, s.car ? 'es' : undefined, s.car ? ['Javi', 'Javier'] : []); // en el carro, que oiga bien su nombre entre el ruido
     // Limites: duracion maxima de la sesion e inactividad.
     s.startedAt = Date.now();

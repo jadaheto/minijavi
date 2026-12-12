@@ -38,6 +38,14 @@ export class AlertsService {
     if (alert) { void this.send(`⚠️ ${service} no está funcionando: ${detail || 'sin detalle'}`); emitNotice({ source: 'servicios', title: 'No está funcionando', body: service, tone: 'bad' }); }
   }
 
+  /** Fallo que no admite espera (el proveedor rechazó el servicio: sin saldo, clave mala): avisa YA, una vez, y queda caído hasta que una comprobación lo vea funcionar. */
+  failNow(service: string, detail: string) {
+    const prev = this.states.get(service), now = new Date().toISOString();
+    this.states.set(service, { ok: false, detail, since: prev && !prev.ok ? prev.since : now, fails: Math.max(3, (prev?.fails ?? 0) + 1), alerted: true });
+    if (prev && !prev.ok && prev.alerted) return; // ya se avisó
+    void this.send(`⚠️ ${service} no está funcionando: ${detail || 'sin detalle'}`); emitNotice({ source: 'servicios', title: 'No está funcionando', body: service, tone: 'bad' });
+  }
+
   /** Fallo real en una conversacion (la voz no salio, el modelo no respondio...). */
   report(service: string, detail: string) {
     const now = Date.now(), list = (this.recent.get(service) ?? []).filter((t) => now - t < 10 * 60_000);
