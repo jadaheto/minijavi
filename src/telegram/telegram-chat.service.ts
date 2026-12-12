@@ -16,7 +16,9 @@ import { GalleryState, ImagesService } from '../images/images.service';
 import { MapsService } from '../maps/maps.service';
 import { JobDone, WorkshopService } from '../workshop/workshop.service';
 import { STOP_TEXT } from '../workshop/gates';
-import { CONNECTION_RULES, DATA_RULES, GOOGLE_READS } from '../session/session.gateway';
+import { CONNECTION_RULES, DATA_RULES, GOOGLE_READS, REMOTE_MUSIC_RULES } from '../session/session.gateway';
+import { IdeasService } from '../ideas/ideas.service';
+import { MusicService, MusicState } from '../music/music.service';
 import { ToolContext, ToolsService } from '../tools/tools.service';
 import { asData } from '../tools/data';
 import { elevenOgg } from '../tts/ogg';
@@ -58,7 +60,8 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   conocimiento: {}, subir_documento: {}, archivo_adjunto: {},
   // TG2: lo que devuelve cosas. La imagen llega como foto (UNA por pedido), los archivos de Google con su enlace y el mapa como foto.
   generar_imagen: {}, crear_documento: {}, crear_hoja: {}, crear_presentacion: {}, agregar_a_archivo: {}, trayecto: {}, cargadores: {},
-  ideas: { guard: only('anotar', 'ver', 'abrir') },
+  // TG3: pensar una idea por chat (con su borrador), cambiar un interesado y controlar el Spotify de Javier en sus otros dispositivos.
+  ideas: {}, actualizar_interesado: {}, musica: {},
 };
 /** Consultas de Plane que se ofrecen por Telegram (todas de solo lectura; PlaneMcpService no deja pasar otras). */
 export const TG_PLANE = new Set(['plane_get_me', 'plane_list_projects', 'plane_search_work_items', 'plane_list_work_items', 'plane_get_work_item', 'plane_list_comments', 'plane_list_states']);
@@ -75,6 +78,7 @@ const READ_FILE_PROMPT = 'Transcribe el contenido de este archivo en texto llano
 export const TG_CONFIRM: Record<string, (a: Record<string, unknown>) => { key: string; ask: string }> = {
   programar: (a) => ({ key: 'programar', ask: `NO se ha iniciado nada todavía. Dile a Javier en un mensaje corto qué vas a mandar al taller (el proyecto «${String(a.proyecto ?? '').slice(0, 60)}», qué va a hacer y con qué modelo) y pregúntale si arrancas. Cuando diga que sí, vuelve a llamar programar con los mismos datos.` }),
   generar_imagen: (a) => ({ key: 'generar_imagen', ask: `NO se ha generado nada todavía. Generar una imagen se cobra. Dile a Javier en una frase qué imagen vas a crear${a.cambiar ? ' (los cambios sobre la anterior)' : ''} y pregúntale si la haces. Cuando diga que sí, vuelve a llamar generar_imagen con los mismos datos.` }),
+  actualizar_interesado: (a) => ({ key: 'actualizar_interesado', ask: `NO se cambió nada todavía. Dile a Javier en una frase qué vas a cambiar (interesado «${String(a.quien ?? '').slice(0, 60)}»${a.estado ? `, estado ${String(a.estado).slice(0, 30)}` : ''}${a.nota ? ', con una nota' : ''}) y pregúntale si lo haces. Cuando diga que sí, vuelve a llamar actualizar_interesado con los mismos datos.` }),
   cancelar_encargo: () => ({ key: 'cancelar_encargo', ask: 'NO se canceló nada todavía. Pregúntale a Javier si de verdad cancelas el encargo que está corriendo. Cuando diga que sí, vuelve a llamar cancelar_encargo.' }),
 };
 /**
@@ -83,11 +87,11 @@ export const TG_CONFIRM: Record<string, (a: Record<string, unknown>) => { key: s
  * esperando el «sí», el servidor se lo recuerda en este.
  */
 export function pendingNote(key: string): string {
-  const what = key === 'programar' ? 'programar (mandar el encargo al taller)' : key === 'generar_imagen' ? 'generar_imagen' : key === 'cancelar_encargo' ? 'cancelar_encargo' : key.startsWith('adk-comentario:') ? 'tareas_adk con accion comentar (dejar el comentario en Plane)' : key.startsWith('adk:') ? 'tareas_adk con accion construir' : 'la herramienta que propusiste';
+  const what = key === 'programar' ? 'programar (mandar el encargo al taller)' : key === 'generar_imagen' ? 'generar_imagen' : key === 'actualizar_interesado' ? 'actualizar_interesado (cambiar el interesado)' : key === 'cancelar_encargo' ? 'cancelar_encargo' : key.startsWith('adk-comentario:') ? 'tareas_adk con accion comentar (dejar el comentario en Plane)' : key.startsWith('adk:') ? 'tareas_adk con accion construir' : 'la herramienta que propusiste';
   return `\n\n(Nota del sistema: en tu mensaje anterior le pediste confirmación a Javier para ${what}, y TODAVÍA NO SE HA HECHO. Si este mensaje es su «sí», llama AHORA esa herramienta con los mismos datos, y solo di que quedó hecho si la herramienta lo confirma. Si dice que no, o habla de otra cosa, no la llames.)`;
 }
 /** Herramientas de Telegram que CAMBIAN algo. Si la respuesta afirma una acción y ninguna de estas corrió en ese mensaje, no es verdad. */
-export const TG_ACTIONS = new Set(['programar', 'cancelar_encargo', 'tareas_adk', 'rutinas', 'memoria', 'ideas', 'generar_imagen', 'crear_documento', 'crear_hoja', 'crear_presentacion', 'agregar_a_archivo', 'conocimiento', 'archivo_adjunto', 'subir_documento']);
+export const TG_ACTIONS = new Set(['programar', 'cancelar_encargo', 'tareas_adk', 'rutinas', 'memoria', 'ideas', 'generar_imagen', 'crear_documento', 'crear_hoja', 'crear_presentacion', 'agregar_a_archivo', 'conocimiento', 'archivo_adjunto', 'subir_documento', 'actualizar_interesado', 'musica']);
 // En primera persona y en pasado ("dejé", "arranqué", "anoté"): por Telegram el avatar no puede hacer nada de eso sin una herramienta.
 const CLAIM_FIRST = /\b(deje|puse|lance|mande|envie|guarde|anote|programe|borre|quite|descarte|inicie|construi|comente|arranque|cancele|agregue|active|pause|elimine)\b/;
 // Y las formas impersonales que se vieron en las pruebas: "ya arrancó", "comentario puesto", "encargo cancelado", "rutina creada", "Anotado".
@@ -142,6 +146,8 @@ CANAL: esta conversación es un CHAT DE TELEGRAM con Javier (es él: el servidor
 - Aquí tienes consultas, su memoria, sus ideas, sus rutinas, sus conversaciones pasadas, el TALLER (programar, estado_taller, cancelar_encargo), las tareas de ADK completas, Plane en modo consulta (plane_: buscar tareas, abrir una, ver sus comentarios), los conectores de Javier (cx_: solo consultan) y su base de conocimiento.
 - Imágenes, documentos, hojas, presentaciones y mapas: el SERVIDOR le manda a Javier la foto o el enlace justo después de tu mensaje. Tú no escribas enlaces ni digas que algo "está en pantalla"; di "ahí te va" o "te mando el enlace". Por aquí la imagen generada es UNA por pedido.
 - Trayecto y cargadores: aquí no hay ubicación del navegador. Si Javier no dice desde dónde sale, la herramienta intenta con la ubicación del carro; si no hay, pregúntale el lugar.
+- Ideas: con ideas accion pensar abres una sesión para pensar una idea con él por este chat (un aporte o una pregunta por mensaje; busca en la web si hace falta un dato real); con accion cerrar se redacta el borrador y le llega un aviso. Mientras esté abierta, lo que él escriba queda anotado en la idea.
+- Interesados: con actualizar_interesado cambias el estado o agregas una nota; el servidor te hará confirmar antes.
 - Archivos: si Javier adjunta un archivo te llega una nota del sistema. Con archivo_adjunto lo lees (para responderle o resumírselo) o lo propones para el conocimiento. Para guardarlo en el conocimiento él debe decir si es público o privado: ahí usas conocimiento con accion guardar. Lo demás (imágenes, bocetos, música, crear documentos, mapas, cambiar interesados) se hace con el avatar en la página: si lo pide, díselo en una frase.
 - Taller por aquí: no hay bocetos ni pantalla. Para un proyecto NUEVO llama programar con directo: true. El servidor te hará confirmar con Javier antes de arrancar; cuando el encargo termine, el servidor le avisa por este chat (tú no tienes que estar pendiente).
 - Tareas de ADK por aquí: después de tareas_adk con accion ejecutar, Javier manda el PDF del flujo a este chat como ARCHIVO adjunto. Cuando te llegue la ficha, cuéntasela corta, con sus dudas, y pregúntale si construyes. Para ver qué dice una tarea de ADK o qué comentarios tiene en Plane, usa tareas_adk con accion detalle (otras tareas de Plane que no son de ADK no se pueden abrir por aquí).
@@ -162,7 +168,7 @@ export class TelegramChatService implements OnModuleInit {
   private stamps: number[] = [];
   private turn = 0;
   /** Estado de la conversación (como el de una sesión de voz): listas mostradas, propuesta pendiente y lo leído de terceros. */
-  private st: { mail: { items: any[] }; files: { items: any[] }; web: { items: any[]; page?: any }; news: { index: number }; docs: { pending?: { key: string; turn: number } }; cxSeen: Map<string, Set<string>>; /** lo que espera el «sí» de Javier (taller) */ confirm?: { key: string; turn: number }; /** clave para recibir el PDF del flujo de una tarea de ADK */ adkToken: string; /** clave para recibir un documento para el conocimiento */ knowToken: string; /** el último archivo que Javier adjuntó sin que nadie lo esperara */ file?: { fileId: string; name: string; bytes: number; at: number; text?: string }; /** la última imagen generada (para pedir cambios sobre ella) */ gallery: GalleryState; /** enlaces ya enviados en esta conversación */ sent: Set<string> } = this.fresh();
+  private st: { mail: { items: any[] }; files: { items: any[] }; web: { items: any[]; page?: any }; news: { index: number }; docs: { pending?: { key: string; turn: number } }; cxSeen: Map<string, Set<string>>; /** lo que espera el «sí» de Javier (taller) */ confirm?: { key: string; turn: number }; /** clave para recibir el PDF del flujo de una tarea de ADK */ adkToken: string; /** clave para recibir un documento para el conocimiento */ knowToken: string; /** el último archivo que Javier adjuntó sin que nadie lo esperara */ file?: { fileId: string; name: string; bytes: number; at: number; text?: string }; /** la última imagen generada (para pedir cambios sobre ella) */ gallery: GalleryState; /** la idea que se está pensando en este chat */ ideaState: { id?: number; title?: string }; /** control remoto de Spotify (si está configurado) */ music?: MusicState; /** enlaces ya enviados en esta conversación */ sent: Set<string> } = this.fresh();
   /** Hay un encargo del taller lanzado desde este chat: al cerrar se avisa aquí. */
   private watching = false;
   /** Para las pruebas: cuánto se espera para juntar mensajes seguidos, y la hora. */
@@ -173,7 +179,9 @@ export class TelegramChatService implements OnModuleInit {
     @Optional() private readonly memory?: OwnerMemoryService, @Optional() private readonly routines?: RoutinesService, @Optional() private readonly vision?: VisionService, @Optional() private readonly talks?: OwnerTalksService,
     @Optional() private readonly adk?: AdkTasksService, @Optional() private readonly workshop?: WorkshopService,
     @Optional() private readonly know?: KnowledgeDocsService, @Optional() private readonly capable?: CapableModelService, @Optional() private readonly connections?: ConnectionsService,
-    @Optional() private readonly images?: ImagesService, @Optional() private readonly maps?: MapsService) {
+    @Optional() private readonly images?: ImagesService, @Optional() private readonly maps?: MapsService,
+    @Optional() private readonly ideas?: IdeasService, @Optional() private readonly music?: MusicService) {
+    this.st = this.fresh(); // ahora que `music` ya existe (los campos se crean antes que las dependencias)
     // Un encargo que se mandó desde este chat avisa aquí al terminar.
     if (this.enabled) this.workshop?.onDone((d) => { if (!this.watching) return; this.watching = false; const text = doneText(d, this.cfg.publicUrl);
       // Queda también en el hilo: si no, en el mensaje siguiente el modelo cree que el taller sigue trabajando (visto en la prueba real).
@@ -182,7 +190,7 @@ export class TelegramChatService implements OnModuleInit {
     if (this.enabled) this.tg.onMessage((m) => this.onMessage(m));
   }
   get enabled() { return this.cfg.telegramChat && this.cfg.telegramButtons; }
-  private fresh() { return { mail: { items: [] }, files: { items: [] }, web: { items: [] }, news: { index: 0 }, docs: {}, cxSeen: new Map<string, Set<string>>(), confirm: undefined as { key: string; turn: number } | undefined, adkToken: '', knowToken: '', file: undefined as { fileId: string; name: string; bytes: number; at: number; text?: string } | undefined, gallery: { title: '', kind: '', items: [], index: 0 } as GalleryState, sent: new Set<string>() }; }
+  private fresh() { return { mail: { items: [] }, files: { items: [] }, web: { items: [] }, news: { index: 0 }, docs: {}, cxSeen: new Map<string, Set<string>>(), confirm: undefined as { key: string; turn: number } | undefined, adkToken: '', knowToken: '', file: undefined as { fileId: string; name: string; bytes: number; at: number; text?: string } | undefined, gallery: { title: '', kind: '', items: [], index: 0 } as GalleryState, sent: new Set<string>(), ideaState: {} as { id?: number; title?: string }, music: (this.music?.remoteAvailable ? { ...this.music.newState(), remote: true } : undefined) as MusicState | undefined }; }
 
   async onModuleInit() {
     if (!this.enabled) return;
@@ -225,7 +233,7 @@ export class TelegramChatService implements OnModuleInit {
     return out;
   }
   /** Empezar de cero: se borra el hilo y lo que la conversación recordaba. */
-  async reset() { await this.talks?.closeOpen('telegram'); await this.db.query('DELETE FROM tg_messages'); this.st = this.fresh(); this.turn = 0; this.queue = []; }
+  async reset() { if (this.st.ideaState.id) void this.ideas?.draft(this.st.ideaState.id).catch(() => undefined); await this.talks?.closeOpen('telegram'); await this.db.query('DELETE FROM tg_messages'); this.st = this.fresh(); this.turn = 0; this.queue = []; }
 
   /** Un mensaje de Javier (ya comprobado por TelegramService). Público para las pruebas. */
   async onMessage(m: TgMessage): Promise<void> {
@@ -389,7 +397,7 @@ export class TelegramChatService implements OnModuleInit {
   async idle() { for (let i = 0; i < 400 && (this.busy || this.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); }
 
   private async prompt() {
-    return this.cfg.systemPrompt + this.cfg.costenoPrompt + (this.cfg.ownerPrompt ? `\n\n${this.cfg.ownerPrompt}` : '') + DATA_RULES + CONNECTION_RULES + (this.memory?.enabled ? this.memory.prompt() : '') + TG_RULES;
+    return this.cfg.systemPrompt + this.cfg.costenoPrompt + (this.cfg.ownerPrompt ? `\n\n${this.cfg.ownerPrompt}` : '') + DATA_RULES + CONNECTION_RULES + (this.memory?.enabled ? this.memory.prompt() : '') + TG_RULES + (this.st.music ? REMOTE_MUSIC_RULES.replace('este aparato NO reproduce música', 'este chat NO reproduce música').replace('; en la pantalla sale una tarjeta con la canción', '') : '');
   }
 
   private async reply(text: string, byVoice: boolean, withPhoto = false, auto = false, attach: TgAttach = { links: [], photos: [] }) {
@@ -400,11 +408,14 @@ export class TelegramChatService implements OnModuleInit {
     const typing = setInterval(() => void this.tg.action(byVoice ? 'record_voice' : 'typing'), 4000); void this.tg.action('typing');
     try {
       // Lo que quedó esperando el «sí» en el mensaje anterior (taller, o las confirmaciones de dos pasos de las herramientas).
+      // Sesión de ideas abierta: lo que escribe Javier queda anotado en la idea, y el modelo recibe el recordatorio de su papel.
+      let ideaNote = '';
+      if (!auto && st.ideaState.id && this.ideas) { void this.ideas.note(st.ideaState.id, 'javier', text.split('\n\n(Nota del sistema:')[0]).catch(() => undefined); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${st.ideaState.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
       const waiting = auto ? '' : [st.confirm, st.docs.pending].filter((p) => p && p.turn === turn - 1).map((p) => pendingNote(p!.key)).join('');
       // En un aviso del sistema (la ficha de un flujo) el avatar solo cuenta: no tiene herramientas.
       const hasFile = !!st.file && this.now().getTime() - st.file.at < FILE_MINUTES * 60_000;
-      const defs = auto ? [] : [...(await this.tools.definitions(true)).filter((d: any) => tgRule(String(d?.function?.name ?? ''))), ...(hasFile ? [FILE_TOOL] : [])];
-      const messages: any[] = [{ role: 'system', content: await this.prompt() }, ...(await this.history()), { role: 'user', content: (byVoice ? `${text}\n\n(Nota del sistema: esto llegó como nota de voz transcrita; puede traer errores de transcripción.)` : text) + waiting }];
+      const defs = auto ? [] : [...(await this.tools.definitions(true)).filter((d: any) => tgRule(String(d?.function?.name ?? '')) && (d?.function?.name !== 'musica' || !!st.music)), ...(hasFile ? [FILE_TOOL] : [])];
+      const messages: any[] = [{ role: 'system', content: await this.prompt() }, ...(await this.history()), { role: 'user', content: (byVoice ? `${text}\n\n(Nota del sistema: esto llegó como nota de voz transcrita; puede traer errores de transcripción.)` : text) + waiting + ideaNote }];
       await this.store('user', auto ? '(Aviso del sistema: llegó el resultado de leer el archivo del flujo que mandó Javier.)' : text);
       const signal = AbortSignal.timeout(120_000), sources = new Set<string>(), used: string[] = [], trace: TgTrace[] = []; let tainted = withPhoto || auto /* lo que se ve en una foto, o la ficha de un PDF, es de terceros */, out = '';
       let nudged = false; const acted = () => used.some((n) => TG_ACTIONS.has(n));
@@ -425,6 +436,7 @@ export class TelegramChatService implements OnModuleInit {
           const block = (why: string) => { this.usage.add('telegram_bloqueado'); this.log.warn(`Telegram: ${c.name} bloqueada (${why})`); };
           if (!rule) { block('fuera de la lista'); result = 'NO se ejecutó: esa herramienta no está disponible por Telegram. Dile a Javier que eso se hace hablando con el avatar en la página.'; }
           else if (!args) result = 'Error: argumentos inválidos.';
+          else if (c.name === 'musica' && !st.music) { block('sin control remoto de música'); result = 'NO se puede: por Telegram la música solo se controla si Spotify está configurado en el servidor. Díselo.'; }
           else if (rule.guard?.(args)) { block('acción no permitida'); result = `NO se ejecutó: ${rule.guard(args)}.`; }
           else if (TG_CONFIRM[c.name] && tainted) { block('acción tras leer texto de terceros'); result = 'NO se ejecutó: en esta misma respuesta leíste datos de terceros. Dile a Javier qué ibas a hacer y pídele que te lo confirme en su siguiente mensaje.'; }
           else if (TG_CONFIRM[c.name] && !(st.confirm && st.confirm.key === TG_CONFIRM[c.name](args).key && turn > st.confirm.turn)) { const q = TG_CONFIRM[c.name](args); st.confirm = { key: q.key, turn }; result = q.ask; }
@@ -438,7 +450,7 @@ export class TelegramChatService implements OnModuleInit {
               show: (m) => { if (m?.type === 'know_upload' && typeof m.token === 'string') { if (m.kind === 'adk') st.adkToken = m.token; else st.knowToken = m.token; } },
               // Lo que termina después (la ficha del flujo leído, o que no se pudo leer) entra como aviso del sistema y el avatar lo cuenta.
               notify: (note) => { if (this.st !== st || !this.enabled) return; const a: TgAttach = { links: [], photos: [] }; this.collect(a, note as any, st); this.push({ text: note.text || '(Aviso del sistema: terminó lo que Javier pidió; el servidor se lo manda con tu mensaje. Díselo en una frase.)', auto: true, attach: a }); },
-              gallery: st.gallery,
+              gallery: st.gallery, ideaState: st.ideaState, music: st.music,
               docs: st.docs, mail: st.mail, files: st.files, web: st.web, news: st.news,
               privateRead: [...st.cxSeen.keys()].some((k) => k !== 'web'),
               cxRead: (slug, raw) => { if (!st.cxSeen.has(slug)) st.cxSeen.set(slug, new Set()); remember(st.cxSeen.get(slug)!, raw); } };

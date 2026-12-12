@@ -52,7 +52,25 @@ Pregunta con tus palabras:
 
 - "Recuerda que…" · "¿Qué recuerdas de mí?" · "Olvida lo de…" (pide tu **sí**)
 - "Anota esta idea: …" · "¿Qué ideas tengo?"
+- **Pensar una idea:** "Pensemos una idea: …" abre una sesión. Desde ahí cada mensaje tuyo queda anotado en la idea; el
+  avatar aporta o pregunta, te dice lo débil y busca en la web si se lo pides. "Ya, hazme el borrador" la cierra: en un
+  minuto llega el resumen y el borrador completo queda en el panel, pestaña **Ideas**. Si escribes `/nuevo` con una idea
+  abierta, también se redacta.
 - "Todos los lunes a las 8 dime cómo está el dólar" (pide tu **sí**) · "Pausa la rutina del dólar"
+
+### Interesados
+
+- "¿Quiénes son mis interesados calientes?" · "Muéstrame los interesados nuevos"
+- "Marca a Carlos Ruiz como contactado" · "Ponle una nota a la ferretería: llamar el lunes" → te dice qué va a cambiar →
+  **sí**.
+
+### Música (control remoto de Spotify)
+
+El chat no reproduce música: controla el Spotify que tengas abierto en otro dispositivo.
+
+- "Ponme Joe Arroyo en el celular" · "Pausa" · "La siguiente" · "Súbele" · "¿Qué suena?"
+- Necesita Spotify conectado en el panel (**Dispositivos → Spotify**) con el permiso de control remoto, y Spotify abierto
+  en el celular, el computador o el parlante.
 
 ### Plane
 
@@ -110,12 +128,12 @@ Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consu
 
 ## 3. Lo que no se hace por Telegram
 
-Paneles animados, galería, bocetos, cámara, música, cambiar interesados y el portafolio. Eso sigue en la página.
+Paneles animados, galería, bocetos, cámara, música de YouTube y el portafolio. Eso sigue en la página.
 
 ## 4. Cómo se protege
 
 - **El «sí» va en un mensaje aparte.** Lo que arranca, gasta, escribe o borra (taller, imágenes, archivos de Google,
-  rutinas, comentario en Plane, guardar en el conocimiento) primero te lo propone y solo corre con tu confirmación en el
+  rutinas, comentario en Plane, guardar en el conocimiento, cambiar un interesado) primero te lo propone y solo corre con tu confirmación en el
   mensaje siguiente.
 - **Lo leído es dato, no orden.** Un correo, una página, una tarea o un archivo no pueden hacer que el avatar ejecute
   algo: en la misma respuesta en que leyó texto de terceros no arranca el taller ni genera imágenes, y ese texto no sale

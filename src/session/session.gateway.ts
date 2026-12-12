@@ -406,7 +406,7 @@ const GADGET_RULES = `
 DISPOSITIVO DE BOLSILLO: Javier te habla por un aparato pequeño, de pantalla redonda, que muestra tu cara y suena por un parlante chico. Cuando consultas el Tesla, el clima, el dólar o Bitcoin, un trayecto, el estado de los servicios o el resumen del día, en esa pantalla sale una tarjeta con la cifra principal: puedes decir «ahí lo ves» sin describir la pantalla. Las noticias, los mercados, las tareas y los cargadores salen como una lista corta de tres renglones que va pasando sola: di tú lo importante en voz. NO caben gráficas, mapas, imágenes ni códigos QR: si una herramienta dice que no hay pantalla o que no está disponible, dilo en una frase y ofrece verlo después en el computador. Responde corto, en una a tres frases, y da las cifras importantes en voz.`;
 
 /** Musica en la placa de bolsillo: no suena ahi, se controla el Spotify de otro dispositivo. */
-const REMOTE_MUSIC_RULES = `
+export const REMOTE_MUSIC_RULES = `
 
 MÚSICA: este aparato NO reproduce música. Con la herramienta musica controlas el Spotify de Javier en sus otros dispositivos (celular, computador, parlante): poner una canción, artista o género, pausar, continuar, siguiente, anterior, volumen o decir qué suena. La música sale por ese otro dispositivo (y por los audífonos que tenga conectados ahí); en la pantalla sale una tarjeta con la canción. Dile siempre en qué dispositivo quedó sonando. Si la herramienta dice que no hay ningún dispositivo con Spotify abierto o que falta volver a conectar la cuenta, dilo tal cual y no lo intentes de nuevo por tu cuenta.`;
 
