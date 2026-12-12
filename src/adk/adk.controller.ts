@@ -44,7 +44,7 @@ export class AdkController {
   list(@Req() req: Request) {
     this.require(req);
     const projects = this.workshop?.list() ?? [];
-    return { enabled: this.adk.enabled, canRead: this.adk.canRead, canTest: this.adk.canTest, buildProblem: this.adk.enabled ? this.adk.buildProblem : '', label: this.cfg.adkLabel, everyMin: this.cfg.adkCheckMin, minutes: this.cfg.adkMinutes,
+    return { enabled: this.adk.enabled, canRead: this.adk.canRead, canTest: this.adk.canTest, buildProblem: this.adk.enabled ? this.adk.buildProblem : '', label: this.cfg.adkLabel, projects: this.cfg.adkProjects, everyMin: this.cfg.adkCheckMin, minutes: this.cfg.adkMinutes,
       lastScan: this.adk.lastScan ? new Date(this.adk.lastScan).toISOString() : '', problem: this.adk.lastError,
       tasks: this.adk.list().map((t) => {
         const p = t.slug ? projects.find((x) => x.slug === t.slug) : undefined, r = p?.run;

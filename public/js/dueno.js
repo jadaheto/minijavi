@@ -801,8 +801,9 @@ async function loadAdk() {
   badge('adk', open.length);
   $('adk-count').textContent = d.enabled ? `(${open.length} pendiente${open.length === 1 ? '' : 's'})` : '';
   $('adk-scan').hidden = !d.enabled;
+  const adkIn = (d.projects || []).length ? ` en ${d.projects.length === 1 ? 'el proyecto' : 'los proyectos'} ${d.projects.join(', ')}` : '', adkWhich = d.label ? `con la etiqueta «${d.label}»${adkIn}` : `${adkIn.trim()} (todas las abiertas, sin etiqueta)`;
   $('adk-note').textContent = !d.enabled ? 'Apagado: hace falta la conexión con Plane (PLANE_MCP_URL) y ADK_TAREAS distinto de 0.'
-    : [d.everyMin ? `Se revisan cada ${d.everyMin} min las tareas asignadas a ti con la etiqueta «${d.label}».` : `La revisión automática está apagada; se miran las tareas asignadas a ti con la etiqueta «${d.label}» cuando pulsas el botón o le preguntas al avatar.`, d.lastScan ? `Última revisión: ${fecha(d.lastScan)}` : 'Todavía no se ha revisado.', d.problem ? `Problema con Plane: ${d.problem}.` : '',
+    : [d.everyMin ? `Se revisan cada ${d.everyMin} min las tareas asignadas a ti ${adkWhich}.` : `La revisión automática está apagada; se miran las tareas asignadas a ti ${adkWhich} cuando pulsas el botón o le preguntas al avatar.`, d.lastScan ? `Última revisión: ${fecha(d.lastScan)}` : 'Todavía no se ha revisado.', d.problem ? `Problema con Plane: ${d.problem}.` : '',
       d.buildProblem ? `No se puede construir: ${d.buildProblem}.` : '', !d.canRead ? 'No se puede leer el PDF del flujo: falta el modelo capaz de OpenAI.' : '', d.buildProblem || d.canTest ? '' : 'Este servidor no tiene el entorno de Python: el taller construiría sin correr las pruebas.',
       'Para empezar una, dile al avatar «ejecuta la tarea de ADK».'].filter(Boolean).join(' ');
   const STATUS = { nueva: ['Sin empezar', 'warn'], aceptada: ['En preparación', 'warn'], en_curso: ['Construyendo', ''], hecha: ['Construido', 'ok'], descartada: ['Descartada', ''] };

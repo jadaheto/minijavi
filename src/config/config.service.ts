@@ -526,9 +526,11 @@ export class ConfigService {
     this.telegramChatHour = int('TELEGRAM_CHAT_HORA', 60, 1);
     this.telegramChatDays = int('TELEGRAM_CHAT_DIAS', 7, 1);
     this.adk = str('ADK_TAREAS', '1') !== '0';
-    this.adkLabel = str('ADK_ETIQUETA', 'adk').slice(0, 40) || 'adk';
-    this.adkCheckMin = int('ADK_REVISAR_MIN', 10, 0);
     this.adkProjects = str('ADK_PROYECTOS').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 30);
+    // Sin etiqueta (ADK_ETIQUETA vacía o «ninguna») cuenta TODA tarea abierta asignada a Javier, pero solo en los proyectos de
+    // ADK_PROYECTOS: sin proyectos nombrados la etiqueta vuelve a ser obligatoria (nunca «todas las tareas de todo Plane»).
+    { const lab = str('ADK_ETIQUETA', 'adk').slice(0, 40), none = !lab || /^(ninguna|sin etiqueta|-)$/i.test(lab); this.adkLabel = none ? (this.adkProjects.length ? '' : 'adk') : lab; }
+    this.adkCheckMin = int('ADK_REVISAR_MIN', 10, 0);
     this.adkFlowMb = Math.min(40, int('ADK_FLUJO_MB', 15, 1));
     this.adkVenv = str('ADK_VENV', '/opt/adk');
     this.adkMinutes = Math.min(240, int('ADK_MAX_MINUTOS', 90, 10));

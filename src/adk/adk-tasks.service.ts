@@ -147,8 +147,10 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
         // de mirar por 6 horas; cualquier otro fallo se reintenta en la vuelta siguiente.
         let lab = this.labels.get(String(p.id)); let states: any, items: any;
         try {
+          // Sin etiqueta configurada (solo vale con ADK_PROYECTOS): cuenta toda tarea abierta asignada a Javier en ese proyecto.
+          if (!want) lab = { at: Date.now(), id: '*' };
           // La etiqueta es de cada proyecto: se busca una vez cada 6 horas (un proyecto sin la etiqueta no gasta mas consultas).
-          if (!lab || Date.now() - lab.at > 6 * 3600_000) {
+          else if (!lab || Date.now() - lab.at > 6 * 3600_000) {
             const all: any[] = (await this.plane.read('list_labels', { project_id: p.id }))?.results ?? [];
             lab = { at: Date.now(), id: String(all.find((l) => plain(String(l?.name)) === want)?.id ?? '') }; this.labels.set(String(p.id), lab);
           }
@@ -158,15 +160,15 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
           const why = (e as Error).message; failed++; firstError ||= why;
           if (/\b403\b|forbidden|permission/i.test(why)) {
             if (!this.denied.has(String(p.id))) { this.denied.add(String(p.id)); this.log.warn(`Plane no deja leer el proyecto «${clean(p.name, 60)}» (sin permiso): se salta`); }
-            this.labels.set(String(p.id), { at: Date.now(), id: '' });
+            if (want) this.labels.set(String(p.id), { at: Date.now(), id: '' });
           } else this.log.warn(`no se pudo revisar el proyecto «${clean(p.name, 60)}» de Plane (${why.slice(0, 160)})`);
           continue;
         }
         if (!lab?.id) continue;
         const closed = new Set<string>(((states?.results ?? []) as any[]).filter((s) => ['completed', 'cancelled'].includes(String(s?.group))).map((s) => String(s.id)));
         for (const i of (items?.results ?? []) as any[]) {
-          if (!i?.id || !Array.isArray(i.labels) || !i.labels.map(String).includes(lab.id) || closed.has(String(i.state))) continue;
-          if (this.me && !(Array.isArray(i.assignees) && i.assignees.map(String).includes(this.me))) continue; // solo las asignadas a Javier
+          if (!i?.id || closed.has(String(i.state)) || (want && !(Array.isArray(i.labels) && i.labels.map(String).includes(lab.id)))) continue;
+          if (this.me ? !(Array.isArray(i.assignees) && i.assignees.map(String).includes(this.me)) : !want) continue; // solo las asignadas a Javier (sin etiqueta, saber quién es él es obligatorio)
           const id = String(i.id), name = clean(i.name, 140), project = clean(p.name, 60), due = /^\d{4}-\d{2}-\d{2}$/.test(String(i.target_date)) ? String(i.target_date) : '';
           let t = this.rows.find((r) => r.id === id);
           if (!t) {
