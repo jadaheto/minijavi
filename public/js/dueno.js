@@ -68,7 +68,7 @@ const pretty = (k) => String(k).replace(/_/g, ' ').replace(/^formulario:/, 'form
 const SOURCE = (k) => (k === 'sin dato' ? 'Sin dato (anteriores)' : k === 'voz' ? 'Conversación en el sitio' : k === 'llamada' ? 'Llamada de WhatsApp' : pretty(k));
 
 // ---------- pestañas ----------
-const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, adk: loadAdk, dispositivos: loadDevices };
+const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, charlas: loadTalks, adk: loadAdk, dispositivos: loadDevices };
 function show(tab) {
   if (!loaders[tab]) tab = 'resumen';
   for (const b of $('tabs').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -912,6 +912,33 @@ async function loadRoutines(keep) {
     el('small', { className: 'muted', textContent: [fecha(x.at), `${(x.ms / 1000).toFixed(1)} s`, x.untrusted ? 'incluye texto de terceros' : ''].filter(Boolean).join(' · ') }),
     x.silent ? null : el('p', { style: 'margin:6px 0 0; white-space:pre-wrap', textContent: x.result }))));
 }
+
+// Mis conversaciones: lo que Javier habló con el avatar (resumen y texto). Buscar, ver una completa y borrar una o todas.
+async function loadTalks(keep) {
+  const q = $('talk-q').value.trim(), when = $('talk-when').value;
+  const d = await json(`mis-conversaciones?q=${encodeURIComponent(q)}&cuando=${encodeURIComponent(when)}`), list = d.talks || [];
+  $('talk-count').textContent = d.enabled ? `(${d.total})` : '';
+  $('talk-note').textContent = !d.enabled ? 'Guardar tus conversaciones está apagado.'
+    : `Al cerrar cada conversación tuya (por voz, en el carro, en la placa o por Telegram) queda un resumen y lo que dijeron tú y el avatar. No se guarda lo que leyó de tus correos, archivos o páginas. ${d.days ? `El texto se borra a los ${d.days} días` : 'El texto no se borra'}${d.summaryDays ? ` y el resumen a los ${d.summaryDays}` : ''}. También puedes preguntarle al avatar: «¿qué hablamos de…?».`;
+  if (!keep) $('talk-msg').textContent = !d.enabled ? '' : !list.length ? (q || when ? 'No hay conversaciones con eso.' : 'Todavía no hay ninguna guardada. Aparecerán aquí al cerrar tu próxima conversación.') : (q || when ? `${list.length} encontrada${list.length === 1 ? '' : 's'}.` : '');
+  const sure = (text, fn) => { const b = el('button', { type: 'button', className: 'small danger', textContent: text }); b.addEventListener('click', () => { if (b.dataset.sure) fn(); else { b.dataset.sure = '1'; b.textContent = '¿Seguro? Toca otra vez'; } }); return b; };
+  const done = async (r) => { const x = await r.json().catch(() => ({})); await loadTalks(true); $('talk-msg').textContent = x.message || (r.ok ? 'Hecho.' : `No se pudo (${r.status}).`); };
+  $('talk-list').replaceChildren(...list.map((t) => {
+    const full = el('pre', { className: 'adk-pre', textContent: 'Cargando…' }), det = el('details', {}, el('summary', { textContent: 'Ver la conversación completa' }), full);
+    det.addEventListener('toggle', async () => { if (!det.open || det.dataset.got) return; det.dataset.got = '1'; const r = await api(`mis-conversaciones/${t.id}`), x = await r.json().catch(() => ({})); full.textContent = r.ok ? (x.body || 'El texto ya se borró por antigüedad; queda solo el resumen.') : 'No se pudo cargar.'; });
+    return el('li', {},
+      el('div', { className: 'row between' }, el('strong', { textContent: fecha(t.at) }), el('span', { className: 'chip', textContent: t.channel })),
+      el('p', { style: 'margin:6px 0 0', textContent: t.summary || 'Sin resumen todavía (se hace a los pocos segundos de cerrar; por Telegram, tras 30 minutos sin escribir).' }),
+      ...(t.snippets || []).map((s) => el('pre', { className: 'adk-pre', textContent: s })),
+      el('small', { className: 'muted', textContent: `${t.turns} intervenci${t.turns === 1 ? 'ón tuya' : 'ones tuyas'}${t.gone ? ' · el texto ya se borró' : ''}` }),
+      t.gone ? null : det,
+      el('div', { className: 'row', style: 'margin-top:8px' }, sure('Borrar', async () => done(await api(`mis-conversaciones/${t.id}`, { method: 'DELETE' })))));
+  }));
+  $('talk-all').hidden = !d.total;
+  $('talk-all').replaceChildren(sure(`Borrar todas (${d.total})`, async () => done(await api('mis-conversaciones/borrar-todo', { method: 'POST' }))));
+}
+$('talk-form')?.addEventListener('submit', (e) => { e.preventDefault(); loadTalks(); });
+$('talk-when')?.addEventListener('change', () => loadTalks());
 
 async function loadImages() {
   const { enabled, images } = await json('images');

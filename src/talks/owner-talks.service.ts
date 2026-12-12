@@ -156,7 +156,7 @@ export class OwnerTalksService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Busca por palabras (en el resumen y en el texto) dentro de un rango de fechas. Sin palabras: las más recientes del rango. */
-  async search(text: string, range: { from?: Date; to?: Date } = {}, max = 5): Promise<TalkHit[]> {
+  async search(text: string, range: { from?: Date; to?: Date } = {}, max = 5, panel = false): Promise<TalkHit[]> {
     if (!this.enabled) return [];
     const from = (range.from ?? new Date(0)).toISOString(), to = (range.to ?? new Date(this.now().getTime() + 60_000)).toISOString();
     const rows = await this.db.query<Talk>('SELECT * FROM owner_talks WHERE at >= $1 AND at < $2 ORDER BY at DESC LIMIT 600', [from, to]);
@@ -174,9 +174,13 @@ export class OwnerTalksService implements OnModuleInit, OnModuleDestroy {
       hits.push({ id: Number(t.id), at: t.at, channel: t.channel, turns: Number(t.turns), summary: t.summary, snippets, gone: !t.body, score: got.length });
     }
     hits.sort((a, b) => b.score - a.score || (a.at < b.at ? 1 : -1));
-    if (hits.length) this.usage?.add('conversaciones_busquedas');
-    return hits.slice(0, Math.min(10, Math.max(1, max))).map(({ score: _s, ...h }) => h);
+    if (hits.length && !panel) this.usage?.add('conversaciones_busquedas');
+    return hits.slice(0, Math.min(panel ? 100 : 10, Math.max(1, max))).map(({ score: _s, ...h }) => h);
   }
+  async count(): Promise<number> { return Number((await this.db.query<{ n: number }>('SELECT COUNT(*) AS n FROM owner_talks'))[0]?.n ?? 0); }
+  /** Borrar una (o todas) desde el panel: se va la fila entera, con su resumen. */
+  async remove(id: number): Promise<boolean> { const had = !!(await this.get(id)); if (had) await this.db.query('DELETE FROM owner_talks WHERE id = $1', [id]); return had; }
+  async removeAll(): Promise<number> { const n = await this.count(); await this.db.query('DELETE FROM owner_talks'); return n; }
   async get(id: number): Promise<Talk | undefined> { return (await this.db.query<Talk>('SELECT * FROM owner_talks WHERE id = $1', [id]))[0]; }
   /** Cuándo fue, dicho para una persona («el martes 8 de diciembre a las 3:40 p. m.»). */
   when(at: string) { return new Intl.DateTimeFormat('es-CO', { timeZone: this.cfg.timezone, weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(at)); }

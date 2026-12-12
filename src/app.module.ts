@@ -68,6 +68,7 @@ import { IdeasService } from './ideas/ideas.service';
 import { IdeasController } from './ideas/ideas.controller';
 import { RoutinesService } from './routines/routines.service';
 import { OwnerTalksService } from './talks/owner-talks.service';
+import { OwnerTalksController } from './talks/owner-talks.controller';
 import { RoutinesController } from './routines/routines.controller';
 import { TelegramChatService } from './telegram/telegram-chat.service';
 import { AdkTasksService } from './adk/adk-tasks.service';
@@ -98,7 +99,7 @@ import { VisitsService } from './visits/visits.service';
       exclude: ['/health', '/owner/{*path}', '/webhooks/{*path}', '/knowledge/{*path}', '/n8n/{*path}', '/p/{*path}', '/imagenes/{*path}', '/formulario', '/api/{*path}', '/mapas/{*path}', '/demo/{*path}', '/negocio/{*path}'],
     }),
   ],
-  controllers: [IdeasController, RoutinesController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
+  controllers: [IdeasController, RoutinesController, OwnerTalksController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
   providers: [IdeasService, RoutinesService, OwnerTalksService, TelegramChatService, AdkTasksService, OwnerMemoryService, WebService, VisionService, KnowledgeDocsService, DocWriterService, ScoringService, ScoreMarksService, GoogleService, MailWatchService, NoticesService, ConfigService, DbService, AlertsService, OpsService, UsageService, ImagesService, PortfolioService, WorkshopService, WorkshopBackupService, SpotifyService, TeslaService, NewsService, ColombiaNewsService, PolymarketService, PanelsService, MapsService, BriefService, DemoDocsService, DemoSendService, AvatarRequestsService, AvatarGeneratorService, AvatarCareService, ConnectionsService, BusinessService, BusinessDeskService, MusicService, ElevenLabsService, DeepgramService, DeepSeekService, ToolsService, OwnerService, PlaneMcpService, WhatsAppService, KnowledgeService, LeadsService, VisitsService, CardsService, MemoryService, SessionGateway, WaChatService, SettingsService, DecisionsService, CapableModelService, PolicyService, ActionsService, ApprovalsService, CatalogService, TelegramService, OptOutService, InjectionGuard],
 })
 export class AppModule {}

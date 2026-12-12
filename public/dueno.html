@@ -30,6 +30,7 @@
           <button role="tab" data-tab="resumen">Resumen</button>
           <button role="tab" data-tab="ideas">Ideas <span class="count" data-count="ideas"></span></button>
           <button role="tab" data-tab="rutinas">Rutinas <span class="count" data-count="rutinas"></span></button>
+          <button role="tab" data-tab="charlas">Mis conversaciones</button>
           <button role="tab" data-tab="aprobaciones">Aprobaciones <span class="count" data-count="aprobaciones"></span></button>
         </div>
         <div class="group"><h2>Clientes</h2>
@@ -270,6 +271,21 @@
           <ul class="list" id="rut-list"></ul>
           <h3 id="rut-runs-title" hidden>Últimas ejecuciones</h3>
           <ul class="list" id="rut-runs"></ul>
+        </section>
+
+        <section data-view="charlas" class="card" hidden>
+          <h2>Mis conversaciones <small id="talk-count"></small></h2>
+          <p class="muted" id="talk-note">Lo que has hablado con el avatar, para poder buscarlo después.</p>
+          <form class="row" id="talk-form">
+            <label class="sr-only" for="talk-q">Buscar por tema</label>
+            <input id="talk-q" type="search" placeholder="Buscar por tema: placa, dólar, presentación…" maxlength="120" autocomplete="off">
+            <label class="sr-only" for="talk-when">Cuándo</label>
+            <select id="talk-when"><option value="">Todas las fechas</option><option value="hoy">Hoy</option><option value="ayer">Ayer</option><option value="semana">Últimos 7 días</option><option value="mes">Últimos 30 días</option></select>
+            <button type="submit" class="small primary">Buscar</button>
+          </form>
+          <p class="muted" id="talk-msg" aria-live="polite"></p>
+          <ul class="list" id="talk-list"></ul>
+          <div class="row" id="talk-all" hidden style="margin-top:16px"></div>
         </section>
 
         <section data-view="adk" class="card" hidden>
