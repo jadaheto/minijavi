@@ -44,6 +44,7 @@ Al escribir `/` en el chat, Telegram muestra el menú. Solo aparece en tu chat c
 | `/interesados` | "¿Quiénes son mis interesados calientes y cuáles llevan días esperando?" |
 | `/resumen` | "Dame el resumen del día." |
 | `/noticias` | "Dame las noticias de Colombia." |
+| `/ia` | "Dame las noticias de inteligencia artificial." |
 | `/carro` | "¿Cómo está el carro?" |
 | `/rutinas` | Lista tus rutinas programadas |
 | `/voz` | Cómo quieres las respuestas (ver abajo) |

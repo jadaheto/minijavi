@@ -165,6 +165,7 @@ export const TG_QUICK: Record<string, { say: string; menu: string }> = {
   interesados: { say: '¿Quiénes son mis interesados calientes y cuáles llevan días esperando?', menu: 'Interesados calientes y en espera' },
   resumen: { say: 'Dame el resumen del día.', menu: 'El resumen del día' },
   noticias: { say: 'Dame las noticias de Colombia.', menu: 'Noticias de Colombia' },
+  ia: { say: 'Dame las noticias de inteligencia artificial.', menu: 'Noticias de inteligencia artificial' },
   carro: { say: '¿Cómo está el carro?', menu: 'Batería y estado del Tesla' },
 };
 /** El menú completo del bot (los atajos y los comandos que atiende el servidor). */
@@ -173,7 +174,7 @@ export const TG_MENU = [...Object.entries(TG_QUICK).map(([command, q]) => ({ com
 export type VoicePref = 'auto' | 'siempre' | 'nunca';
 const VOICE_KEY = 'tg_voz';
 const VOICE_TEXT: Record<VoicePref, string> = { auto: 'te respondo con nota de voz solo cuando tú me mandas una', siempre: 'te respondo siempre con texto y nota de voz (si la respuesta no es muy larga)', nunca: 'te respondo solo con texto' };
-const HELP = 'Soy el asistente con IA de Javier. Escríbeme o mándame una nota de voz y te respondo con tus datos: agenda, correo, interesados, Tesla, clima, dólar, noticias, tareas, consumo, búsquedas en la web, tu memoria, tus ideas, tus rutinas, lo que hemos hablado antes, el taller y tus tareas de ADK (el PDF del flujo me lo mandas como archivo).\n\nAtajos: /agenda /correo /tareas /adk /taller /interesados /resumen /noticias /carro\n/rutinas — ver tus rutinas\n/voz — cómo quieres las respuestas (siempre, nunca, auto)\n/nuevo — empezar de cero\n\nPuedes responder a cualquier mensaje mío (un aviso, por ejemplo) con la función de responder de Telegram y sigo desde ahí.';
+const HELP = 'Soy el asistente con IA de Javier. Escríbeme o mándame una nota de voz y te respondo con tus datos: agenda, correo, interesados, Tesla, clima, dólar, noticias, tareas, consumo, búsquedas en la web, tu memoria, tus ideas, tus rutinas, lo que hemos hablado antes, el taller y tus tareas de ADK (el PDF del flujo me lo mandas como archivo).\n\nAtajos: /agenda /correo /tareas /adk /taller /interesados /resumen /noticias /ia /carro\n/rutinas — ver tus rutinas\n/voz — cómo quieres las respuestas (siempre, nunca, auto)\n/nuevo — empezar de cero\n\nPuedes responder a cualquier mensaje mío (un aviso, por ejemplo) con la función de responder de Telegram y sigo desde ahí.';
 const clean = (t: string) => t.replace(/\[[rfc]:[^\]]*\]/g, '').replace(/\*\*(.+?)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 interface Item { /** Javier respondió a un mensaje del bot que no es del hilo (un aviso): ese texto es de terceros */ quoted?: boolean; /** fotos y enlaces que el servidor manda con la respuesta a este aviso */ attach?: TgAttach; text: string; /** aviso del sistema (la ficha de un flujo ya leído): no es un mensaje de Javier */ auto?: boolean; voice?: boolean; /** trae la descripcion de una foto: texto de terceros */ photo?: boolean }
 
