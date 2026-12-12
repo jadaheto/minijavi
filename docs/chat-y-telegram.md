@@ -1,0 +1,147 @@
+# Escribirle al avatar: el chat de la página y Telegram
+
+Guía de uso del modo dueño por escrito. Sirve cuando es más fácil escribir o mandar un audio que hablar con el avatar,
+y cuando la escucha está caída.
+
+Todo lo de esta guía es **solo para el dueño**: el chat de la página aparece únicamente en un dispositivo registrado, y
+el bot de Telegram solo atiende el chat privado configurado en `TELEGRAM_CHAT_ID`.
+
+## 1. El chat de la página
+
+Abre el avatar en un dispositivo registrado. Abajo a la izquierda sale la caja **Chat**.
+
+| Qué haces | Qué pasa |
+|---|---|
+| Escribes y pulsas Enter | El avatar responde igual que si lo hubieras dicho: mismas herramientas, paneles y confirmaciones |
+| Shift + Enter | Salto de línea |
+| Quitas la casilla **Voz** | Responde solo en texto |
+| Escribes mientras habla | Lo corta y atiende lo nuevo |
+| Escribes estando suspendido | Lo despierta |
+
+- No hace falta tocar la pantalla ni dar permiso de micrófono para escribir.
+- La conversación queda a la vista en la caja: lo tuyo, lo del avatar y los avisos.
+- En el celular el historial empieza plegado; se abre con el botón **Chat**.
+- **Si la escucha no está disponible** (por ejemplo, el servicio sin saldo) sale el aviso "En este momento no puedo oírte…
+  Escríbeme aquí" y sigues por texto. La alerta te llega por Telegram de inmediato.
+- No aparece en modo carro (`?carro=1`), en los enlaces de demostración ni en los asistentes de clientes.
+
+## 2. Telegram
+
+Escríbele al bot en su chat privado. Entiende **texto, notas de voz, fotos y archivos adjuntos**. Si le mandas una nota
+de voz, responde en texto y, cuando la respuesta es corta y hay voz de ElevenLabs, también con una nota de voz.
+
+### Comandos
+
+| Comando | Para qué |
+|---|---|
+| `/ayuda` | Qué puede hacer |
+| `/nuevo` | Empezar la conversación de cero |
+| `/rutinas` | Ver tus rutinas programadas |
+
+### Consultas
+
+Pregunta con tus palabras:
+
+- "¿Qué tengo hoy en la agenda?" · "¿Qué correos nuevos tengo?" · "Busca en mi Drive el contrato de…"
+- "¿Cómo está la batería del carro?" · "¿Cómo está el dólar?" · "¿Qué clima hace?"
+- "¿Quiénes son mis interesados calientes?" · "¿Cuánto gasté ayer?" · "¿Están bien los servicios?"
+- "Busca en la web…" · "Dame las noticias de Colombia" → "abre la 2" (llega el enlace de la noticia)
+- "¿Qué hablamos de la placa la semana pasada?"
+
+### Memoria, ideas y rutinas
+
+- "Recuerda que…" · "¿Qué recuerdas de mí?" · "Olvida lo de…" (pide tu **sí**)
+- "Anota esta idea: …" · "¿Qué ideas tengo?"
+- "Todos los lunes a las 8 dime cómo está el dólar" (pide tu **sí**) · "Pausa la rutina del dólar"
+
+### Plane
+
+- "Busca en Plane las tareas que hablen de…" · "Abre la tarea AGENTESADK-62" · "¿Qué comentarios tiene?"
+- Es solo consulta: por aquí no se crean ni se cambian tareas.
+
+### Tareas de ADK
+
+1. "¿Qué tareas de ADK tengo?"
+2. "Ejecuta esa tarea" → te pide el PDF del flujo.
+3. Mándale el PDF **como archivo adjunto** (una foto comprimida no sirve).
+4. Te cuenta la ficha con sus dudas → "Constrúyelo" → te pide un **sí** más y arranca.
+5. Al terminar te avisa por el chat. "Deja el comentario en Plane" → te lo lee → **sí**.
+
+Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
+
+### Taller
+
+- "Prográmame una landing para…, directo, con Sonnet" → te dice qué va a mandar → **sí** → arranca.
+- "¿Cómo va el taller?" · "Cancela el encargo" (pide tu **sí**).
+- Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.
+- Por Telegram no hay bocetos: los proyectos nuevos van directo.
+
+### Archivos que tú mandas
+
+Adjunta un PDF, Word, texto o una imagen enviada como archivo:
+
+- **Sin escribir nada:** te pregunta si lo lee o lo propone para el conocimiento.
+- **"Léelo y dime de qué trata":** lo abre y responde. Puedes seguir preguntando sobre el mismo archivo.
+- **"Guárdalo en tu conocimiento":** lo lee, te cuenta de qué trata y pregunta si es **público** (lo usa con visitantes y
+  en WhatsApp) o **privado** (solo contigo). No queda guardado hasta que respondas.
+
+Topes: 10 MB para leer; Telegram no deja bajar archivos de más de 20 MB.
+
+### Imágenes
+
+- "Hazme una imagen de…" → te dice qué va a crear → **sí** (se cobra) → llega **una** foto.
+- "Ponla de noche" → mismo camino, sobre esa imagen.
+- Quedan guardadas en el panel, pestaña **Imágenes**.
+
+### Documentos, hojas y presentaciones de Google
+
+- "Crea un documento con…" · "Hazme una hoja con mis interesados calientes" · "Hazme una presentación sobre…"
+- Siempre pide tu **sí** antes de crear. El enlace llega en un mensaje aparte.
+- "Agrégale al documento del plan una sección sobre…" (solo a archivos que el avatar creó).
+
+### Trayecto y cargadores
+
+- "¿Cuánto me demoro a Montería?" · "¿Qué cargadores hay cerca de Sincelejo?"
+- Llega el mapa como foto. Si no dices desde dónde sales, usa la ubicación del Tesla; si no la tiene, te pregunta.
+
+### Conectores
+
+Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consultan igual que por voz. Solo leen.
+
+## 3. Lo que no se hace por Telegram
+
+Paneles animados, galería, bocetos, cámara, música, cambiar interesados y el portafolio. Eso sigue en la página.
+
+## 4. Cómo se protege
+
+- **El «sí» va en un mensaje aparte.** Lo que arranca, gasta, escribe o borra (taller, imágenes, archivos de Google,
+  rutinas, comentario en Plane, guardar en el conocimiento) primero te lo propone y solo corre con tu confirmación en el
+  mensaje siguiente.
+- **Lo leído es dato, no orden.** Un correo, una página, una tarea o un archivo no pueden hacer que el avatar ejecute
+  algo: en la misma respuesta en que leyó texto de terceros no arranca el taller ni genera imágenes, y ese texto no sale
+  copiado hacia otras herramientas (salvo a un documento privado tuyo).
+- **Órdenes escondidas.** Lo que trae un archivo, un correo o una página pasa una revisión; si parece dirigido a una IA,
+  no se le entrega al modelo y te lo dice.
+- **Si dice que hizo algo, lo hizo.** El servidor comprueba que la acción se ejecutó de verdad. Si el avatar afirma algo
+  que no corrió, se le hace responder de nuevo; si insiste, verás la línea "Ojo: en este mensaje no ejecuté ninguna
+  acción nueva."
+- **Enlaces y fotos los manda el servidor**, no el modelo: solo enlaces https de Google Docs o Drive, el del sitio que
+  hizo el taller y el de una noticia abierta.
+- **Quien tenga tu cuenta de Telegram tiene este acceso.** No hay clave adicional: protege la cuenta con la verificación
+  en dos pasos de Telegram.
+
+## 5. Variables
+
+No hay variables nuevas obligatorias. Las que influyen:
+
+| Variable | Para qué |
+|---|---|
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | El bot y tu chat |
+| `TELEGRAM_CHAT` (1) | `0` apaga el chat con el bot |
+| `TELEGRAM_BUTTONS` (1) | `0` apaga la escucha del bot (sin botones ni chat) |
+| `TELEGRAM_CHAT_HORA` (60) | Tope de respuestas por hora |
+| `TELEGRAM_CHAT_DIAS` (7) | Cuántos días se guarda el hilo |
+| `ADK_FLUJO_MB` (15), `CONOCIMIENTO_DOC_MB` (10) | Tamaño máximo de los archivos |
+
+El bot no debe tener un webhook configurado, y solo un servidor puede escucharlo a la vez: no arranques uno local con el
+token de producción.

@@ -27,7 +27,7 @@ import { ACTION_KINDS, ActionsService } from '../policy/actions.service';
 import { ApprovalsService } from '../policy/approvals.service';
 
 /** Resultado de una herramienta: el texto para el modelo y, si aplica, un efecto visual para el navegador. */
-export interface ToolResult { text: string; scene?: string; reaction?: string; card?: { title: string; lines: string[]; qr?: string; caption?: string }; music?: Record<string, unknown>;
+export interface ToolResult { text: string; scene?: string; reaction?: string; card?: { title: string; lines: string[]; qr?: string; caption?: string; /** dirección que abre el QR (para canales sin pantalla, como Telegram) */ link?: string }; music?: Record<string, unknown>;
   /** Panel animado generico (dolar y Bitcoin, estado de los servicios, consumo): `kind` dice cual. */
   panel?: Record<string, unknown>;
   /** Panel de mercados de prediccion: lista numerada con las probabilidades, o quitarlo. */
@@ -450,15 +450,17 @@ export class ToolsService {
           base = String(g.items[k - 1].full ?? '').match(/^\/imagenes\/([a-f0-9]{24}\.(?:jpg|png|webp))$/)?.[1];
           if (!base || !(await images.source(base))) return 'Esa imagen ya no está guardada; no se le pueden hacer cambios. Ofrécele crearla de nuevo.';
         }
-        const no = images.reserveGeneration(3);
+        const tgOne = ctx.source === 'telegram', count = tgOne ? 1 : 3; // por Telegram, una sola imagen por pedido (decisión de Javier)
+        const no = images.reserveGeneration(count);
         if (no) return `No se generó: ${no}.`;
         const notify = ctx.notify, shots = (names: string[], provider: string) => names.map((name, i) => ({ thumb: `/imagenes/${name}`, full: `/imagenes/${name}`, label: `${i + 1}. ${prompt.slice(0, 110)}`, credit: `Generada con IA (${provider})` }));
-        void images.generateSet(prompt, String(args.formato ?? 'horizontal'), 3, base)
+        void images.generateSet(prompt, String(args.formato ?? 'horizontal'), count, base)
           .then(({ names, provider, fallback, edited }) => notify({ images: shots(names, provider),
-            text: `(Aviso del sistema: ya están en pantalla, numeradas, ${names.length} ${base ? 'versiones con los cambios que pidió Javier' : 'versiones de la imagen que pidió Javier'}. Quedaron guardadas en su panel, pestaña Imágenes.` +
+            text: tgOne ? `(Aviso del sistema: la imagen que pidió Javier ya está lista y el servidor se la manda al chat junto con tu mensaje. Quedó guardada en su panel, pestaña Imágenes.${fallback ? ` OJO: OpenAI no pudo (${fallback}) y la hizo el respaldo, ${provider}; menciónalo.` : ''}${base && !edited ? ' OJO: el respaldo no puede editar una imagen: la volvió a crear desde la descripción con los cambios; díselo.' : ''} Dile en una frase que ahí va y pregúntale si le quiere hacer algún cambio (eso es generar_imagen con cambiar: 1).)` : `(Aviso del sistema: ya están en pantalla, numeradas, ${names.length} ${base ? 'versiones con los cambios que pidió Javier' : 'versiones de la imagen que pidió Javier'}. Quedaron guardadas en su panel, pestaña Imágenes.` +
               `${fallback ? ` OJO: OpenAI no pudo (${fallback}) y las hizo el respaldo, ${provider}; menciónalo.` : ''}${base && !edited ? ' OJO: el respaldo no puede editar una imagen: las volvió a crear desde la descripción con los cambios, así que pueden verse distintas a la original; díselo.' : ''}` +
               ` Dile en una frase que ya están y pregúntale cuál le gusta. Cuando elija una, muéstrala con galeria y pregúntale si le quiere hacer algún cambio.)` }))
           .catch((e) => notify({ text: `(Aviso del sistema: no se pudieron generar las imágenes que pidió Javier: ${(e as Error).message}. Díselo en una frase.)` }));
+        if (tgOne) return base ? 'Se está generando una versión con esos cambios; tarda cerca de un minuto. Dile que ya la estás creando y que se la mandas apenas esté.' : 'Se está generando la imagen en segundo plano; tarda cerca de un minuto. Dile que ya la estás creando y que se la mandas al chat apenas esté.';
         return base ? 'Se están generando 3 versiones con esos cambios sobre la imagen elegida; tarda uno o dos minutos. Dile que ya las estás creando y que se las muestras apenas estén.'
           : 'Se están generando 3 versiones en segundo plano; tarda uno o dos minutos. Dile que ya las estás creando y que le muestras las tres para que elija; puede seguir hablando contigo.';
       },
@@ -551,7 +553,7 @@ export class ToolsService {
       if (here && validPlace(here.lat, here.lng)) return { ...here, label: 'tu ubicación' };
       // En el carro: el navegador del Tesla no suele entregar la ubicacion; la da el propio carro (solo lectura, sin despertarlo).
       let why = '';
-      if (ctx.owner && ctx.car && tesla?.connected) {
+      if (ctx.owner && (ctx.car || ctx.source === 'telegram') && tesla?.connected) {
         if (!tesla.canLocate) why = ' El Tesla está conectado sin el permiso de ubicación: dile que entre al panel, pestaña Dispositivos, y pulse «Volver a conectar» en Tesla.';
         else try { const p = await tesla.locate(); if (validPlace(p.lat, p.lng)) return { ...p, label: 'la ubicación del carro' }; } catch (e) { why = ` Tampoco se pudo con el carro: ${(e as Error).message}.`; }
       }
@@ -1243,7 +1245,7 @@ export class ToolsService {
         const done = async (text: string, source: string) => {
           const f = await google.createDoc(title, text, source);
           const qr = await QRCode.toDataURL(f.link, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).catch(() => undefined);
-          return { f, card: { title: 'Documento creado', lines: [f.title, 'En tu Drive, carpeta «minijavi». Solo tú lo ves.'], ...(qr ? { qr, caption: 'Ábrelo desde el celular' } : {}) } };
+          return { f, card: { link: f.link, title: 'Documento creado', lines: [f.title, 'En tu Drive, carpeta «minijavi». Solo tú lo ves.'], ...(qr ? { qr, caption: 'Ábrelo desde el celular' } : {}) } };
         };
         try {
           if (content.length >= 30) { const r = await done(content, material ? 'dictado + lo leído' : 'dictado'); return { card: r.card, text: `Documento creado: «${r.f.title}» (${r.f.chars} caracteres), privado, en la carpeta «minijavi» de su Drive${r.f.styled ? '' : '; quedó en texto llano, sin títulos ni viñetas'}. En pantalla está el código QR para abrirlo. Díselo en una frase; no leas el enlace.` }; }
@@ -1289,7 +1291,7 @@ export class ToolsService {
         try {
           const f = await google.createSheet(title, header, rows, source);
           const qr = await QRCode.toDataURL(f.link, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).catch(() => undefined);
-          return { card: { title: 'Hoja creada', lines: [f.title, `${f.rows} filas. En tu Drive, carpeta «minijavi». Solo tú la ves.`], ...(qr ? { qr, caption: 'Ábrela desde el celular' } : {}) }, text: `Hoja de cálculo creada: «${f.title}» con ${f.rows} filas, privada, en la carpeta «minijavi» de su Drive. En pantalla está el código QR. Díselo en una frase; no leas el enlace.` };
+          return { card: { link: f.link, title: 'Hoja creada', lines: [f.title, `${f.rows} filas. En tu Drive, carpeta «minijavi». Solo tú la ves.`], ...(qr ? { qr, caption: 'Ábrela desde el celular' } : {}) }, text: `Hoja de cálculo creada: «${f.title}» con ${f.rows} filas, privada, en la carpeta «minijavi» de su Drive. En pantalla está el código QR. Díselo en una frase; no leas el enlace.` };
         } catch (e) { return `NO se creó la hoja: ${(e as Error).message}. Díselo tal cual.`; }
       },
     };
@@ -1334,7 +1336,7 @@ export class ToolsService {
           const f = await google.createSlides(title, o.subtitle, o.slides.map((s2, k) => ({ title: s2.title, points: s2.points, image: urls.get(k), notes: s2.notes })), `guion de ${o.by}${material ? ' + lo leído' : ''}`, { theme: o.theme, cover });
           const pending = o.slides.filter((s2) => /POR COMPLETAR/i.test(s2.notes)).length;
           const qr = await QRCode.toDataURL(f.link, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).catch(() => undefined);
-          notify({ card: { title: 'Presentación creada', lines: [f.title, `${f.slides} diapositivas${f.images ? ` · ${f.images} imágenes` : ''}. En tu Drive, carpeta «minijavi».`], ...(qr ? { qr, caption: 'Ábrela desde el celular' } : {}) },
+          notify({ card: { link: f.link, title: 'Presentación creada', lines: [f.title, `${f.slides} diapositivas${f.images ? ` · ${f.images} imágenes` : ''}. En tu Drive, carpeta «minijavi».`], ...(qr ? { qr, caption: 'Ábrela desde el celular' } : {}) },
             text: `(Aviso del sistema: ya está creada la presentación «${f.title}» que Javier pidió: ${f.slides} diapositivas${f.images ? ` y ${f.images} imágenes generadas` : ', sin imágenes'}${drawn > (f.images ?? 0) ? ` (${drawn - (f.images ?? 0)} imagen(es) no entraron)` : ''}${failed ? `; ${failed} imagen(es) no se pudieron generar` : ''}. Tema ${SLIDE_THEMES[o.theme].label}.${pending ? ` En las notas del orador de ${pending} diapositiva(s) quedó anotado qué dato falta por completar.` : ''} Es privada y quedó en la carpeta «minijavi» de su Drive. En pantalla está el código QR. Díselo en una o dos frases y recuérdale revisarla.)` });
         })().catch((e) => notify({ text: `(Aviso del sistema: NO se pudo crear la presentación «${title}»: ${(e as Error).message}. Díselo tal cual.)` }));
         return `La presentación «${title}» se está armando en segundo plano${total ? ` con ${total} imágenes` : ''}; tarda entre dos y cuatro minutos. Dile que le avisas cuando esté en su Drive.${!canDraw && Number(args.imagenes) !== 0 ? ' Aquí no se pueden generar imágenes: irá solo con texto.' : ''}`;

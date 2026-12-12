@@ -158,6 +158,10 @@ flowchart LR
 | 😴 **Suspensión** | «Silénciate» lo calla; solo despierta con su nombre o un toque. |
 | 🚨 **Operación** | Vigilancia de proveedores, alertas, respaldo diario y medición de consumo. |
 
+## Escribirle en vez de hablarle
+
+En modo dueño se le puede escribir al avatar en la página y por Telegram (texto, notas de voz, fotos y archivos): consultas, taller, tareas de ADK, Plane, imágenes, archivos de Google y más. La guía de uso está en [docs/chat-y-telegram.md](docs/chat-y-telegram.md).
+
 ## El panel del dueño
 
 Acceso por dispositivo registrado (cookie firmada), sin usuarios ni contraseñas en la conversación.
