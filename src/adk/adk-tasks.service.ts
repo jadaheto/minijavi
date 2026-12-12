@@ -215,6 +215,20 @@ export class AdkTasksService implements OnModuleInit, OnModuleDestroy {
     try { const d = await this.plane.read('get_work_item', { project_id: t.project_id, work_item_id: t.id }); return clean(d?.description_stripped ?? d?.description_html ?? d?.description ?? '', 4000); } catch { return ''; }
   }
 
+  /** En qué va una tarea para el avatar, en palabras. */
+  stage(t: AdkTask): string {
+    return t.status === 'nueva' ? 'sin empezar' : t.status === 'aceptada' ? (t.slug ? 'el taller la dejó a medias' : t.spec ? 'flujo leído, falta construir' : 'aceptada, falta el PDF del flujo') : t.status === 'en_curso' ? 'el taller la está construyendo' : t.status === 'descartada' ? 'descartada' : t.comment_at ? 'agente construido y comentario ya dejado en Plane' : 'agente construido, sin comentario en Plane';
+  }
+  /** Lo que dice Plane de una tarea que el avatar conoce: descripción y comentarios (texto de terceros). Solo lee. */
+  async look(t: AdkTask): Promise<{ description: string; comments: { at: string; text: string }[]; error?: string }> {
+    const description = await this.detail(t);
+    try {
+      const d = await this.plane.read('list_comments', { project_id: t.project_id, work_item_id: t.id });
+      const rows: any[] = Array.isArray(d) ? d : Array.isArray(d?.results) ? d.results : [];
+      return { description, comments: rows.slice(-8).map((c) => ({ at: String(c?.created_at ?? '').slice(0, 10), text: clean(c?.comment_html ?? c?.comment_stripped ?? '', 500) })).filter((c) => c.text) };
+    } catch (e) { return { description, comments: [], error: (e as Error).message.slice(0, 140) }; }
+  }
+
   // ---------- AD2: el PDF del flujo ----------
   /** Enlace de un solo uso (15 min) para subir el PDF del flujo de una tarea. */
   async offer(session: number, task: AdkTask, onUpdate: (u: FlowUpdate) => void): Promise<{ token: string; qr: string; mb: number } | { error: string }> {
