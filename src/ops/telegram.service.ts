@@ -6,7 +6,7 @@ export interface TgButton { text: string; data: string }
 export interface TgPress { data: string; answer(text: string): Promise<void>; edit(text: string): Promise<void> }
 
 /** Un mensaje que Javier le escribió al bot en su chat privado. Solo llega lo ya comprobado (chat configurado, privado, de una persona). */
-export interface TgMessage { id: number; at: Date; text: string; voice?: { fileId: string; seconds: number; bytes: number }; photo?: { fileId: string; bytes: number }[]; other?: string }
+export interface TgMessage { id: number; at: Date; text: string; voice?: { fileId: string; seconds: number; bytes: number }; photo?: { fileId: string; bytes: number }[]; /** Un archivo adjunto (PDF, imagen enviada como archivo…). */ document?: { fileId: string; name: string; mime: string; bytes: number }; other?: string }
 
 /**
  * Telegram con botones (etapa 2b, pedida por Javier el 2026-11-18). Hasta ahora el avatar solo ENVIABA por Telegram; para
@@ -168,7 +168,8 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
       const photo = Array.isArray(m.photo) ? m.photo.filter((x: any) => typeof x?.file_id === 'string').map((x: any) => ({ fileId: String(x.file_id), bytes: Number(x.file_size) || 0 })) : undefined;
       await this.inbox({ id: Number(m.message_id) || 0, at: new Date((Number(m.date) || 0) * 1000), text: String(m.text ?? m.caption ?? '').slice(0, 4000),
         ...(m.voice?.file_id ? { voice: { fileId: String(m.voice.file_id), seconds: Number(m.voice.duration) || 0, bytes: Number(m.voice.file_size) || 0 } } : {}), ...(photo?.length ? { photo } : {}),
-        ...(!m.text && !m.voice && !photo?.length ? { other: m.audio ? 'audio' : m.document ? 'documento' : m.video || m.video_note ? 'video' : m.sticker ? 'sticker' : m.location ? 'ubicación' : 'otro' } : {}) });
+        ...(typeof m.document?.file_id === 'string' ? { document: { fileId: String(m.document.file_id), name: String(m.document.file_name ?? '').slice(0, 120), mime: String(m.document.mime_type ?? '').slice(0, 80), bytes: Number(m.document.file_size) || 0 } } : {}),
+        ...(!m.text && !m.voice && !photo?.length && !m.document ? { other: m.audio ? 'audio' : m.video || m.video_note ? 'video' : m.sticker ? 'sticker' : m.location ? 'ubicación' : 'otro' } : {}) });
       return;
     }
     const q = update?.callback_query;
