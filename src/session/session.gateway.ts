@@ -106,6 +106,8 @@ interface Session {
   talk?: TalkLine[];
   /** Resumen de lo que ya salio del historial de esta conversacion, lo que espera ser resumido y el prompt original. */
   digest?: string; digestQueue?: string[]; digesting?: boolean; sysBase?: string;
+  /** La escucha fue rechazada (sin saldo): la sesión del dueño sigue abierta solo para escribir. */
+  deaf?: boolean;
   ownerSaid?: string[]; // lo que dijo el dueño en esta conversacion (para el repaso de la memoria al cerrar)
   web?: { items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } }; // busqueda web y pagina abierta
   docs?: { pending?: { key: string; turn: number } };                 // documento que el avatar propuso crear y espera el «sí»
@@ -231,6 +233,10 @@ const FILLER_GENERIC = ['Dame un segundo.', 'Ya te digo.', 'Un momento.', 'Déja
  * historial roto hace que el modelo rechace TODAS las frases siguientes de esa conversacion (visto en produccion el
  * 2026-11-25). Los resultados que llegaron tarde se suben a su sitio; los que faltan se rellenan; los sueltos se quitan.
  */
+/** Máximo de caracteres de un mensaje escrito, y quién puede escribir: solo el dueño en la página (con pantalla). */
+export const TYPED_MAX = 2000;
+export const canType = (s: { owner?: boolean; gadget?: unknown; callerPhone?: unknown; page?: unknown; car?: unknown }) => !!s.owner && !s.gadget && !s.callerPhone && !s.page;
+
 /** Cuántos mensajes se conservan siempre y de a cuántos sale lo más viejo cuando el historial se resume. */
 export const HISTORY_KEEP = 40, HISTORY_CHUNK = 10;
 const DIGEST_RULES = [
@@ -620,6 +626,7 @@ export class SessionGateway implements OnGatewayConnection {
         for (const done of waiting) done(photo);
         return;
       }
+      if (msg?.type === 'text') { this.onTyped(client, s, msg.text); return; } // el dueño ESCRIBE en la página en vez de hablar
       if (msg?.type === 'look_now') { if (this.canLook(s) && !s.suspended && !s.turn) this.onTranscript(client, s, 'Mira lo que te estoy mostrando por la cámara y dime qué ves.', true, true, s.convLang || 'es'); return; }
       // Respuesta del navegador a una peticion de ubicacion (o que no la dio). Solo cuenta en sesiones del dueño.
       if (msg?.type === 'location') {
@@ -678,7 +685,12 @@ export class SessionGateway implements OnGatewayConnection {
         if (!s.ready) return;
         this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`);
         // Rechazo al abrir (sin saldo o clave mala): no es un corte pasajero. Se avisa a Javier de inmediato y a la persona se le dice que no se le puede oir.
-        if (status) { this.alerts.failNow('Deepgram (escucha)', `${DeepgramService.why(status)}: el avatar no puede oír a nadie`); this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return; }
+        if (status) {
+          this.alerts.failNow('Deepgram (escucha)', `${DeepgramService.why(status)}: el avatar no puede oír a nadie`);
+          // El dueño en la página puede seguir ESCRIBIENDO: la conversación queda abierta en solo texto. A los demás se les dice que no se les puede oír.
+          if (canType(s)) { s.stt = undefined; s.deaf = true; this.send(client, { type: 'deaf' }); return; }
+          this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return;
+        }
         this.alerts.report('Deepgram (escucha)', `la conexión se cerró (${reason})`); this.send(client, { type: 'error', reason: 'escucha' }); client.close(1011, 'stt');
       },
     }, s.car ? 'es' : undefined, s.car ? ['Javi', 'Javier'] : []); // en el carro, que oiga bien su nombre entre el ruido
@@ -870,6 +882,24 @@ export class SessionGateway implements OnGatewayConnection {
       }
     }
     if (speechFinal) this.commit(client, s);
+  }
+
+  /**
+   * Chat escrito (plan aprobado por Javier el 2026-12-12): el dueño escribe en la página y el avatar responde igual que
+   * si lo hubiera dicho (mismas herramientas, paneles y confirmaciones). Solo sesiones del dueño en la página: nunca
+   * visitantes, llamadas, la placa, demos ni modo negocio. Si el avatar estaba hablando, lo corta; si estaba suspendido,
+   * lo despierta sin saludo. No pasa por la escucha: sirve aunque Deepgram esté caído.
+   */
+  private onTyped(client: WebSocket, s: Session, raw: unknown) {
+    if (!s.ready || !canType(s)) return;
+    const text = String(raw ?? '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, TYPED_MAX);
+    if (!text) return;
+    s.lastActivity = Date.now();
+    if (s.suspended) { s.suspended = false; s.waking = false; this.send(client, { type: 'suspend', on: false }); }
+    if (s.turn || s.clientPlaying) this.interrupt(client, s);
+    s.spec?.ctrl.abort(); s.spec = undefined; clearTimeout(s.specTimer); s.finals = []; s.langs = []; s.carHeard = false; s.waking = false;
+    this.usage.add('chat_escrito');
+    void this.respond(client, s, text, s.convLang || 'es').then(() => this.pumpNotes(client, s));
   }
 
   private commit(client: WebSocket, s: Session) {
@@ -1307,6 +1337,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (!aborted) this.send(client, { type: 'speech_end', id: turn.id });
     if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
     if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
+    if (turn.spoken && canType(s)) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
     if (s.turn === turn) s.turn = undefined;
     s.lastTurnEnd = Date.now(); if (turn.spoken) s.lastSpoken = turn.spoken;
     const ms = (t?: number) => (t ? `${t - turn.t0} ms` : 'n/d');

@@ -15,6 +15,7 @@ import { createGate } from './mic-gate.js';
 import { createCall } from './call.js';
 import { createDiag } from './diag.js';
 import { createLook } from './look.js';
+import { createChat } from './chat.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_TEXT = { idle: 'En espera', listening: 'Escuchando', thinking: 'Pensando', speaking: 'Hablando', away: 'Suspendido' };
@@ -321,6 +322,8 @@ function onMessage(msg) {
   diag?.on(msg);
   switch (msg.type) {
     case 'ready':
+      if (msg.owner && !CAR) chat.show(true);
+      if (pendingText) { const t = pendingText; pendingText = ''; setTimeout(() => socket?.send({ type: 'text', text: t }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now();
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
@@ -334,6 +337,7 @@ function onMessage(msg) {
       break;
     case 'error':
       closeReason = ERRORS[msg.reason] ?? 'Ocurrió un problema. Háblame para reintentar.';
+      if (chat.shown && msg.reason !== 'suspension') chat.note(closeReason);
       if (msg.reason === 'codigo') { $('code').hidden = false; armed = false; }
       if (msg.reason === 'ocupado') retryAt = performance.now() + 15000;
       if (msg.reason === 'sin_escucha') retryAt = performance.now() + 60000; // no se reabre con cada ruido: el mensaje se queda a la vista
@@ -345,8 +349,12 @@ function onMessage(msg) {
       lastTalk = performance.now();
       duckUntil = performance.now() + 2500; // la persona esta hablando: la musica baja un momento
       break;
+    case 'reply': // lo que dijo el avatar, entero (solo llega en modo dueño): va al chat escrito
+      chat.avatar(msg.text); break;
+    case 'deaf': // la escucha no está disponible: la conversación sigue abierta para escribir
+      $('mic').hidden = true; chat.show(true); chat.note('En este momento no puedo oírte (el servicio de escucha no está disponible). Escríbeme aquí y te respondo.'); break;
     case 'user_final':
-      setSub('sub-user', msg.text); setSub('sub-avatar', ''); hideCard(); setState('thinking'); break;
+      chat.user(msg.text); setSub('sub-user', msg.text); setSub('sub-avatar', ''); hideCard(); setState('thinking'); break;
     case 'speech_start':
       stopSpeech(); speechId = msg.id; subShown = 0; player.begin(msg.sampleRate); backdrop.show(restScene()); break;
     case 'audio':
@@ -421,6 +429,21 @@ function shutdown(message) {
   $('gate-error').textContent = armed ? '' : (message || '');
   if (armed && message && !dormant) setTimeout(() => { if (!live && !connecting && !dormant) $('gate-text').textContent = STANDBY_TEXT; }, 6000);
 }
+
+// Chat escrito (modo dueño): escribirle al avatar en vez de hablarle. Enviar es un gesto del usuario, así que habilita
+// el audio de la respuesta sin pedir el micrófono; si no hay conversación abierta, la abre y manda el texto al quedar lista.
+let pendingText = '', voiceMuted = false;
+const chat = createChat($('chat'), {
+  onSend: async (text) => {
+    try { audioCtx ??= new (window.AudioContext || window.webkitAudioContext)(); await Promise.race([audioCtx.resume(), new Promise((r) => setTimeout(r, 400))]); serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer; serverPlayer.setMuted(voiceMuted); } catch { /* sin audio igual se lee la respuesta */ }
+    if (live) { socket.send({ type: 'text', text }); return; }
+    pendingText = text; dormant = false;
+    if (!connecting) startSession();
+  },
+  onMute: (m) => { voiceMuted = m; serverPlayer?.setMuted(m); },
+});
+// La caja solo aparece en un dispositivo registrado del dueño (la cookie no se puede leer desde aquí: se pregunta al servidor).
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) chat.show(true); }).catch(() => undefined);
 
 function startSession() {
   if (live || connecting) return;
@@ -529,7 +552,7 @@ async function begin() {
     // El gesto del usuario habilita el audio y el microfono del navegador.
     audioCtx ??= new (window.AudioContext || window.webkitAudioContext)();
     await audioCtx.resume();
-    serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer;
+    serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer; serverPlayer.setMuted(voiceMuted);
     if (!mic) { mic = await startMic(audioCtx, onMicChunk); diag?.mic(audioCtx.sampleRate, mic.settings); }
     armed = true; retryAt = 0; dormant = false;
     startSession();

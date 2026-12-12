@@ -582,3 +582,32 @@ body.showing:has(.call:not([hidden])) .subtitles { bottom: calc(var(--strip) + 1
 .diag-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #199e70; }
 .diag-bar b { position: absolute; top: 0; bottom: 0; width: 2px; background: #c98500; }
 .diag-drop { color: #f0a48a; }
+
+/* Chat escrito del modo dueño: caja para escribirle al avatar y la conversación a la vista. */
+.chat { position: fixed; left: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 12; width: min(360px, calc(100vw - 28px)); display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 16px; background: rgba(13, 17, 23, .86); backdrop-filter: blur(12px); box-shadow: 0 10px 30px rgba(0, 0, 0, .4), 0 0 0 1px rgba(255, 255, 255, .09) inset; color: #e8eef7; font-size: 15px; }
+.chat[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chat-toggle { background: none; border: 0; color: #9fb2c8; font: inherit; font-weight: 600; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+.chat-toggle::after { content: ' ▾'; } .chat-toggle[aria-expanded="true"]::after { content: ' ▴'; }
+.chat-voice { display: flex; align-items: center; gap: 4px; color: #9fb2c8; font-size: 13px; cursor: pointer; }
+.chat-log { list-style: none; margin: 0; padding: 2px 4px; max-height: min(42vh, 380px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
+.chat-log[hidden] { display: none; }
+.chat-log li { max-width: 92%; padding: 7px 10px; border-radius: 12px; background: rgba(255, 255, 255, .07); }
+.chat-log p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.chat-who { display: block; font-size: 11px; color: #9fb2c8; margin-bottom: 2px; }
+.chat-yo { align-self: flex-end; background: rgba(57, 135, 229, .28) !important; }
+.chat-aviso { align-self: stretch; max-width: 100% !important; background: rgba(201, 133, 0, .18) !important; font-size: 13px; }
+.chat-form { display: flex; align-items: flex-end; gap: 6px; }
+.chat-form textarea { flex: 1; min-width: 0; resize: none; max-height: 120px; padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; line-height: 1.35; }
+.chat-form textarea:focus-visible, .chat-toggle:focus-visible, .chat-form button:focus-visible { outline: 2px solid #3987e5; outline-offset: 1px; }
+.chat-form button { padding: 9px 14px; border-radius: 12px; border: 0; background: #3987e5; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+body:has(.music:not([hidden])) .chat { bottom: calc(228px + env(safe-area-inset-bottom)); }
+body.showing .chat { bottom: calc(var(--strip) + 100vh * var(--mini) + 14px); }
+@media (max-width: 760px) {
+  .chat { left: 8px; right: 8px; width: auto; bottom: calc(10px + env(safe-area-inset-bottom)); }
+  body:has(.call:not([hidden])) .chat { bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .chat-log { max-height: 30vh; }
+  body:has(.chat:not([hidden])) .subtitles { bottom: calc(128px + env(safe-area-inset-bottom)); }
+  body:has(.call:not([hidden])):has(.chat:not([hidden])) .subtitles { bottom: calc(214px + env(safe-area-inset-bottom)); }
+  body:has(.chat-log:not([hidden])) .subtitles { display: none; } /* con la conversación abierta, el chat ya muestra lo dicho */
+}
