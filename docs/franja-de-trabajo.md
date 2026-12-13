@@ -82,3 +82,6 @@ franja queda en ámbar con el título «Plan listo: espera tu «sí»» y la bar
 
 Con variantes en paralelo la lista es *Variantes · 2 de 3 → Tu elección*: el contador sube cuando cada variante termina y
 pasa sus comprobaciones. Al cerrar, la franja queda en ámbar con «Variantes listas: elige una».
+
+Con el orquestador la lista es *Repartir → Partes → Integrar → Comprobar → Revisor → Listo*; durante «Partes» la línea de
+actividad dice cuántas van listas («partes: 2 de 3 listas»).

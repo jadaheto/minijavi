@@ -132,6 +132,8 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
 - "Hazme tres versiones de…" (de 2 a 4): el taller hace esas variantes a la vez, cada una en su copia. Al terminar te
   llegan los enlaces numerados y «¿Cuál dejo?»; respondes con el número y esa queda como el proyecto. Mientras no elijas,
   el proyecto no cambia. Cada versión gasta como un encargo entero.
+- "…hazlo con orquestador": para encargos de averiguar varias cosas y luego hacer algo con eso. Reparte la investigación
+  en partes que corren a la vez (nadie programa ahí) y una sola tanda integra. Solo corre si lo pides.
 - "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
   (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.

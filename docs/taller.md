@@ -15,7 +15,7 @@ subir solo cuando haga falta, dejando escrito el motivo.
 | Agente único | Un agente lo hace de principio a fin | **Disponible** |
 | Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir · auditar → plan → aplicar) |
 | Paralelo | Varias versiones completas del mismo encargo, a la vez, para que elijas una | **Disponible, solo a pedido** (variantes) |
-| Orquestador | Trabajo grande que no se sabe en cuántas partes se divide | Etapa D |
+| Orquestador | Hay que averiguar varias cosas independientes antes de hacer el trabajo | **Disponible, solo a pedido** (solo lectura) |
 | Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
 
 **Hoy se ejecutan el agente único y la tubería.** Si el selector cree que otro patrón (paralelo, orquestador, evaluador) serviría mejor, lo deja anotado como
@@ -151,6 +151,37 @@ o "hazlo en paralelo"): el selector nunca lo lanza por su cuenta, porque **cada 
 Medido el 2026-12-13 con Haiku (landing de una panadería, proyecto nuevo, 3 variantes): las tres listas en 81 s en total
 (45, 50 y 81 s cada una), las tres pasaron sitio y diseño y salieron claramente distintas; unos 0,04 USD equivalentes entre
 las tres (cerca de tres veces un encargo normal).
+
+## Orquestador de solo lectura: "repártelo"
+
+Para encargos donde primero hay que **averiguar varias cosas independientes** (varios competidores, varios temas, muchos
+archivos que leer) y después hacer algo con eso. Solo corre si lo pides ("hazlo con orquestador"): el selector lo anota
+como recomendado y no lo lanza.
+
+| | Paso 1: Repartir | Paso 2: Partes | Paso 3: Integrar |
+|---|---|---|---|
+| Quién | Un planificador (una tanda) | Un trabajador por parte, hasta 3 a la vez | Un solo agente |
+| Qué deja | `docs/partes/reparto.json`: de 2 a 4 partes | `docs/partes/parte-N.md` cada uno; el **servidor** escribe `PARTES.md` | El trabajo pedido |
+| Qué puede escribir | **Solo** el reparto | **Solo** su informe | El proyecto |
+| Comandos | No | No | Sí |
+| Web | No | Solo las partes que el reparto marca | No |
+
+- **Nadie programa en paralelo.** Los trabajadores no ejecutan comandos y cada uno solo puede escribir su propio informe
+  (lo impone el gancho). El único que toca el proyecto es quien integra, y pasa por las comprobaciones, las correcciones y
+  el revisor de siempre.
+- **El servidor valida el reparto** (2 a `TALLER_MAX_PARTES` partes, cada una con título y un encargo de 20 a 1.200
+  caracteres, sin texto con forma de órdenes) y **cada informe** (existe, tiene contenido, sin órdenes).
+- Una parte que no deja su informe se **reintenta una vez**. Si sigue sin resultado, se continúa con las demás y
+  `PARTES.md` lo dice ("SIN RESULTADO"); quien integra lo deja marcado como "por completar". Si **ninguna** deja
+  resultado, o el reparto no pasa tras un reintento, el encargo se detiene sin tocar el proyecto.
+- El cupo de consultas web del encargo se reparte entre las partes que usan la web.
+- Si el encargo no se puede partir en al menos 2 partes independientes, no es para el orquestador: se detiene y lo dice.
+- No aplica a agentes ADK.
+
+Medido el 2026-12-13 con Haiku ("compara Wompi, ePayco y Mercado Pago y haz la página"): repartió en 2 partes
+(comisiones y medios de pago) en 8 s; las dos partes en 43 s a la vez (11 y 12 pasos, 12 y 6 direcciones citadas);
+integrar 57 s; verificado en 109 s, unos 0,11 USD equivalentes. La página marcó como "sin confirmar" lo que no salió de
+una fuente oficial. Las partes agotaron su cupo web (4 consultas negadas) y siguieron sin ellas.
 
 ## Límite de pasos
 
@@ -314,6 +345,8 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_MAX_RAMAS` (4) | Tope de variantes por encargo (máximo 4). `0` = sin variantes en paralelo |
 | `TALLER_RAMAS` (3) | Cuántas variantes si no se dice el número |
 | `TALLER_RAMAS_DIAS` (7) | Días que las variantes esperan tu elección antes de borrarse |
+| `TALLER_MAX_PARTES` (4) | Orquestador: tope de partes del reparto (máximo 6). `0` = sin orquestador |
+| `TALLER_MODELO_PLAN`, `TALLER_MODELO_PARTES` (vacío) | Modelo de quien reparte y de los trabajadores (fable, opus, sonnet, haiku). Vacío = el del encargo |
 | `TALLER_PATRONES_A_PEDIDO` (paralelo,orquestador) | Patrones que el selector no lanza solo: corren si los pides |
 | `TALLER_TUBERIAS_A_PEDIDO` (investigar) | Tuberías que el selector no elige solo; corren si dices "hazlo con tubería". Vacío = puede elegir cualquiera |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |

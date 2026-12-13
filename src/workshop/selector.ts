@@ -10,7 +10,7 @@ export const PATTERNS = {
   agente_unico: { label: 'Agente único', ready: true, stage: 'B', why: 'un solo agente lo puede hacer de principio a fin' },
   tuberia: { label: 'Tubería', ready: true, stage: 'C', why: 'necesita un paso previo antes de construir: investigar, o revisar el proyecto y proponer un plan' },
   paralelo: { label: 'Paralelo', ready: true, stage: 'D', why: 'pide varias versiones completas del mismo encargo para comparar y elegir una' },
-  orquestador: { label: 'Orquestador', ready: false, stage: 'D', why: 'es un trabajo grande que no se sabe de antemano en cuántas partes se divide' },
+  orquestador: { label: 'Orquestador', ready: true, stage: 'D', why: 'hay que averiguar varias cosas independientes (varios temas o muchos archivos) antes de hacer el trabajo' },
   evaluador: { label: 'Evaluador-optimizador', ready: false, stage: 'E', why: 'hay un criterio medible contra el que vale la pena iterar' },
 } as const;
 export type Pattern = keyof typeof PATTERNS;
@@ -100,7 +100,7 @@ export const PATTERN_QUESTIONS = {
       agente_unico: 'Un solo agente lo hace de principio a fin: un cambio, una página, un sitio sencillo, un script, una aplicación pequeña',
       tuberia: 'Hace falta un paso previo antes de construir: INVESTIGAR en internet (solo si el encargo pide expresamente averiguar algo fuera del proyecto), o REVISAR A FONDO un proyecto que ya existe y proponer un plan antes de un cambio grande (rediseñarlo, reorganizarlo, migrarlo, corregir varios problemas a la vez)',
       paralelo: 'El encargo pide expresamente VARIAS VERSIONES completas de lo mismo para comparar y elegir una ("hazme tres versiones")',
-      orquestador: 'Un trabajo grande de investigación o lectura que no se sabe de antemano en cuántas partes se divide',
+      orquestador: 'Antes de hacer el trabajo hay que AVERIGUAR varias cosas independientes entre sí (varios temas, varios competidores, muchos archivos que leer), que varias personas podrían investigar a la vez',
       evaluador: 'Existe un criterio medible y se pide iterar hasta cumplirlo: mejorar un texto contra una rúbrica, optimizar hasta pasar una medida',
     } },
   tuberia: { type: 'choice', ask: 'Si este encargo necesitara un paso previo antes de construir, ¿cuál sería?', fallback: 'investigar',

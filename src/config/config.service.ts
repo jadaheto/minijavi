@@ -249,6 +249,10 @@ export class ConfigService {
   readonly tallerBranchDays: number;
   /** Patrones que el selector no lanza por su cuenta: solo si Javier los pide. */
   readonly tallerOnRequest: string[];
+  /** Orquestador: tope de partes en que se reparte un encargo (0 = apagado) y modelos por rol (vacío = el del encargo). */
+  readonly tallerMaxParts: number;
+  readonly tallerPlanModel: string;
+  readonly tallerPartsModel: string;
   readonly tallerPipelines: boolean;
   /** Tuberías que el selector NO puede elegir solo: corren únicamente si Javier pide «tubería» (o la fija en el proyecto). */
   readonly tallerPipesOnRequest: string[];
@@ -526,6 +530,9 @@ export class ConfigService {
     this.tallerMaxBranches = Math.min(4, int('TALLER_MAX_RAMAS', 4, 0));
     this.tallerBranches = Math.max(2, Math.min(4, int('TALLER_RAMAS', 3, 2)));
     this.tallerBranchDays = int('TALLER_RAMAS_DIAS', 7, 1);
+    this.tallerMaxParts = Math.min(6, int('TALLER_MAX_PARTES', 4, 0));
+    this.tallerPlanModel = (process.env.TALLER_MODELO_PLAN ?? '').trim();
+    this.tallerPartsModel = (process.env.TALLER_MODELO_PARTES ?? '').trim();
     this.tallerOnRequest = (process.env.TALLER_PATRONES_A_PEDIDO ?? 'paralelo,orquestador').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     this.tallerPipesOnRequest = (process.env.TALLER_TUBERIAS_A_PEDIDO ?? 'investigar').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     { const raw = str('TALLER_PASOS', '8,25,60').split(',').map((x) => Math.max(0, Math.min(2000, Math.round(Number(x.trim()))))).filter((n) => Number.isFinite(n));
