@@ -94,6 +94,7 @@ interface Job {
   overSteps?: boolean;         // siguio pidiendo herramientas tras el limite de pasos: el servidor corto la pasada
   branches?: { total: number; done: number }; // variantes en paralelo: cuantas van listas
   parts?: { total: number; done: number };    // orquestador: partes del reparto que ya terminaron
+  passModel?: string;          // modelo de la tanda en curso cuando no es el del encargo (rol con modelo propio)
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
@@ -305,6 +306,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   state(): WorkState {
     const j = this.job; if (!j) return { active: false, ...(this.finished ? { done: this.finished } : {}) };
     const p = this.projects.find((x) => x.slug === j.slug);
+    const st = this.rawState(j, p);
+    // Orquestador: el paso «Partes» dice cuántas van listas.
+    if (j.parts && st.stages) st.stages = st.stages.map((x) => (x.id === 'partes' ? { ...x, label: `Partes · ${j.parts!.done} de ${j.parts!.total}` } : x));
+    return st;
+  }
+  private rawState(j: Job, p: Project | undefined): WorkState {
     return {
       active: true, project: p?.name ?? j.slug, model: MODELS.find((m) => m.id === j.model)?.label ?? j.model, activity: j.activity, spoken: j.spoken,
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
@@ -513,6 +520,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // El paso que reparte (orquestador) puede usar otro modelo (TALLER_MODELO_PLAN); vacío = el del encargo.
     const stepModel = st?.role === 'plan' && this.cfg.tallerPlanModel ? this.model(this.cfg.tallerPlanModel) : model;
     if (stepModel.id && !run.backup) args.push('--model', stepModel.id);
+    job.passModel = stepModel === model ? undefined : stepModel.label;
     // Entorno minimo: nada de las claves del avatar llega a Claude Code ni a los comandos que ejecute.
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH, LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1',
@@ -678,7 +686,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (hk.blocked) this.usage.add('taller_ganchos_bloqueos', hk.blocked); if (hk.fixed) this.usage.add('taller_ganchos_avisos', hk.fixed);
       this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
       void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks, stage) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)',
-        [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), run.sel?.pattern ?? 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
+        [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), run.sel?.pattern ?? 'agente_unico', run.backup ? run.backup.model : (job.passModel ?? run.model.label), run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
           (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped || hk.limited ? JSON.stringify(hk) : '', r.stage])
         .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
@@ -1169,9 +1177,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       const all = tagged.filter((r) => r.pipe === def.key), done = all.filter((r) => r.stop !== 'aprobacion');
       return { pipe: def.key, label: def.label, runs: done.length, verified: done.filter((r) => Number(r.verified) === 1).length, gate: all.filter((r) => r.stop === 'compuerta').length, plans: all.length - done.length };
     }).filter((x) => x.runs || x.plans);
+    // Variantes en paralelo: cuántos encargos, en cuántos Javier ya eligió, cuántos esperan y en cuántos ninguna sirvió.
+    const par = tagged.filter((r) => r.pattern === 'paralelo');
+    const variants = { runs: par.length, picked: par.filter((r) => r.stop !== 'eleccion' && r.stop !== 'ramas').length, waiting: par.filter((r) => r.stop === 'eleccion').length, none: par.filter((r) => r.stop === 'ramas').length };
     const sizes = [0, 1, 2].map((n) => { const list = tagged.filter((r) => Number(r.size) === n); return { size: n, runs: list.length, limited: list.filter((r) => r.stop === 'pasos').length, limit: this.cfg.tallerSteps[n] ?? 0 }; });
     return {
-      patterns, pipes, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
+      patterns, pipes, variants, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
       days, runs: closed.length, cancelled: rows.length - closed.length, verified: verified.length, unchecked: closed.filter((r) => r.stop === 'sin_comprobar').length,
       rate: closed.length ? verified.length / closed.length : null,
       avgPasses: passes.length ? passes.reduce((a, b) => a + b, 0) / passes.length : null, p90Passes: passes.length ? passes[Math.min(passes.length - 1, Math.ceil(passes.length * 0.9) - 1)] : null,

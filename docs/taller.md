@@ -183,6 +183,29 @@ Medido el 2026-12-13 con Haiku ("compara Wompi, ePayco y Mercado Pago y haz la p
 integrar 57 s; verificado en 109 s, unos 0,11 USD equivalentes. La página marcó como "sin confirmar" lo que no salió de
 una fuente oficial. Las partes agotaron su cupo web (4 consultas negadas) y siguieron sin ellas.
 
+### ¿Gana el orquestador? Comparación real (2026-12-13)
+
+El mismo encargo ("compara Wompi, ePayco y Mercado Pago: comisión, medios de pago y plazo de entrega, y haz la página con
+las fuentes"), dos veces con un solo agente y dos con orquestador, alternando (Sonnet 5.5, sin revisor). Todos cerraron
+verificados. Son dos corridas por lado: sirve para ver diferencias grandes.
+
+| Forma | Tiempo | Tokens (entrada + salida) | Costo equivalente | Consultas web | Sitios citados (oficiales) |
+|---|---|---|---|---|---|
+| Un agente | 89 s y 79 s | 40 mil y 35 mil | 0,36 y 0,32 USD | 9 y 9 | 4 (2) y 6 (3) |
+| Orquestador | 120 s y 106 s | 92 mil y 90 mil | 0,71 y 0,68 USD | 13 y 16 | 5 (4) y 0 (ver nota) |
+
+Lectura: para un encargo de este tamaño (tres temas) **el orquestador no gana**: cuesta cerca del doble y tarda algo más,
+con un resultado parecido (consulta un poco más y llega a más páginas oficiales). Por eso queda **solo a pedido**. Tiene
+sentido cuando hay bastante más que averiguar de lo que un agente alcanza con su cupo, o cuando quieres que cada tema se
+investigue por separado.
+
+Nota: en una de las corridas la página citaba "Fuente: parte 1" en vez de la dirección real. Era un defecto de la
+instrucción de quien integra; se corrigió (ahora debe citar la fuente original) y una corrida más lo confirmó: 9 sitios
+citados, 4 oficiales, 89 s, 78 mil tokens.
+
+Las **variantes en paralelo** no se comparan contra un solo agente: por diseño cuestan N veces un encargo, y lo que dan a
+cambio es poder elegir.
+
 ## Límite de pasos
 
 Un **paso** es una herramienta que Claude Code usa (leer un archivo, editarlo, ejecutar un comando). Cada encargo tiene un

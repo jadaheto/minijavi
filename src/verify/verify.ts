@@ -1297,6 +1297,8 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const src = (f2: string) => readFileSync(resolve(__dirname, '../../', f2), 'utf8'), gw = src('src/session/session.gateway.ts'), tools = src('src/tools/tools.service.ts'), ctl = src('src/owner/owner.controller.ts');
     must(/hizo 2 variantes/.test(tgText) && tgText.includes('https://ejemplo.test/p/var-tienda--v1/') && tgText.includes('https://ejemplo.test/p/var-tienda--v3/') && !tgText.includes('--v2/') && /Descartadas: la 2/.test(tgText) && /Responde con el número/.test(tgText) && TG_CONFIRM.programar({ elegir: 3, proyecto: 'x' }).key === 'programar-elegir' && TG_CONFIRM.programar({ seguir: true }).key === 'programar-seguir'
       && /r\.stop === 'eleccion'/.test(gw) && /No elijas por él/.test(gw) && /--v\$\{b\.n\}\//.test(gw) && /workshop\.pick\(String\(args\.proyecto/.test(tools) && /variantes: \{ type: 'integer', minimum: 2, maximum: 4/.test(tools) && /@Post\('projects\/:slug\/variante'\)/.test(ctl) && /variantsBox/.test(src('public/js/dueno.js')) && /Variantes listas: elige una/.test(src('public/js/work.js')) && /espera a que Javier elija/.test(STOP_TEXT.eleccion), `voz, Telegram, panel y franja preguntan cuál: ${tgText}`);
+    await wait(200); const mv = (await w.metrics(30)).variants;
+    must(mv.runs >= 4 && mv.picked >= 1 && mv.none >= 1 && mv.picked + mv.waiting + mv.none === mv.runs && /Variantes en paralelo: /.test(src('public/js/dueno.js')), `cifras de variantes: ${JSON.stringify(mv)}`);
     return '3 variantes → 2 pasan → el proyecto intacto → elegir una (con su conversación) → las demás se borran; ninguna buena, vencidas y encargo nuevo no dejan copias';
   });
 
@@ -1339,7 +1341,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(/^- ✓ Parte 1: /m.test(index) && /^- ✗ Parte 2: .*SIN RESULTADO/m.test(index) && /^- ✓ Parte 3: /m.test(index) && existsSync(join(dir, partFile('1'))) && !existsSync(join(dir, partFile('2'))) && /Comparativa/.test(readFileSync(join(dir, 'sitio/index.html'), 'utf8')), 'el índice dice qué parte faltó');
     const rows = (await P.db.query<any>('SELECT pattern, stage FROM job_passes WHERE slug = $1 ORDER BY id', ['orq-comparativa'])).filter((r) => r.pattern !== 'revisor').map((r) => r.stage).sort().join();
     const stagesSeen = [...new Set(a.seen.filter((x: any) => x.active).map((x: any) => x.stages.find((y: any) => y.state === 'ahora')?.label))];
-    must(rows === 'parte-1,parte-2,parte-2,parte-3,programar,repartir' && ['Repartir', 'Partes', 'Integrar'].every((l) => stagesSeen.includes(l)) && a.seen.some((x: any) => /partes: \d de 3 listas/.test(x.activity ?? '')), `registro y franja por paso: ${rows} · ${stagesSeen}`);
+    must(rows === 'parte-1,parte-2,parte-2,parte-3,programar,repartir' && ['Repartir', 'Partes · 3 de 3', 'Integrar'].every((l) => stagesSeen.includes(l)) && a.seen.some((x: any) => /partes: \d de 3 listas/.test(x.activity ?? '')) && a.seen.some((x: any) => x.stages?.some((y: any) => /^Partes · \d de 3$/.test(y.label))), `registro y franja por paso: ${rows} · ${stagesSeen}`);
     // 3) Un reparto VIEJO no sirve: si quien reparte no escribe nada, el archivo del encargo anterior ya no está y la tubería se detiene.
     const before = treeHash(join(dir, 'sitio')), n0 = lines('argv-orq-comparativa.txt').length;
     plan('orq-comparativa', [{ byOnly: {}, write: { 'sitio/index.html': '<title>No debería</title>' } }]);
