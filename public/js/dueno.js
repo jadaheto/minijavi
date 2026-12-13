@@ -956,7 +956,7 @@ async function loadImages() {
   }));
 }
 
-const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
+const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
   sin_progreso: 'Se detuvo: la última pasada no cambió nada', tiempo: 'Se detuvo: se acabó el tiempo', bloqueado: 'Se detuvo: necesita una decisión tuya', cancelado: 'Cancelado', fallo: 'Claude Code no pudo terminar' };
 /** Resultado del ciclo del último encargo: por qué se detuvo y qué dijo cada comprobación del servidor (salida literal). */
 function runBox(p) {
@@ -974,7 +974,7 @@ function runBox(p) {
   const bkp = r.backup ? el('small', { style: 'color:var(--warn)', textContent: `Lo terminó el modelo de respaldo (${r.backup.model}) porque ${r.backup.reason}.` }) : null;
   const den = r.denied?.length ? el('details', {}, el('summary', { textContent: `El taller negó ${r.denied.reduce((n, x) => n + x.n, 0)} acciones y siguió sin ellas` }), el('pre', { textContent: r.denied.map((x) => `${x.tool}${x.n > 1 ? ` ×${x.n}` : ''}: ${x.why}`).join('\n') })) : null;
   const QUIEN = { regla: 'una regla fija', selector: 'el selector', javier: 'tú, en el encargo', proyecto: 'el patrón fijo del proyecto', defecto: 'nadie (por defecto)' };
-  const pt = r.pattern, pat = !pt ? null : el('small', { textContent: `Forma de trabajo: ${PATRONES[pt.key] || pt.key}${pt.forced ? ' (forzado)' : ''} · lo eligió ${QUIEN[pt.by] || pt.by} · tamaño ${['pequeño', 'normal', 'exigente'][pt.size] || pt.size}. ${pt.reason}` });
+  const pt = r.pattern, pat = !pt ? null : el('small', { textContent: `Forma de trabajo: ${PATRONES[pt.key] || pt.key}${pt.forced ? ' (forzado)' : ''} · lo eligió ${QUIEN[pt.by] || pt.by} · tamaño ${['pequeño', 'normal', 'exigente'][pt.size] || pt.size}${r.steps ? ` · ${r.steps} pasos${r.stepLimit ? ` (límite ${r.stepLimit} por pasada)` : ''}` : ''}. ${pt.reason}` });
   return el('div', {}, head, pat, bkp, den, ...gates, review);
 }
 const PATRONES = {};
@@ -1070,7 +1070,7 @@ async function loadProjects() {
   const row = (cells, tag) => el('tr', {}, ...cells.map((c) => el(tag, c instanceof Node ? {} : { textContent: c }, ...(c instanceof Node ? [c] : []))));
   const dur = (s) => (s < 90 ? `${s} s` : `${min(s)} min`), kilo = (t) => (t >= 1000 ? `${(t / 1000).toFixed(t >= 10000 ? 0 : 1)} mil` : String(t));
   const PATRON = { agente_unico: 'Agente único', revisor: 'Revisor', auditor: 'Auditor' };
-  const hooksOf = (p) => { try { const h = JSON.parse(p.hooks || '{}'); const t = [h.blocked ? `${h.blocked} ${h.blocked === 1 ? 'bloqueo' : 'bloqueos'}` : '', h.capped ? `${h.capped} por tope` : '', h.fixed ? `${h.fixed} ${h.fixed === 1 ? 'aviso' : 'avisos'}` : ''].filter(Boolean).join(' · '); if (!t) return '—'; const s = el('span', { textContent: t }); s.title = (h.items || []).map((i) => `${i.k} (${i.tool}): ${i.why}`).join('\n'); return s; } catch { return '—'; } };
+  const hooksOf = (p) => { try { const h = JSON.parse(p.hooks || '{}'); const t = [h.blocked ? `${h.blocked} ${h.blocked === 1 ? 'bloqueo' : 'bloqueos'}` : '', h.capped ? `${h.capped} por tope` : '', h.limited ? 'límite de pasos' : '', h.fixed ? `${h.fixed} ${h.fixed === 1 ? 'aviso' : 'avisos'}` : ''].filter(Boolean).join(' · '); if (!t) return '—'; const s = el('span', { textContent: t }); s.title = (h.items || []).map((i) => `${i.k} (${i.tool}): ${i.why}`).join('\n'); return s; } catch { return '—'; } };
   // Registro de ejecuciones: una fila por pasada, con lo necesario para repetir una falla.
   const toolsOf = (p) => { try { return Object.entries(JSON.parse(p.tools || '{}')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(', '); } catch { return ''; } };
   const promptBtn = (p) => { const b = el('button', { className: 'small', type: 'button', textContent: 'Ver' }); b.onclick = async () => { b.disabled = true; try { const r = await json(`jobs/pasada/${p.id}`); const pre = el('pre', { className: 'prompt', textContent: r.prompt || 'Ya se borró.' }); b.replaceWith(pre); } catch { b.textContent = 'No se pudo'; } }; return b; };

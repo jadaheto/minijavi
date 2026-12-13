@@ -498,6 +498,8 @@ export class SessionGateway implements OnGatewayConnection {
     const viaBackup = deniedNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
+      : r.stop === 'pasos'
+        ? `El encargo se DETUVO porque llegó al límite de ${r.stepLimit || 'los'} pasos (usó ${r.steps ?? '?'}); NO está terminado.${r.gates.length ? ` Comprobaciones tal como quedó: ${r.gates.map((g) => `${g.label} ${g.ok ? 'pasa' : 'FALLA'}`).join(', ')}.` : ''} Cuéntale a Javier en una o dos frases qué alcanzó a hacer y qué falta, y pregúntale si sigues. Si dice que sí, llama programar con este proyecto y seguir: true. No sigas por tu cuenta. `
       : r.stop === 'sin_comprobar'
         ? 'El servidor no tenía ninguna comprobación que ejecutar en este proyecto (no hay sitio publicado ni pruebas): di que terminó, pero que nadie lo comprobó. '
         : `Comprobaciones del servidor: el ciclo se detuvo${passes} porque ${STOP_TEXT[r.stop]}.${bad.length ? ` SIGUEN fallando: ${bad.map((g) => g.label).join(', ')}.` : ''} No digas que quedó listo: dile a Javier en palabras simples qué pasó y qué sigue fallando, y pregúntale cómo quiere seguir.${bad.length ? ` Detalle: ${asData('las comprobaciones del servidor', bad.map((g) => `${g.label}: ${g.output.slice(0, 500)}`).join(' | '))}` : ''} `);

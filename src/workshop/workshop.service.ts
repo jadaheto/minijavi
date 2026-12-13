@@ -51,6 +51,8 @@ export interface RunInfo {
   backup?: { model: string; reason: string };
   /** Lo que el taller NEGÓ durante el encargo (ganchos, topes y permisos): el encargo siguió sin eso. */
   denied?: { tool: string; why: string; n: number }[];
+  /** Pasos (herramientas) que usó el encargo y, si lo detuvo el límite, cuál era. */
+  steps?: number; stepLimit?: number;
   /** Forma de trabajo: con qué patrón se hizo, quién lo eligió y por qué (etapa B). */
   pattern?: { key: Pattern; by: Selection['by']; reason: string; suggested?: Pattern; forced: boolean; size: number };
 }
@@ -64,6 +66,9 @@ interface Run {
   agentsUsed: number; webUsed: number;          // subagentes y consultas web ya gastados en este encargo (topes)
   denied: Map<string, { tool: string; why: string; n: number }>; // lo negado, agrupado
   sel?: Selection;                              // forma de trabajo elegida (selector de patron)
+  kind?: 'adk';                                 // encargo de agente ADK: conserva los subagentes y tiene su propio limite de pasos
+  stepLimit?: number;                           // pasos permitidos en la pasada en curso (0 = sin limite)
+  stepsRan?: number;                            // herramientas que de verdad corrieron en el encargo (las cuenta el gancho)
   decision?: number | null;                     // decision del modelo "auto": al cerrar se anota como le fue
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
@@ -71,6 +76,7 @@ interface Run {
 interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
   model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean; wrote?: boolean; audit?: boolean; gates?: { label: string; ok: boolean }[];
+  overSteps?: boolean;         // siguio pidiendo herramientas tras el limite de pasos: el servidor corto la pasada
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
@@ -89,6 +95,8 @@ export interface WorkState {
   pass?: number; passes?: number; checking?: boolean;
   /** Forma de trabajo del encargo (nombre para mostrar). */
   pattern?: string;
+  /** Pasos permitidos en la pasada en curso (0 o ausente = sin límite). */
+  stepLimit?: number;
   /** En qué momento va, para la franja animada de la página. */
   phase?: WorkPhase;
   /** Las comprobaciones de la última pasada (solo nombre y si pasó). */
@@ -102,6 +110,8 @@ export function workPhase(j: { audit?: boolean; checking?: boolean; wrote?: bool
   return j.audit ? 'auditar' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
 }
 const WRITES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** Cuántas herramientas más puede PEDIR (y recibir negadas) tras el límite de pasos antes de que el servidor corte la pasada. */
+const STEP_SLACK = 12;
 /** Lo negado en un encargo, en una frase para Javier (vacío si no se negó nada). Solo nombres de herramienta y textos del servidor. */
 export function deniedText(denied?: { tool: string; why: string; n: number }[]): string {
   if (!denied?.length) return '';
@@ -132,7 +142,7 @@ export function slugify(name: string): string {
  * Instrucciones BASE del taller (contexto corto, etapa A4): lo que vale para todo encargo, en pocas líneas, y un índice de
  * guías que Claude Code lee solo cuando el encargo las necesita. Las guías viven en `vendor/taller-guias`.
  */
-export const RULES_SHORT = (slug: string, formUrl: string, guides = GUIDES_DIR, libs = LIBS_DIR) => `
+export const RULES_SHORT = (slug: string, formUrl: string, guides = GUIDES_DIR, libs = LIBS_DIR, agents = true) => `
 Trabajas para Javier Hermosilla, que te da los encargos hablando con su avatar de voz; no puede ver tu pantalla ni contestarte mientras trabajas.
 - Trabaja SOLO dentro de la carpeta actual (el proyecto "${slug}"). Fuera de ella solo puedes LEER las guías (${guides}) y las librerías del taller (${libs}).
 - Memoria: si existe ESTADO.md en la raíz, léelo ANTES de empezar; actualízalo SIEMPRE antes de terminar (máximo 40 líneas: qué es y para quién, decisiones y su motivo, estructura, cómo probarlo, pendientes). A veces empezarás sin recordar la conversación anterior y ese archivo será lo único que tengas.
@@ -141,18 +151,18 @@ Trabajas para Javier Hermosilla, que te da los encargos hablando con su avatar d
   · ${guides}/diseno.md — antes de escribir HTML o CSS.
   · ${guides}/pruebas.md — si el encargo tiene lógica que se pueda probar.
 - Datos de este proyecto para formularios: proyecto "${slug}", dirección ${formUrl}.
-- Hazlo tú mismo. Usa subagentes (Agent) solo si hay partes grandes e independientes; hay un cupo y al final integras y verificas tú.
+${agents ? '- Hazlo tú mismo. Usa subagentes (Agent) solo si hay partes grandes e independientes; hay un cupo y al final integras y verificas tú.' : '- Haz TODO el trabajo tú mismo, de principio a fin: en este encargo no hay subagentes.'}
 - No inventes datos de Javier, precios ni testimonios: si faltan, deja textos claramente marcados para completar y dilo en el informe.
 - Si falta una decisión, toma la opción más razonable y dilo. Si de verdad no puedes seguir, termina el informe con una última línea "BLOQUEADO: motivo".
 - Comprueba antes de terminar: abre lo que escribiste y ejecuta lo que se pueda ejecutar. Al cerrar, el servidor corre sus propias comprobaciones y a Javier se le dice ese resultado, no lo que tú afirmes; si algo falla recibes la salida para otra pasada. Si el servidor te niega una acción, sigue sin ella y dilo en el informe.
 - Termina con un informe BREVE en español, en texto plano sin markdown (se leerá en voz alta): qué hiciste y qué quedó pendiente. Cierra con "Comprobado:" (qué verificaste y cómo) y "Sin comprobar:" (lo que no pudiste verificar).`;
 
-const RULES = (slug: string, formUrl: string) => `
+const RULES = (slug: string, formUrl: string, agents = true) => `
 Trabajas para Javier Hermosilla, que te da los encargos hablando con su avatar de voz; no puede ver tu pantalla ni contestarte mientras trabajas.
 - Trabaja SOLO dentro de la carpeta actual (el proyecto "${slug}"). No leas ni toques nada fuera de ella.
 - Si el resultado se puede ver en un navegador (landing, página, app web sin servidor), deja la versión lista para publicar en la carpeta "sitio/" con un "sitio/index.html". Debe ser estática y funcionar desde una subruta: usa rutas RELATIVAS y no dependas de un servidor propio. Esa carpeta se publica sola.
 - Formularios de contacto: envía un POST JSON a ${formUrl} con {proyecto: "${slug}", nombre, contacto, mensaje, autoriza: true}. Incluye una casilla de autorización de tratamiento de datos y no envíes sin ella. Responde {ok: true} si se guardó.
-- Si el encargo es grande o tiene partes independientes (varias páginas o módulos, frontend y backend, investigar y luego construir), reparte el trabajo entre varios subagentes en paralelo con la herramienta Agent, y al final integra y verifica tú el resultado. Si es pequeño, hazlo directamente.
+${agents ? '- Si el encargo es grande o tiene partes independientes (varias páginas o módulos, frontend y backend, investigar y luego construir), reparte el trabajo entre varios subagentes en paralelo con la herramienta Agent, y al final integra y verifica tú el resultado. Si es pequeño, hazlo directamente.' : '- Haz TODO el trabajo tú mismo, de principio a fin: en este encargo no hay subagentes.'}
 - No dejes procesos corriendo (servidores, watchers) al terminar. Si pruebas algo con un servidor, apágalo.
 - No inventes datos de Javier, precios ni testimonios; si faltan, usa textos claramente marcados para completar y dilo en el informe.
 - Si te falta una decisión importante, toma la opción más razonable y dilo; si de verdad no puedes seguir, pregunta en el informe.
@@ -238,7 +248,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     return {
       active: true, project: p?.name ?? j.slug, model: MODELS.find((m) => m.id === j.model)?.label ?? j.model, activity: j.activity, spoken: j.spoken,
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
-      pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}),
+      pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}), ...(j.run.stepLimit ? { stepLimit: j.run.stepLimit } : {}),
       phase: workPhase({ audit: j.audit, checking: j.checking, wrote: j.wrote, pass: j.run.pass }), gates: j.gates,
     };
   }
@@ -339,7 +349,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk' } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -376,13 +386,14 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
     // bocetos y ADK). Si hace falta la capa de decisiones, se le pregunta EN SEGUNDO PLANO: esta llamada vuelve enseguida
     // (la voz no espera) y la primera pasada arranca cuando el selector responde o se le acaba el tiempo.
-    const pre = this.cfg.tallerSelector ? preselect(task, { forced: opts.pattern, project: project.pattern, kind: opts.kind }) : undefined;
+    // `opts.sel`: continuacion de un encargo que paro por el limite de pasos: conserva su forma y su tamaño, sin volver a preguntar.
+    const pre = opts.sel ? { sel: { ...opts.sel, decision: undefined }, sized: true } : this.cfg.tallerSelector ? preselect(task, { forced: opts.pattern, project: project.pattern, kind: opts.kind }) : undefined;
     run.sel = pre?.sel ?? defaultSelection();
     const ask = !!this.decisions && (auto || (this.cfg.tallerSelector && !pre?.sized));
     if (!ask) {
@@ -410,12 +421,18 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   /** Lanza una pasada de Claude Code. Devuelve un texto solo si no pudo arrancar. */
   private pass(job: Job, prompt: string): string | undefined {
     const run = job.run, project = run.project, model = run.model;
+    // Agente unico = sin subagentes (el paralelismo es otro patron, etapa D). Excepcion aprobada por Javier: los agentes ADK.
+    const agents = this.subagents(run);
+    // Limite de pasos de ESTA pasada, segun el tamaño que estimo el selector (lo impone el gancho previo; sin ganchos no hay limite).
+    run.stepLimit = this.cfg.tallerHooks ? this.stepLimit(run) : 0;
     const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
       // Con el respaldo no hay busqueda web: es una herramienta del servidor de Anthropic.
-      '--allowedTools', `Bash,Read,Edit,Write,Glob,Grep,WebFetch,${run.backup ? '' : 'WebSearch,'}TodoWrite,Agent,Task`, '--max-turns', String(this.cfg.tallerMaxTurns),
+      '--allowedTools', `Bash,Read,Edit,Write,Glob,Grep,WebFetch,${run.backup ? '' : 'WebSearch,'}TodoWrite${agents ? ',Agent,Task' : ''}`, ...(agents ? [] : ['--disallowedTools', 'Agent,Task']), '--max-turns', String(this.cfg.tallerMaxTurns),
       '--append-system-prompt', this.cfg.tallerContext === 'corto'
-        ? RULES_SHORT(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '')
-        : RULES(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
+        ? RULES_SHORT(project.slug, run.formUrl, GUIDES_DIR, LIBS_DIR, agents) + (project.rules ? `\n${project.rules}\n` : '')
+        : RULES(project.slug, run.formUrl, agents) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
+    // Que conozca su cupo desde el principio: asi planea para terminar dentro de el en vez de quedar a medias.
+    if (run.stepLimit) args[args.indexOf('--append-system-prompt') + 1] += `\n- CUPO DE PASOS: en esta tanda puedes usar herramientas como máximo ${run.stepLimit} veces (cada lectura, edición o comando cuenta una). Planea para terminar dentro de ese cupo: agrupa los cambios, no repitas lecturas y deja para el final solo la comprobación. Si se acaba, el servidor niega las herramientas: cierra con tu informe de qué quedó hecho y qué falta, y Javier decide si se sigue.\n`;
     args.push(...hookArgs(this.cfg.tallerHooks));
     if (project.sessionId) args.push('--resume', project.sessionId);
     if (model.id && !run.backup) args.push('--model', model.id);
@@ -430,7 +447,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const hookLog = this.cfg.tallerHooks ? openHookLog() : '';
     if (hookLog) env.TALLER_HOOK_LOG = hookLog;
     // Topes de lo que gasta: lo que le queda a este encargo (el gancho niega lo que pase de ahí y el encargo sigue).
-    if (this.cfg.tallerMaxAgents >= 0) env.TALLER_QUEDAN_AGENTES = String(Math.max(0, this.cfg.tallerMaxAgents - run.agentsUsed));
+    if (!agents) env.TALLER_QUEDAN_AGENTES = '0';
+    else if (this.cfg.tallerMaxAgents >= 0) env.TALLER_QUEDAN_AGENTES = String(Math.max(0, this.cfg.tallerMaxAgents - run.agentsUsed));
+    if (run.stepLimit) env.TALLER_PASOS = String(run.stepLimit);
     if (this.cfg.tallerMaxWeb >= 0) env.TALLER_QUEDAN_WEB = String(Math.max(0, this.cfg.tallerMaxWeb - run.webUsed));
     if (this.cfg.adkVenv) env.TALLER_ADK_VENV = this.cfg.adkVenv;
     if (this.cfg.tallerUser) {
@@ -463,6 +482,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
             if (b.type === 'text' && b.text?.trim()) lastText = b.text.trim();
             if (b.type === 'tool_use') {
               job.steps++; passSteps++; if (WRITES.has(String(b.name))) job.wrote = true;
+              // Tras el limite el gancho niega todo; si aun asi sigue pidiendo herramientas, el servidor corta la pasada.
+              if (run.stepLimit && !job.agentsTotal && passSteps > run.stepLimit + STEP_SLACK && !job.overSteps) { job.overSteps = true; proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }
               { const tn = String(b.name ?? '?').slice(0, 60); if (tn in tools || Object.keys(tools).length < 40) tools[tn] = (tools[tn] ?? 0) + 1; }
               const d = describe(b.name, b.input); job.activity = d.screen; job.spoken = d.spoken;
               if (b.name === 'Agent' || b.name === 'Task') { job.agents.add(b.id); job.agentsTotal++; }
@@ -503,6 +524,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // Consumo de la pasada. total_cost_usd es el equivalente a precio de API que informa Claude Code; con la suscripcion no se cobra aparte.
     // Con el respaldo esa cifra no vale (Claude Code la calcula con precios de Anthropic): el consumo real va en respaldo_in/out.
     const turns = Number(result?.num_turns) || 0, usd = run.backup ? 0 : Number(result?.total_cost_usd) || 0;
+    const hk = readHookLog(r.hookLog), cut = !!job.overSteps && !job.cancelled && !job.timedOut, limited = !job.cancelled && !job.timedOut && (hk.limited > 0 || cut); // la pasada choco con el limite de pasos
+    job.overSteps = false;
     this.usage.add('claude_jobs'); this.usage.add('claude_s', seconds); this.usage.add('claude_turns', turns); this.usage.add('claude_usd', usd);
     run.turns += turns; run.usd += usd;
     if (result?.session_id) project.sessionId = result.session_id;
@@ -510,7 +533,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     let summary = String(result?.result ?? '').trim() || lastText;
     if (job.cancelled) { ok = false; summary = 'El encargo se canceló antes de terminar.' + (lastText ? ` Lo último que dijo: ${lastText}` : ''); }
     else if (job.timedOut) { ok = false; summary = `Se acabó el tiempo (${this.cfg.tallerMaxMinutes} min) y el encargo quedó a medias.` + (lastText ? ` Lo último que dijo: ${lastText}` : ''); }
-    else if (result?.subtype === 'error_max_turns') { ok = false; summary = `Llegó al máximo de pasos y quedó a medias. ${lastText}`; }
+    else if (cut) { ok = false; summary = `Llegó al límite de ${run.stepLimit} pasos y siguió pidiendo herramientas, así que el servidor cortó la pasada.` + (lastText ? ` Lo último que dijo: ${lastText}` : ''); }
+    else if (result?.subtype === 'error_max_turns') { ok = false; summary = `Llegó al máximo de turnos y quedó a medias. ${lastText}`; }
     else if (!ok) {
       const raw = `${summary} ${r.stderr}`, known = explainClaudeError(raw);
       summary = known ? `Claude Code no pudo trabajar: ${known}.` : `Claude Code falló${r.err ? `: ${r.err.message}` : ''}. ${summary || r.stderr.replace(/\s+/g, ' ').slice(-300) || `código ${r.code}`}`;
@@ -543,7 +567,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         summary += ` No se pudo pasar al modelo de respaldo: ${err}`;
       } else if (kind && why) summary += ` No se usó el modelo de respaldo: ${why}.`;
     }
-    let stop: StopReason | undefined = job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : !ok ? 'fallo' : undefined;
+    let stop: StopReason | undefined = job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : !ok ? (cut ? 'pasos' : 'fallo') : undefined;
 
     // CHECK: lo ejecuta el servidor, diga lo que diga el informe. Si la pasada no termino bien solo se mira el sitio
     // (no ejecuta nada), para que el panel muestre en que estado quedo lo publicado.
@@ -567,14 +591,15 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const site = results.find((x) => x.kind === 'sitio')?.site;
     const at = new Date().toISOString(), runAt = new Date(run.t0).toISOString();
     // Registro de la ejecucion: suficiente para repetir una falla (que se le pidio, con que herramientas, cuanto gasto y como termino).
-    { const tk = passTokens(result), hk = readHookLog(r.hookLog);
-      run.agentsUsed += hk.agents; run.webUsed += hk.web;
+    { const tk = passTokens(result);
+      run.agentsUsed += hk.agents; run.webUsed += hk.web; run.stepsRan = (run.stepsRan ?? 0) + hk.steps;
       for (const i of hk.items) if (i.k !== 'aviso') deny(run, i.tool, i.why);
+      if (limited) this.usage.add('taller_limite_pasos');
       if (hk.blocked) this.usage.add('taller_ganchos_bloqueos', hk.blocked); if (hk.fixed) this.usage.add('taller_ganchos_avisos', hk.fixed);
       this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
       void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
         [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), run.sel?.pattern ?? 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
-          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped ? JSON.stringify(hk) : ''])
+          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped || hk.limited ? JSON.stringify(hk) : ''])
         .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
       [project.slug, new Date(r.passT0).toISOString(), seconds, run.model.label, ok ? 1 : 0, run.pass > 1 ? 1 : 0, turns, usd, site ? site.issues.length : null, (run.pass > 1 ? `(Pasada ${run.pass}, corrección tras las comprobaciones) ` : '') + run.task.slice(0, 2000), summary.slice(0, 4000)])
@@ -583,6 +608,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       [this.cfg.businessId, project.slug, runAt, run.pass, at, g.id, g.kind, g.ok ? 1 : 0, g.exit, g.seconds, g.output])
       .catch((e) => this.log.error(`No se pudo guardar el gate: ${(e as Error).message}`));
 
+    // Limite de pasos: no se corrige ni se sigue solo, aunque las comprobaciones pasen (el trabajo puede estar a medias). Javier decide.
+    if (!stop && limited) stop = 'pasos';
     if (!stop) {
       const w = weakest(results), hash = w ? treeHash(dir) : '';
       run.stale = w ? (w.id === run.weak && hash === run.hash ? run.stale + 1 : 1) : 0;
@@ -647,6 +674,26 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       }
     } catch (e) { this.log.warn(`taller: el selector no respondió: ${(e as Error).message}`); }
   }
+  /** Pasos permitidos por pasada: ADK tiene el suyo; lo demás, según el tamaño que estimó el selector. 0 = sin límite. */
+  stepLimit(run: { kind?: 'adk'; sel?: Selection }): number {
+    if (run.kind === 'adk') return this.cfg.tallerStepsAdk;
+    const s = this.cfg.tallerSteps; return s[Math.max(0, Math.min(s.length - 1, run.sel?.size ?? 1))] ?? 0;
+  }
+  /** ¿Puede usar subagentes? En agente único no (salvo los agentes ADK); `TALLER_MAX_SUBAGENTES=0` los apaga para todos. */
+  private subagents(run: Run): boolean { return this.cfg.tallerMaxAgents !== 0 && (run.kind === 'adk' || (!!run.sel && run.sel.pattern !== 'agente_unico')); }
+  /**
+   * Sigue un encargo que se detuvo por el límite de pasos: misma sesión de Claude Code, mismo patrón y tamaño, otro cupo de
+   * pasos. Solo si el último cierre del proyecto fue por ese límite.
+   */
+  resume(projectName: string, formUrl: string): string {
+    const p = this.find(projectName) ?? (projectName.trim() ? undefined : this.projects.filter((x) => x.run?.stop === 'pasos').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]);
+    if (!p) return `No existe un proyecto parecido a "${projectName}". Proyectos: ${this.projects.map((x) => x.name).join(', ') || 'ninguno'}.`;
+    if (p.run?.stop !== 'pasos') return `NO se inició nada: el último encargo del proyecto "${p.name}" no se detuvo por el límite de pasos (${p.run ? STOP_TEXT[p.run.stop] : 'no tiene encargos'}). Para un trabajo nuevo usa programar con el encargo.`;
+    const pt = p.run.pattern, sel: Selection | undefined = pt ? { pattern: pt.key, suggested: pt.suggested, reason: pt.reason, by: pt.by, forced: pt.forced, size: pt.size } : undefined;
+    const original = (p.lastTask ?? '').replace(/^\(Continuación[^)]*\)\s*/, '').slice(0, 1500), kind = p.rules ? 'adk' as const : undefined; // solo los agentes ADK llevan reglas propias
+    return this.start(p.name, `(Continuación autorizada por Javier: el encargo se detuvo por el límite de pasos y él dijo que sigas.) Tienes un cupo NUEVO de pasos. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta. El encargo era: ${original}`, formUrl, false, p.model, undefined, { sel, kind });
+  }
+
   /** Patron fijo de un proyecto (panel): '' lo quita y vuelve a decidir el selector. Devuelve el que quedo, o null si no existe o no es un patron. */
   setPattern(slug: string, value: unknown): { pattern: Pattern | '' } | null {
     const p = this.projects.find((x) => x.slug === slug); if (!p) return null;
@@ -736,7 +783,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
     void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)',

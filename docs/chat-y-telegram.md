@@ -129,6 +129,8 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
 - "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
   (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.
+- Si el encargo llega a su **límite de pasos**, el mensaje dice que se detuvo y pregunta «¿Sigo?». Responde «sí, sigue»
+  y retoma donde quedó (no pide otra confirmación). Por voz o por escrito en la página funciona igual.
 - Por Telegram no hay bocetos: los proyectos nuevos van directo.
 
 ### Archivos que tú mandas

@@ -40,6 +40,36 @@ Dónde se ve: en el panel, bajo el resultado de cada proyecto ("Forma de trabajo
 tamaño pequeño. Motivo…"), en el registro de ejecuciones (columna Patrón) y en panel → Decisiones (tipo «Forma de trabajo
 de un encargo del taller», con cómo le fue a cada uno). `TALLER_SELECTOR=0` lo apaga.
 
+## Límite de pasos
+
+Un **paso** es una herramienta que Claude Code usa (leer un archivo, editarlo, ejecutar un comando). Cada encargo tiene un
+cupo por tanda, según el tamaño que estimó el selector:
+
+| Tamaño | Pasos | Ejemplo |
+|---|---|---|
+| Pequeño | 8 | Cambiar un color, un texto, un archivo corto |
+| Normal | 25 | Una página o un sitio sencillo |
+| Exigente | 60 | Una aplicación con lógica |
+
+Los agentes ADK tienen su propio cupo (400), porque trabajan con subagentes y esos pasos también cuentan.
+
+Cómo funciona:
+
+- Claude Code **conoce su cupo desde el principio**, para planear dentro de él.
+- Lo cuenta el gancho previo. Lo que el taller bloquea por otra regla (un `curl`, por ejemplo) no gasta paso.
+- Al llegar al límite no corre ninguna herramienta más y Claude Code cierra con su informe: qué hizo y qué falta.
+- El encargo queda **detenido**, no terminado. No se corrige solo ni pasa por el revisor, aunque las comprobaciones pasen.
+- El avatar (o Telegram) te cuenta qué alcanzó a hacer y te pregunta si sigue. Con tu «sí, sigue» retoma **la misma
+  sesión**, con el mismo patrón y tamaño y un cupo nuevo. No sigue por su cuenta.
+- Si después del límite sigue pidiendo herramientas (más de 12 veces), el servidor corta la tanda.
+- El cupo es por tanda: una corrección automática tras las comprobaciones recibe el suyo.
+
+En agente único **no hay subagentes** (el paralelismo es otro patrón, que llega en la etapa D). La excepción son los
+agentes ADK.
+
+Medido el 2026-12-13 con Haiku, un sitio de tres páginas con hoja de estilos: 19 pasos, verificado (el selector lo
+clasificó como normal, cupo de 25). Si un tipo de encargo tuyo choca seguido con el límite, sube ese número en `TALLER_PASOS`.
+
 ## Registro de ejecuciones
 
 Cada pasada de Claude Code deja una fila con lo necesario para entender qué pasó y repetir una falla.
@@ -155,6 +185,8 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
+| `TALLER_PASOS` (8,25,60) | Pasos por tanda según el tamaño: pequeño, normal, exigente. `0` = sin límite para ese tamaño; un solo número vale para los tres |
+| `TALLER_PASOS_ADK` (400) | Pasos por tanda de los encargos de agentes ADK. `0` = sin límite |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |

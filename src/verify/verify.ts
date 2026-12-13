@@ -703,7 +703,12 @@ if (fs.existsSync(lim) && process.env.CLAUDE_CODE_OAUTH_TOKEN) { fs.writeFileSyn
 const step = plan[Math.min(n, plan.length - 1)];
 fs.appendFileSync(path.join(here, 'prompts-' + slug + '.txt'), args[args.indexOf('-p') + 1] + '\\n=====\\n');
 for (const [f, c] of Object.entries(step.write || {})) { const t = path.join(process.cwd(), f); fs.mkdirSync(path.dirname(t), { recursive: true }); fs.writeFileSync(t, c); }
+fs.appendFileSync(path.join(here, 'argv-' + slug + '.txt'), JSON.stringify(args) + '\\n');
 console.log(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-' + slug }));
+// Etapa B2: lo que habrían anotado los ganchos (pasos, límite) y herramientas pedidas, para probar el límite de pasos.
+if (step.notes && process.env.TALLER_HOOK_LOG) fs.appendFileSync(process.env.TALLER_HOOK_LOG, step.notes.map((x) => JSON.stringify(x)).join('\\n') + '\\n');
+for (let i = 0; i < (step.uses || 0); i++) console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't' + i, name: 'Read', input: {} }] } }));
+if (step.hang) { setTimeout(() => {}, 30000); return; }
 console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: step.say || 'Hecho.', session_id: 's-' + slug, num_turns: 1, total_cost_usd: 0.01 }));
 `, { mode: 0o755 });
   Object.assign(process.env, { CLAUDE_CODE_OAUTH_TOKEN: 'token-de-simulacion', CLAUDE_BIN: fakeBin, TALLER_USER: '', TALLER_MAX_PASSES: '3', TALLER_NO_PROGRESS: '2', TALLER_AUTO_FIX: '1' });
@@ -847,7 +852,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(capNotes.agents === 2 && capNotes.web === 1 && capNotes.capped === 2 && capNotes.blocked === 0 && capNotes.items.length === 2 && capNotes.items.every((i: any) => i.k === 'tope'), `lo usado y lo negado por tope queda contado: ${JSON.stringify(capNotes)}`);
     const { deniedText } = await import('../workshop/workshop.service');
     must(deniedText(undefined) === '' && deniedText([]) === '' && /negó 3 acciones y siguió sin ellas: Bash ×2 \(No se permite «curl» en el taller\); Task \(Ya se usaron los subagentes permitidos en este encargo\)\./.test(deniedText([{ tool: 'Bash', why: 'No se permite «curl» en el taller: Bash no descarga.', n: 2 }, { tool: 'Task', why: 'Ya se usaron los subagentes permitidos en este encargo. Sigue tú.', n: 1 }])) && /negó 1 acción y siguió sin ella:/.test(deniedText([{ tool: 'WebFetch', why: 'no está entre las herramientas permitidas del taller', n: 1 }])), 'lo negado se le cuenta a Javier en una frase');
-    must(/"TALLER_QUEDAN_AGENTES":"3"/.test(envs) && /"TALLER_QUEDAN_WEB":"15"/.test(envs) && wcfg.tallerMaxAgents === 3 && wcfg.tallerMaxWeb === 15 && /ev\.subtype === 'permission_denied'\) deny\(run,/.test(wsrc) && /deniedText\(r\?\.denied\)/.test(readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8')) && a.run.denied === undefined, 'cada pasada recibe lo que le queda de cupo; lo negado va al aviso de Javier; sin nada negado no se dice nada');
+    must(/"TALLER_QUEDAN_AGENTES":"0"/.test(envs) && /"TALLER_PASOS":"25"/.test(envs) && /"TALLER_QUEDAN_WEB":"15"/.test(envs) && wcfg.tallerMaxAgents === 3 && wcfg.tallerMaxWeb === 15 && /ev\.subtype === 'permission_denied'\) deny\(run,/.test(wsrc) && /deniedText\(r\?\.denied\)/.test(readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8')) && a.run.denied === undefined, 'cada pasada recibe lo que le queda de cupo; lo negado va al aviso de Javier; sin nada negado no se dice nada');
     rmSync(proj, { recursive: true, force: true }); rmSync(libs, { recursive: true, force: true });
     return 'claves, rutas fuera del proyecto, descargas (también escondidas), subir, publicar, instalar global y administrador se bloquean con un mensaje que dice qué hacer; tras editar se comprueba la sintaxis; en la imagen los ganchos son administrados';
   });
@@ -1012,6 +1017,66 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const src = readFileSync(resolve(__dirname, '../../src/tools/tools.service.ts'), 'utf8'), ctl = readFileSync(resolve(__dirname, '../../src/owner/owner.controller.ts'), 'utf8');
     must(/patron: \{ type: 'string', enum: PATTERN_KEYS/.test(src) && /\{ pattern: args\.patron \}/.test(src) && /@Post\('projects\/:slug\/patron'\)/.test(ctl) && /kind: 'adk'/.test(readFileSync(resolve(__dirname, '../../src/adk/adk-tasks.service.ts'), 'utf8')), 'forzar por voz, patrón por proyecto en el panel y ADK con su forma fija');
     return `arrancar tardó ${a.ms} ms con un selector de 400 ms; recomendado, forzado, por proyecto, por defecto, apagado y cancelado quedan bien anotados`;
+  });
+
+  await check('Taller, límite de pasos: el gancho cuenta, al llegar no corre nada más, el encargo se detiene sin corregirse solo y «seguir» retoma la misma sesión', async () => {
+    const { pathToFileURL } = await import('node:url'); const { spawnSync } = await import('node:child_process'); const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const preFile = resolve(__dirname, '../../vendor/taller-hooks/pre.mjs'), pre = await load(pathToFileURL(preFile).href);
+    must(pre.overSteps(7, '8') === '' && /límite de 8 pasos/.test(pre.overSteps(8, '8')) && /NO uses más herramientas/.test(pre.overSteps(30, 8)) && pre.overSteps(999, '') === '' && pre.overSteps(999, '0') === '' && pre.overSteps(999, undefined) === '' && pre.overSteps(999, 'x') === '', 'el límite solo actúa con un número mayor que cero');
+    // El gancho de verdad: dos pasos corren, el tercero se niega; lo bloqueado por otra regla no gasta paso.
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pasos-'))), log = join(cwd, '..', `pasos-${Date.now()}.log`);
+    const hook = (tool_name: string, tool_input: any, pasos = '2') => spawnSync(process.execPath, [preFile], { input: JSON.stringify({ tool_name, tool_input, cwd }), env: { PATH: process.env.PATH, TALLER_HOOK_LOG: log, TALLER_PASOS: pasos, TALLER_QUEDAN_WEB: '5' }, encoding: 'utf8' });
+    const r1 = hook('Read', { file_path: join(cwd, 'a.txt') }), rb = hook('Bash', { command: 'curl https://ejemplo.test' }), r2 = hook('WebFetch', { url: 'https://ejemplo.test' }), r3 = hook('Write', { file_path: join(cwd, 'b.txt'), content: 'x' }), r4 = hook('WebFetch', { url: 'https://ejemplo.test' });
+    const lines = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).k);
+    must(r1.status === 0 && rb.status === 2 && r2.status === 0 && r3.status === 2 && r4.status === 2 && /límite de 2 pasos/.test(r3.stderr) && /termina AHORA con tu informe/.test(r4.stderr), `el tercero no debía correr: ${[r1.status, rb.status, r2.status, r3.status, r4.status]}`);
+    must(lines.join() === 'paso,bloqueo,uso,paso,limite,limite', `lo bloqueado no gasta paso y lo negado por el límite no cuenta como consulta web: ${lines}`);
+    const { readHookLog } = await import('../workshop/hooks'); const hk = readHookLog(log);
+    must(hk.steps === 2 && hk.limited === 2 && hk.web === 1 && hk.blocked === 1 && hk.items.length === 1, `las notas se cuentan aparte: ${JSON.stringify(hk)}`);
+    rmSync(cwd, { recursive: true, force: true });
+    // Los límites por tamaño.
+    const cfgWith = (v?: string) => { const prev = process.env.TALLER_PASOS; if (v === undefined) delete process.env.TALLER_PASOS; else process.env.TALLER_PASOS = v; const c = new ConfigService(); if (prev === undefined) delete process.env.TALLER_PASOS; else process.env.TALLER_PASOS = prev; return c.tallerSteps.join(); };
+    must(cfgWith() === '8,25,60' && cfgWith('10') === '10,10,10' && cfgWith('5, 20, 0') === '5,20,0' && cfgWith('x,y') === '8,25,60' && wcfg.tallerStepsAdk === 400, 'TALLER_PASOS: tres tamaños, un número para todos, o los de fábrica');
+
+    const mk = (d: any, cfg: any = wcfg) => new WorkshopService(cfg, usage, P.db, d);
+    const sized = (n: number) => fake('deepseek', { answers: { forma: { value: 'agente_unico', confidence: null }, tamano: { value: n, confidence: null } } });
+    const site = { 'sitio/index.html': '<title>x</title>' }, eight = Array.from({ length: 8 }, () => ({ k: 'paso', tool: 'Read', why: '' }));
+    const last = (f: string) => { const l = readFileSync(join(fakeDir, f), 'utf8').trim().split('\n'); return JSON.parse(l[l.length - 1]); };
+    const wait4 = async (w: any, run: () => string) => { const fin = new Promise<any>((r) => w.onDone(r)), text = run(); const d = await Promise.race([fin, wait(60_000).then(() => { throw new Error(`el encargo no terminó: ${text}`); })]); await wait(150); return { text, d, run: d.project.run }; };
+    // 1) Encargo pequeño: 8 pasos, sin subagentes. Choca con el límite: se detiene aunque el sitio pase, sin otra pasada y sin revisor.
+    const prov = sized(0); P.decisions.useProviders(prov); const w = mk(P.decisions);
+    writeFileSync(join(fakeDir, 'plan-pasos-tope.json'), JSON.stringify([{ write: site, notes: [...eight, { k: 'limite', tool: 'Bash', why: 'límite' }], say: 'Alcancé a crear la página. Falta el formulario.' }, { write: site, say: 'Terminé el formulario.' }]));
+    const a = await wait4(w, () => w.start('pasos-tope', 'Página de prueba del límite de pasos', 'http://localhost/formulario', true));
+    const env1 = last('env-pasos-tope.txt'), argv1: string[] = last('argv-pasos-tope.txt'), sys1 = argv1[argv1.indexOf('--append-system-prompt') + 1];
+    must(env1.TALLER_PASOS === '8' && env1.TALLER_QUEDAN_AGENTES === '0' && argv1[argv1.indexOf('--disallowedTools') + 1] === 'Agent,Task' && !/Agent/.test(argv1[argv1.indexOf('--allowedTools') + 1]) && /no hay subagentes/.test(sys1) && !/reparte el trabajo entre varios subagentes/.test(sys1), `pequeño = 8 pasos y sin subagentes: ${env1.TALLER_PASOS}, ${argv1[argv1.indexOf('--allowedTools') + 1]}`);
+    must(a.run.stop === 'pasos' && a.run.passes === 1 && a.run.stepLimit === 8 && !a.run.review && a.run.gates.every((g: any) => g.ok) && a.d.ok === false && a.d.project.status === 'libre' && /Falta el formulario/.test(a.d.summary), `debía detenerse por pasos, sin corregirse ni revisarse: ${JSON.stringify({ ...a.run, gates: a.run.gates.length })}`);
+    must((await P.db.query<any>('SELECT stop, size FROM job_runs WHERE slug = $1', ['pasos-tope']))[0].stop === 'pasos' && !(a.run.denied ?? []).length, 'queda en el registro y el límite no ensucia la lista de negados');
+    // 2) Seguir: misma sesión, mismo tamaño, sin volver a preguntarle al selector; otro cupo.
+    const callsBefore = prov.calls, b = await wait4(w, () => w.resume('pasos-tope', 'http://localhost/formulario'));
+    const argv2: string[] = last('argv-pasos-tope.txt'), env2 = last('env-pasos-tope.txt');
+    must(/Encargo iniciado/.test(b.text) && prov.calls === callsBefore && argv2[argv2.indexOf('--resume') + 1] === 's-pasos-tope' && /Continuación autorizada por Javier/.test(argv2[1]) && /Página de prueba del límite de pasos/.test(argv2[1]) && env2.TALLER_PASOS === '8', `seguir retoma la sesión con su encargo original: ${argv2[1].slice(0, 120)}`);
+    must(b.run.stop === 'verificado' && b.run.pattern.size === 0 && b.run.pattern.by === 'selector' && /NO se inició nada/.test(w.resume('pasos-tope', '')) && /No existe un proyecto/.test(w.resume('no-existe', '')), `tras seguir cierra normal, y solo se sigue lo que paró por pasos: ${b.run.stop}`);
+    // 3) Si tras el límite sigue pidiendo herramientas, el servidor corta la pasada.
+    P.decisions.useProviders(sized(0)); const w3 = mk(P.decisions);
+    writeFileSync(join(fakeDir, 'plan-pasos-terco.json'), JSON.stringify([{ write: site, uses: 8 + 13, hang: true }]));
+    const c = await wait4(w3, () => w3.start('pasos-terco', 'Página de prueba del límite de pasos', 'http://localhost/formulario', true));
+    must(c.run.stop === 'pasos' && /el servidor cortó la pasada/.test(c.d.summary) && a.run.steps === 8 && /CUPO DE PASOS: .* como máximo 8 veces/.test(sys1) && /cupo NUEVO de pasos/.test(argv2[1]), `debía cortarse: ${c.run.stop} · ${c.d.summary.slice(0, 80)}`);
+    // 4) Normal = 25, exigente = 60; ADK conserva subagentes y tiene su propio límite; sin ganchos no hay límite que imponer.
+    P.decisions.useProviders(sized(2)); const w4 = mk(P.decisions);
+    writeFileSync(join(fakeDir, 'plan-pasos-grande.json'), JSON.stringify([{ write: site }])); await wait4(w4, () => w4.start('pasos-grande', 'Aplicación de prueba del límite', 'http://localhost/formulario', true));
+    writeFileSync(join(fakeDir, 'plan-pasos-adk.json'), JSON.stringify([{ write: site }])); await wait4(w4, () => w4.start('pasos-adk', 'Agente de prueba del límite', 'http://localhost/formulario', true, undefined, undefined, { kind: 'adk' }));
+    const argvA: string[] = last('argv-pasos-adk.txt');
+    must(last('env-pasos-grande.txt').TALLER_PASOS === '60' && w4.stepLimit({ sel: { size: 1 } as any }) === 25 && last('env-pasos-adk.txt').TALLER_PASOS === '400' && /Agent,Task/.test(argvA[argvA.indexOf('--allowedTools') + 1]) && !argvA.includes('--disallowedTools') && last('env-pasos-adk.txt').TALLER_QUEDAN_AGENTES === '3', 'exigente 60, normal 25, ADK 400 con sus subagentes');
+    const wOff = mk(undefined, Object.assign(Object.create(Object.getPrototypeOf(wcfg)), wcfg, { tallerHooks: false }));
+    writeFileSync(join(fakeDir, 'plan-pasos-sin-ganchos.json'), JSON.stringify([{ write: site }])); await wait4(wOff, () => wOff.start('pasos-sin-ganchos', 'Página de prueba sin ganchos', 'http://localhost/formulario', true));
+    must(last('env-pasos-sin-ganchos.txt').TALLER_PASOS === undefined, 'sin ganchos no se anuncia un límite que nadie impone');
+    // 5) Cómo se entera Javier: voz, Telegram y panel.
+    const { doneText, TG_CONFIRM, pendingNote } = await import('../telegram/telegram-chat.service'); const { STOP_TEXT } = await import('../workshop/gates');
+    const tgText = doneText({ ...a.d, project: { ...a.d.project, run: a.run } }, 'https://ejemplo.test');
+    must(/se DETUVO/.test(tgText) && /límite de 8 pasos/.test(tgText) && /¿Sigo\?/.test(tgText) && !/verificado/.test(tgText) && TG_CONFIRM.programar({ seguir: true, proyecto: 'x' }).key === 'programar-seguir' && TG_CONFIRM.programar({ proyecto: 'x' }).key === 'programar' && /seguir: true/.test(pendingNote('programar-seguir')) && /límite de pasos/.test(STOP_TEXT.pasos), `el aviso de Telegram pregunta si sigue: ${tgText}`);
+    const gw = readFileSync(resolve(__dirname, '../../src/session/session.gateway.ts'), 'utf8'), tools = readFileSync(resolve(__dirname, '../../src/tools/tools.service.ts'), 'utf8'), tgs = readFileSync(resolve(__dirname, '../../src/telegram/telegram-chat.service.ts'), 'utf8');
+    must(/r\.stop === 'pasos'/.test(gw) && /seguir: true\. No sigas por tu cuenta/.test(gw) && /if \(args\.seguir === true\) return workshop\.resume\(/.test(tools) && /key: 'programar-seguir', turn: this\.turn/.test(tgs) && /pasos: 'Se detuvo: llegó al límite de pasos/.test(readFileSync(resolve(__dirname, '../../public/js/dueno.js'), 'utf8')), 'el aviso hablado pregunta, programar sabe seguir y el panel lo nombra');
+    P.decisions.useProviders(fake('deepseek', { answers: { nivel: { value: 0, confidence: null } } }));
+    return 'gancho real: 2 pasos corren y el tercero se niega; encargo pequeño detenido en 8 pasos, seguido en la misma sesión; terco cortado; 8 / 25 / 60 y ADK 400';
   });
 
   await check('Taller: la auditoría usa tres lectores de solo lectura en paralelo y no cambia nada', async () => {

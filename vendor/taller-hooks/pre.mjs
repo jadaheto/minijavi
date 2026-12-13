@@ -26,6 +26,16 @@ export function overCap(tool, used, left) {
   return kind === 'agentes' ? 'Ya se usaron los subagentes permitidos en este encargo. Sigue tú mismo con lo que falta, sin repartirlo, y dilo en el informe.'
     : 'Ya se hicieron las consultas a la web permitidas en este encargo. Sigue con lo que ya sabes y con lo que hay en el proyecto, y di en el informe qué dato te faltó.';
 }
+/**
+ * Límite de pasos de la pasada (etapa B2). Un paso = una herramienta que se deja correr. `done` = pasos ya dados;
+ * `limit` = los permitidos ('' o 0 = sin límite). Al llegar, no corre nada más: el modelo debe cerrar con su informe.
+ */
+export function overSteps(done, limit) {
+  if (limit === '' || limit === undefined || !Number.isFinite(Number(limit)) || Number(limit) <= 0) return '';
+  if (done < Number(limit)) return '';
+  return `Llegaste al límite de ${Number(limit)} pasos de este encargo. NO uses más herramientas: termina AHORA con tu informe en texto (qué alcanzaste a hacer, qué falta y qué harías después). Javier decide si se sigue.`;
+}
+const stepsSoFar = () => { const f = process.env.TALLER_HOOK_LOG; if (!f) return 0; try { return readFileSync(f, 'utf8').split('\n').filter((l) => l.includes(`"k":"paso"`)).length; } catch { return 0; } };
 const usedSoFar = (kind) => { const f = process.env.TALLER_HOOK_LOG; if (!f) return 0; try { return readFileSync(f, 'utf8').split('\n').filter((l) => l.includes(`"k":"uso"`) && l.includes(`"why":"${kind}"`)).length; } catch { return 0; } };
 
 /** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpetas que el taller puede LEER fuera del proyecto (librerías y guías), separadas como en PATH. */
@@ -61,8 +71,14 @@ const main = () => {
   let ev; try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); } // sin evento legible no se bloquea nada (lo cubren las comprobaciones del final)
   const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || [resolve(here, '..', '..', 'public', 'vendor'), resolve(here, '..', 'taller-guias')].join(delimiter));
   const kind = SPEND[ev.tool_name];
-  if (!why && kind) { why = overCap(ev.tool_name, usedSoFar(kind), kind === 'agentes' ? process.env.TALLER_QUEDAN_AGENTES : process.env.TALLER_QUEDAN_WEB); if (why) { note('tope', ev.tool_name, why); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2); } note('uso', ev.tool_name, kind); }
-  if (!why) process.exit(0);
+  if (!why && kind) { why = overCap(ev.tool_name, usedSoFar(kind), kind === 'agentes' ? process.env.TALLER_QUEDAN_AGENTES : process.env.TALLER_QUEDAN_WEB); if (why) { note('tope', ev.tool_name, why); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2); } if (!overSteps(stepsSoFar(), process.env.TALLER_PASOS)) note('uso', ev.tool_name, kind); }
+  if (!why) {
+    // Lo que sí va a correr cuenta como un paso; lo bloqueado arriba no gasta.
+    const over = overSteps(stepsSoFar(), process.env.TALLER_PASOS);
+    if (over) { note('limite', ev.tool_name, over); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${over}\n`); process.exit(2); }
+    if (process.env.TALLER_PASOS) note('paso', ev.tool_name, '');
+    process.exit(0);
+  }
   note('bloqueo', ev.tool_name, why);
   process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2);
 };

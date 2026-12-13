@@ -242,6 +242,10 @@ export class ConfigService {
   readonly tallerHooks: boolean;
   /** Selector de patron del taller (etapa B): 0 = todo encargo va como agente unico sin preguntar. */
   readonly tallerSelector: boolean;
+  /** Límite de pasos (herramientas usadas) por pasada según el tamaño del encargo: pequeño, normal, exigente. 0 = sin límite. */
+  readonly tallerSteps: number[];
+  /** Límite de pasos de los encargos de agentes ADK (trabajan con subagentes y sus pasos también cuentan). 0 = sin límite. */
+  readonly tallerStepsAdk: number;
   /** Días que se conserva el prompt exacto de cada pasada del taller (0 = no se guarda). */
   readonly tallerPromptDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
@@ -508,6 +512,9 @@ export class ConfigService {
     this.tallerMaxWeb = Math.min(200, int('TALLER_MAX_WEB', 15, -1));
     this.tallerHooks = (process.env.TALLER_GANCHOS ?? '1').trim() !== '0';
     this.tallerSelector = (process.env.TALLER_SELECTOR ?? '1').trim() !== '0';
+    { const raw = str('TALLER_PASOS', '8,25,60').split(',').map((x) => Math.max(0, Math.min(2000, Math.round(Number(x.trim()))))).filter((n) => Number.isFinite(n));
+      this.tallerSteps = raw.length === 1 ? [raw[0], raw[0], raw[0]] : raw.length >= 3 ? raw.slice(0, 3) : [8, 25, 60]; }
+    this.tallerStepsAdk = int('TALLER_PASOS_ADK', 400, 0);
     this.tallerPromptDays = Math.min(365, int('TALLER_PROMPT_DIAS', 30, 0));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');

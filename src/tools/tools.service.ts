@@ -1504,6 +1504,7 @@ export class ToolsService {
             encargo: { type: 'string', description: 'Qué debe hacer, con TODOS los detalles que dio Javier (producto, público, textos, colores, qué acción debe hacer el visitante). Claude Code no oye la conversación: solo lee esto.' },
             nuevo: { type: 'boolean', description: 'true si es un proyecto nuevo; false u omitido si continúa uno existente.' },
             directo: { type: 'boolean', description: 'Solo para un proyecto NUEVO: true si Javier pidió expresamente hacerlo de una vez, sin ver propuestas antes, o si el encargo no tiene nada que se vea (un script, un cálculo, una automatización). Si no, omítelo: primero van los bocetos.' },
+            seguir: { type: 'boolean', description: 'true SOLO para continuar un encargo que se detuvo por el límite de pasos, cuando Javier diga que siga: retoma donde quedó, con el mismo modelo. En ese caso basta el proyecto; en encargo escribe «seguir».' },
             patron: { type: 'string', enum: PATTERN_KEYS, description: `SOLO si Javier pide expresamente una forma de trabajo para este encargo (${PATTERN_KEYS.map((k) => PATTERNS[k].label.toLowerCase()).join(', ')}). Si no la nombra, omítelo: la elige el sistema, que empieza siempre por la más simple.` },
             modelo: { type: 'string', enum: [...MODELS.map((m) => m.key), 'auto'], description: `Modelo de Claude Code que eligió Javier: ${MODELS.map((m) => `${m.key} = ${m.label}`).join(', ')}. "auto" = que el sistema elija según el encargo (si Javier dice "elige tú" o "el que convenga"). Omítelo para usar el de por defecto (${workshop.defaultModel.label}).` },
           },
@@ -1511,7 +1512,8 @@ export class ToolsService {
         },
         run: async (args: Record<string, unknown>, ctx: ToolContext) => {
           const existing = workshop.find(String(args.proyecto ?? ''));
-          if (workshop.busy()) return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), '', false); // ocupado: lo dice sin gastar una decision
+          if (workshop.busy()) return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? 'seguir el encargo'), '', false); // ocupado: lo dice sin gastar una decision
+          if (args.seguir === true) return workshop.resume(String(args.proyecto ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`);
           // Proyecto nuevo: antes de construir, Javier elige entre tres propuestas (asi lo pidio el 2026-11-19, tras un
           // juego que se construyo de una vez). Se impone aqui y no solo en el prompt; `directo` es la salida cuando el lo pide.
           if (!existing && args.directo !== true)
