@@ -107,11 +107,38 @@ function lint(dir: string, r: DesignRunner): Promise<Finding[] | null> {
 }
 
 /** La comprobacion completa. Nunca lanza. */
-export async function runDesign(dir: string, r: DesignRunner): Promise<DesignResult> {
+/**
+ * El comprobador acepta comentarios que SILENCIAN sus observaciones («Hallmark · waive…», «answered», «dismissed»). En modo
+ * estricto eso sería cumplir la meta sin arreglar nada: cada comentario de esos cuenta como una observación más.
+ */
+export function silencers(dir: string): string[] {
+  const out: string[] = [], re = /\/\*[^*]*Hallmark[^*]*·\s*(waive|answered|dismissed)\b/gi;
+  const walk = (d: string, rel: string, depth: number) => {
+    if (depth > 6 || out.length > 20) return;
+    let names: string[] = []; try { names = readdirSync(d); } catch { return; }
+    for (const n of names) {
+      const p = join(d, n), r = `${rel}${n}`; let st; try { st = lstatSync(p); } catch { continue; }
+      if (st.isSymbolicLink() || SKIP.test(r)) continue;
+      if (st.isDirectory()) walk(p, `${r}/`, depth + 1);
+      else if (st.isFile() && /\.(css|html?|js)$/i.test(n) && st.size < 2_000_000) { let t = ''; try { t = readFileSync(p, 'utf8'); } catch { continue; } for (const _m of t.matchAll(re)) out.push(`${r} comentario que silencia al comprobador de diseño: quítalo y corrige lo que señalaba`); }
+    }
+  };
+  walk(join(dir, 'sitio'), 'sitio/', 0);
+  return out;
+}
+/** Reglas del comprobador que NUNCA cuentan, ni en modo estricto: el sello de sus autores en el CSS. */
+const STRICT_SKIP = new Set(['20']);
+/**
+ * `strict` (meta «diseño» del evaluador-optimizador): cuentan TODOS los hallazgos del comprobador (fallos, reflejos y
+ * avisos), no solo las reglas que hacen fallar la comprobación normal. Sus textos vienen en inglés, tal como los escribe.
+ */
+export async function runDesign(dir: string, r: DesignRunner, strict = false): Promise<DesignResult> {
   const t0 = Date.now(), rulesNow = blockingRules(), found = await lint(dir, r);
-  const fromLint = (found ?? []).filter((f) => f.grade === 'FAIL' && f.gate in rulesNow && !SKIP.test(f.file.startsWith('sitio/') ? f.file : `sitio/${f.file}`))
-    .map((f) => `${f.file}:${f.line} ${rulesNow[f.gate]} → ${f.evidence}`);
-  const findings = [...new Set([...ownChecks(dir), ...fromLint])];
+  const inSite = (f: Finding) => !SKIP.test(f.file.startsWith('sitio/') ? f.file : `sitio/${f.file}`);
+  const fromLint = strict
+    ? (found ?? []).filter((f) => ['FAIL', 'REFLEX', 'WARN'].includes(f.grade) && !STRICT_SKIP.has(f.gate) && inSite(f)).map((f) => `${f.file}:${f.line} ${rulesNow[f.gate] ?? `regla ${f.gate}`} → ${f.evidence}${f.fix ? ` (sugerencia: ${f.fix})` : ''}`)
+    : (found ?? []).filter((f) => f.grade === 'FAIL' && f.gate in rulesNow && inSite(f)).map((f) => `${f.file}:${f.line} ${rulesNow[f.gate]} → ${f.evidence}`);
+  const findings = strict ? [...new Set([...ownChecks(dir), ...fromLint]), ...silencers(dir)] : [...new Set([...ownChecks(dir), ...fromLint])];
   const head = found === null ? 'El comprobador automático no se pudo ejecutar; solo se revisó lo básico (alt, lang, viewport, scripts externos). ' : '';
   const shown = findings.slice(0, MAX_ITEMS).map((f) => `- ${f}`).join('\n');
   return { ok: findings.length === 0, linted: found !== null, findings, seconds: Math.round((Date.now() - t0) / 1000),

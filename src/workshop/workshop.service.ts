@@ -1,6 +1,6 @@
 import { emitNotice } from '../notices/bus';
-import { designRules } from './design-check';
-import { DEFAULT_GOAL, Goal, goalNote, GoalRound, GOALS, Measure, nextRound, reviewMeasure, roundPrompt, roundsText } from './goals';
+import { designRules, runDesign } from './design-check';
+import { DEFAULT_GOAL, designMeasure, Goal, goalNote, GoalRound, GOALS, Measure, nextRound, reviewMeasure, roundPrompt, roundsText, siteWeight, weightMeasure } from './goals';
 import { BRANCH_PARALLEL, BRANCH_SLUG, branchNote, branchPrompt, branchSlug, copyTree } from './branches';
 import { AUDIT_FILE, auditFile, ORCHESTRA, Part, partFile, partGate, PARTS_INDEX, partsIndex, pipeByKey, Pipeline, pipelineFor, PIPELINES, PipeStep, PLAN_FILE, planChanges, readParts, setPartsMax, workerPrompt } from './pipelines';
 import { defaultSelection, fromAnswers, Pattern, PATTERN_QUESTIONS, patternKey, PATTERNS, preselect, Selection } from './selector';
@@ -785,6 +785,14 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (!review || review.error || !review.verdict) return { why: `el revisor no entregó una opinión válida${review?.error ? ` (${review.error.slice(0, 120)})` : ''}`, review };
       return { m: reviewMeasure(review), review };
     }
+    const dir = this.dir(job.run.project.slug);
+    if (!existsSync(join(dir, 'sitio', 'index.html'))) return { why: 'este proyecto no tiene un sitio que medir' };
+    if (goal.kind === 'diseno') {
+      const r = await runDesign(dir, { user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: 60, onProc: (p) => { if (p) this.tracker(job)(p, true); } }, true);
+      if (!r.linted) return { why: 'el comprobador de diseño no se pudo ejecutar' };
+      return { m: designMeasure(goal, r.findings) };
+    }
+    if (goal.kind === 'peso') { const sw = siteWeight(join(dir, 'sitio')); return sw ? { m: weightMeasure(goal, sw) } : { why: 'no se pudo medir el peso del sitio' }; }
     return { why: 'meta desconocida' };
   }
 
@@ -1268,7 +1276,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.goal && run.rounds ? { goal: { kind: run.goal.kind, label: GOALS[run.goal.kind].label, target: run.goal.target, met: !!run.rounds.at(-1)?.ok, max: this.cfg.tallerRounds, rounds: run.rounds, text: run.rounds.length ? roundsText(run.goal, run.rounds) : '' } } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.goal && run.rounds ? { goal: { kind: run.goal.kind, label: GOALS[run.goal.kind].label(run.goal), target: run.goal.target, met: !!run.rounds.at(-1)?.ok, max: this.cfg.tallerRounds, rounds: run.rounds, text: run.rounds.length ? roundsText(run.goal, run.rounds) : '' } } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
     void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps, pipe, goal, rounds, goal_met) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)',

@@ -134,7 +134,8 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
   el proyecto no cambia. Cada versión gasta como un encargo entero.
 - "…hazlo con orquestador": para encargos de averiguar varias cosas y luego hacer algo con eso. Reparte la investigación
   en partes que corren a la vez (nadie programa ahí) y una sola tanda integra. Solo corre si lo pides.
-- "…y mejóralo hasta que el revisor lo apruebe": el taller trabaja por rondas (máximo 3), mide tras cada una y al final
+- "…y mejóralo hasta que el revisor lo apruebe" (o "hasta que no queden observaciones de diseño", o "hasta que pese
+  menos de 200 KB"): el taller trabaja por rondas (máximo 3), mide tras cada una y al final
   dice si la meta se cumplió y cómo fue bajando ("2 → 1 → 0 puntos sin aprobar"). Solo corre si lo pides.
 - "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
   (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).

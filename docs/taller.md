@@ -221,6 +221,8 @@ Solo corre si lo pides (decir "hasta que…" cuenta): el selector lo anota como 
 | Meta | Quién mide | Cuándo se cumple | Cómo se cuenta |
 |---|---|---|---|
 | `revisor` (la que va si no dices otra) | El revisor independiente: otro Claude Code que no vio el trabajo, solo lee el resultado | Recomienda aprobar | Puntos sin aprobar (correcto, seguro, completo): 2 → 1 → 0 |
+| `diseno` ("hasta que no queden observaciones de diseño") | El comprobador de diseño en **modo estricto** | Quedan cero observaciones (o las que digas: "máximo 3") | Observaciones: 5 → 0 |
+| `peso` ("que pese menos de 200 KB") | El servidor suma los archivos de `sitio/` | Pesa los KB que digas o menos (300 si no dices) | KB: 392 → 1 |
 
 - **Solo aquí el revisor bloquea.** En cualquier otro encargo sigue informando sin provocar otra pasada.
 - Si no se llega a la meta, **queda el último resultado** y se dice cuánto faltó ("3 → 2 → 1 punto sin aprobar"). No se
@@ -228,11 +230,21 @@ Solo corre si lo pides (decir "hasta que…" cuenta): el selector lo anota como 
 - Si el revisor no entrega una opinión válida, la meta no se puede medir: el encargo cierra como quedó y se dice.
 - Lo que escribe el revisor llega a la ronda siguiente **como dato**, delimitado; no cambia el encargo.
 - Cada ronda gasta como una pasada más, y con esta meta además una revisión por ronda.
-- No aplica a agentes ADK. Más metas (diseño estricto, peso del sitio) llegan en la entrega E2.
+- **Diseño estricto** cuenta todo lo que reporta el comprobador (fallos, reflejos y avisos de acabado), no solo las 22
+  reglas que hacen fallar la revisión normal. Nunca cuenta el "sello" de sus autores. Sus textos llegan en inglés, tal
+  como los escribe. Un comentario que le pida al comprobador callar una observación **cuenta como una observación más**:
+  silenciarlo no cumple la meta. Sigue sin ver el sitio (no hay navegador).
+- **Peso**: los enlaces simbólicos no cuentan; a la ronda siguiente se le dice qué archivos pesan más.
+- Con las metas `diseno` y `peso`, el revisor independiente opina **una sola vez, al final**, y solo informa.
+- Si el proyecto no tiene sitio, estas dos metas no se pueden medir: el encargo cierra como quedó y lo dice.
+- No aplica a agentes ADK.
 
 Medido el 2026-12-13 con Haiku (página de un taller de bicicletas con formulario): ronda 1 → el revisor no aprobó
 (1 punto) → ronda 2 → aprobó. Verificado en 201 s, con dos revisiones (32 y 46 s). El revisor aprobó dejando
 observaciones menores escritas: aprobar no significa que no tenga nada que decir.
+
+Meta de diseño, mismo día y modelo (página de una floristería): 5 observaciones → 0 en dos rondas, verificado en 92 s; se
+comprobó a mano que no usó comentarios para silenciar al comprobador.
 
 ## Límite de pasos
 

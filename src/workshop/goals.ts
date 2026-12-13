@@ -1,25 +1,36 @@
+import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 /**
  * Evaluador-optimizador (etapa E): un encargo con una META que el servidor puede comprobar. Tras cada ronda de trabajo (que
  * debe pasar las comprobaciones de siempre) se MIDE la meta; si no se cumple, la medida literal vuelve como encargo de la
  * ronda siguiente. Se detiene al cumplirla, al llegar al tope de rondas o cuando una ronda no mejora la medida.
  * En todas las metas, MENOS es mejor (problemas pendientes, KB): así «mejoró» significa lo mismo para todas.
  */
-export type GoalKind = 'revisor';
+export type GoalKind = 'revisor' | 'diseno' | 'peso';
 export interface Goal { kind: GoalKind; target: number }
 export interface Measure { ok: boolean; value: number; text: string }
 export interface GoalRound { n: number; value: number; ok: boolean }
-export const GOALS: Record<GoalKind, { label: string; unit: (n: number) => string; describe: (g: Goal) => string }> = {
-  revisor: { label: 'que el revisor independiente lo apruebe', unit: (n) => (n === 1 ? 'punto sin aprobar' : 'puntos sin aprobar'),
+export const GOALS: Record<GoalKind, { label: (g: Goal) => string; unit: (n: number) => string; describe: (g: Goal) => string }> = {
+  revisor: { label: () => 'que el revisor independiente lo apruebe', unit: (n) => (n === 1 ? 'punto sin aprobar' : 'puntos sin aprobar'),
     describe: () => 'un revisor independiente (otra persona, que no ve tu conversación y solo lee el resultado) debe recomendar APROBAR: que haga lo que se pidió, que sea seguro y que esté completo' },
+  diseno: { label: (g) => (g.target ? `que queden como mucho ${g.target} observaciones de diseño` : 'que no quede ninguna observación de diseño'), unit: (n) => (n === 1 ? 'observación de diseño' : 'observaciones de diseño'),
+    describe: (g) => `el comprobador automático de diseño, en modo ESTRICTO (cuenta también avisos y detalles de acabado, no solo lo que hace fallar la revisión normal), debe dejar ${g.target ? `como mucho ${g.target} observaciones` : 'cero observaciones'} sobre el sitio` },
+  peso: { label: (g) => `que el sitio pese ${g.target} KB o menos`, unit: () => 'KB',
+    describe: (g) => `todos los archivos de la carpeta sitio/ juntos deben pesar ${g.target} KB o menos (sin quitar contenido que se pidió: optimiza imágenes, quita lo que no se usa)` },
 };
 export const GOAL_KEYS = Object.keys(GOALS) as GoalKind[];
-const ALIASES: [RegExp, GoalKind][] = [[/^(revisor|revision|revisión|que lo apruebe el revisor|aprobado)$/, 'revisor']];
-/** La meta que pidió Javier (o la de por defecto si pidió el patrón sin decir cuál). Algo que no se reconoce = sin meta. */
-export function parseGoal(meta: unknown, _tope?: unknown): Goal | undefined {
+const ALIASES: [RegExp, GoalKind][] = [[/^(revisor|revision|revisión|que lo apruebe el revisor|aprobado)$/, 'revisor'], [/^(diseno|diseño|diseno estricto|diseño estricto)$/, 'diseno'], [/^(peso|tamano|tamaño|kb)$/, 'peso']];
+export const WEIGHT_DEFAULT_KB = 300;
+/** La meta que pidió Javier. Algo que no se reconoce = sin meta. `tope` = el número de la meta (observaciones o KB). */
+export function parseGoal(meta: unknown, tope?: unknown): Goal | undefined {
   const t = String(meta ?? '').trim().toLowerCase();
   if (!t) return undefined;
   const kind = ALIASES.find(([re]) => re.test(t))?.[1];
-  return kind ? { kind, target: 0 } : undefined;
+  if (!kind) return undefined;
+  const n = Number(tope), has = tope !== undefined && tope !== null && tope !== '' && Number.isFinite(n);
+  if (kind === 'diseno') return { kind, target: has ? Math.max(0, Math.min(50, Math.round(n))) : 0 };
+  if (kind === 'peso') return { kind, target: has ? Math.max(20, Math.min(20_000, Math.round(n))) : WEIGHT_DEFAULT_KB };
+  return { kind, target: 0 };
 }
 export const DEFAULT_GOAL: Goal = { kind: 'revisor', target: 0 };
 /** Lo que mide la meta «revisor»: cuántos de sus tres puntos no aprueba (un rechazo sin puntos marcados cuenta como uno). */
@@ -51,4 +62,25 @@ Corrige exactamente lo que señala, sin rehacer lo que ya estaba bien ni cambiar
 }
 export function roundsText(g: Goal, rounds: GoalRound[]): string {
   return `${rounds.map((r) => r.value).join(' → ')} ${GOALS[g.kind].unit(rounds.at(-1)?.value ?? 0)}`;
+}
+
+/** Meta «diseño»: cuántas observaciones deja el comprobador en modo estricto. */
+export function designMeasure(g: Goal, findings: string[]): Measure {
+  return { ok: findings.length <= g.target, value: findings.length, text: findings.slice(0, 30).map((f) => `- ${f}`).join('\n') + (findings.length > 30 ? `\n(y ${findings.length - 30} más)` : '') };
+}
+/** Meta «peso»: lo que pesan juntos los archivos de sitio/ (KB, hacia arriba) y cuáles pesan más. Los enlaces no cuentan. */
+export function siteWeight(siteDir: string): { kb: number; files: { file: string; kb: number }[] } | undefined {
+  if (!existsSync(join(siteDir, 'index.html'))) return undefined;
+  const files: { file: string; bytes: number }[] = [];
+  const walk = (d: string, rel: string, depth: number) => {
+    if (depth > 8 || files.length > 4000) return;
+    let names: string[] = []; try { names = readdirSync(d); } catch { return; }
+    for (const n of names) { const p = join(d, n); let st; try { st = lstatSync(p); } catch { continue; } if (st.isSymbolicLink()) continue; if (st.isDirectory()) walk(p, `${rel}${n}/`, depth + 1); else if (st.isFile()) files.push({ file: `${rel}${n}`, bytes: st.size }); }
+  };
+  walk(siteDir, 'sitio/', 0);
+  const total = files.reduce((a, f) => a + f.bytes, 0);
+  return { kb: Math.ceil(total / 1024), files: files.sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((f) => ({ file: f.file, kb: Math.round((f.bytes / 1024) * 10) / 10 })) };
+}
+export function weightMeasure(g: Goal, w: { kb: number; files: { file: string; kb: number }[] }): Measure {
+  return { ok: w.kb <= g.target, value: w.kb, text: `El sitio pesa ${w.kb} KB y la meta es ${g.target} KB. Los archivos que más pesan:\n${w.files.map((f) => `- ${f.file}: ${f.kb} KB`).join('\n')}` };
 }
