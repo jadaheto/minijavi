@@ -4,7 +4,7 @@
 // mensaje dice qué corregir. No es una barrera de seguridad completa (un programa puede abrir la red por su cuenta):
 // es una regla que enseña. El aislamiento de verdad es el usuario `taller` y el entorno sin claves.
 import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TAG = '[taller]';
@@ -28,7 +28,7 @@ export function overCap(tool, used, left) {
 }
 const usedSoFar = (kind) => { const f = process.env.TALLER_HOOK_LOG; if (!f) return 0; try { return readFileSync(f, 'utf8').split('\n').filter((l) => l.includes(`"k":"uso"`) && l.includes(`"why":"${kind}"`)).length; } catch { return 0; } };
 
-/** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpeta de librerías que el taller puede leer. */
+/** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpetas que el taller puede LEER fuera del proyecto (librerías y guías), separadas como en PATH. */
 export function judge(ev, libs = '') {
   const tool = String(ev?.tool_name ?? ''), input = ev?.tool_input ?? {}, cwd = real(String(ev?.cwd || process.cwd()));
   const text = JSON.stringify(input);
@@ -38,11 +38,11 @@ export function judge(ev, libs = '') {
   for (const raw of paths) {
     const p = real(isAbsolute(raw) ? raw : resolve(cwd, raw));
     const reading = tool === 'Read' || tool === 'Glob' || tool === 'Grep';
-    if (inside(cwd, p) || (reading && libs && inside(real(libs), p))) {
+    if (inside(cwd, p) || (reading && String(libs).split(delimiter).some((l) => l && inside(real(l), p)))) {
       if (!reading && /(^|\/)\.claude(\/|$)/.test(p.slice(cwd.length))) return 'La carpeta .claude del proyecto no se modifica: los ajustes de Claude Code los pone el servidor.';
       continue;
     }
-    return `La ruta ${raw} está fuera de la carpeta del proyecto. Trabaja solo dentro de ${cwd}; ${reading ? 'lo único que puedes leer fuera son las librerías del taller' : 'no escribas fuera'}.`;
+    return `La ruta ${raw} está fuera de la carpeta del proyecto. Trabaja solo dentro de ${cwd}; ${reading ? 'lo único que puedes leer fuera son las guías y las librerías del taller' : 'no escribas fuera'}.`;
   }
   if (tool === 'Bash') {
     const cmd = String(input.command ?? ''), words = cmd.split(/[\s;|&()`'"<>$={}]+/).filter(Boolean).map((w) => w.split('/').pop());
@@ -59,7 +59,7 @@ export function judge(ev, libs = '') {
 
 const main = () => {
   let ev; try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); } // sin evento legible no se bloquea nada (lo cubren las comprobaciones del final)
-  const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || resolve(here, '..', '..', 'public', 'vendor'));
+  const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || [resolve(here, '..', '..', 'public', 'vendor'), resolve(here, '..', 'taller-guias')].join(delimiter));
   const kind = SPEND[ev.tool_name];
   if (!why && kind) { why = overCap(ev.tool_name, usedSoFar(kind), kind === 'agentes' ? process.env.TALLER_QUEDAN_AGENTES : process.env.TALLER_QUEDAN_WEB); if (why) { note('tope', ev.tool_name, why); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2); } note('uso', ev.tool_name, kind); }
   if (!why) process.exit(0);

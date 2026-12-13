@@ -16,7 +16,7 @@ import { SiteCheck } from './site-check';
 import { runReview } from './reviewer';
 import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
-import { hookArgs, hookMode, HOOKS_DIR, openHookLog, readHookLog } from './hooks';
+import { GUIDES_DIR, hookArgs, hookMode, HOOKS_DIR, LIBS_DIR, openHookLog, readHookLog } from './hooks';
 import { blockedReason, detectGates, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
 
 export interface Project {
@@ -120,6 +120,25 @@ export function slugify(name: string): string {
   return name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 }
 
+/**
+ * Instrucciones BASE del taller (contexto corto, etapa A4): lo que vale para todo encargo, en pocas líneas, y un índice de
+ * guías que Claude Code lee solo cuando el encargo las necesita. Las guías viven en `vendor/taller-guias`.
+ */
+export const RULES_SHORT = (slug: string, formUrl: string, guides = GUIDES_DIR, libs = LIBS_DIR) => `
+Trabajas para Javier Hermosilla, que te da los encargos hablando con su avatar de voz; no puede ver tu pantalla ni contestarte mientras trabajas.
+- Trabaja SOLO dentro de la carpeta actual (el proyecto "${slug}"). Fuera de ella solo puedes LEER las guías (${guides}) y las librerías del taller (${libs}).
+- Memoria: si existe ESTADO.md en la raíz, léelo ANTES de empezar; actualízalo SIEMPRE antes de terminar (máximo 40 líneas: qué es y para quién, decisiones y su motivo, estructura, cómo probarlo, pendientes). A veces empezarás sin recordar la conversación anterior y ese archivo será lo único que tengas.
+- Guías: lee la que aplique ANTES de empezar esa parte, y ninguna que no aplique.
+  · ${guides}/sitio.md — si el resultado se ve en un navegador (landing, página, juego, app web). Se publica lo que dejes en "sitio/".
+  · ${guides}/diseno.md — antes de escribir HTML o CSS.
+  · ${guides}/pruebas.md — si el encargo tiene lógica que se pueda probar.
+- Datos de este proyecto para formularios: proyecto "${slug}", dirección ${formUrl}.
+- Hazlo tú mismo. Usa subagentes (Agent) solo si hay partes grandes e independientes; hay un cupo y al final integras y verificas tú.
+- No inventes datos de Javier, precios ni testimonios: si faltan, deja textos claramente marcados para completar y dilo en el informe.
+- Si falta una decisión, toma la opción más razonable y dilo. Si de verdad no puedes seguir, termina el informe con una última línea "BLOQUEADO: motivo".
+- Comprueba antes de terminar: abre lo que escribiste y ejecuta lo que se pueda ejecutar. Al cerrar, el servidor corre sus propias comprobaciones y a Javier se le dice ese resultado, no lo que tú afirmes; si algo falla recibes la salida para otra pasada. Si el servidor te niega una acción, sigue sin ella y dilo en el informe.
+- Termina con un informe BREVE en español, en texto plano sin markdown (se leerá en voz alta): qué hiciste y qué quedó pendiente. Cierra con "Comprobado:" (qué verificaste y cómo) y "Sin comprobar:" (lo que no pudiste verificar).`;
+
 const RULES = (slug: string, formUrl: string) => `
 Trabajas para Javier Hermosilla, que te da los encargos hablando con su avatar de voz; no puede ver tu pantalla ni contestarte mientras trabajas.
 - Trabaja SOLO dentro de la carpeta actual (el proyecto "${slug}"). No leas ni toques nada fuera de ella.
@@ -175,7 +194,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     for (const r of await this.db.query<{ data: string }>('SELECT data FROM projects ORDER BY updated_at')) try { this.projects.push(JSON.parse(r.data)); } catch { /* registro dañado */ }
     for (const p of this.projects) if (p.status === 'trabajando') { p.status = 'error'; p.lastSummary = 'El servidor se reinició mientras trabajaba; el encargo quedó a medias y no se reanudó solo.'; p.unseen = true; this.save(p); }
     void this.purgePrompts(); setInterval(() => void this.purgePrompts(), 12 * 3600_000).unref();
-    this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}; ganchos ${hookMode(this.cfg.tallerHooks)}`);
+    this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}; ganchos ${hookMode(this.cfg.tallerHooks)}; instrucciones en modo ${this.cfg.tallerContext}`);
   }
 
   /**
@@ -367,7 +386,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
       // Con el respaldo no hay busqueda web: es una herramienta del servidor de Anthropic.
       '--allowedTools', `Bash,Read,Edit,Write,Glob,Grep,WebFetch,${run.backup ? '' : 'WebSearch,'}TodoWrite,Agent,Task`, '--max-turns', String(this.cfg.tallerMaxTurns),
-      '--append-system-prompt', RULES(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
+      '--append-system-prompt', this.cfg.tallerContext === 'corto'
+        ? RULES_SHORT(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '')
+        : RULES(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
     args.push(...hookArgs(this.cfg.tallerHooks));
     if (project.sessionId) args.push('--resume', project.sessionId);
     if (model.id && !run.backup) args.push('--model', model.id);

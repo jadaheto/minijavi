@@ -97,11 +97,29 @@ Cada una tiene un solo trabajo: `Read`, `Glob` y `Grep` (leer y buscar), `Edit` 
 `Bash` (ejecutar), `WebFetch` y `WebSearch` (leer y buscar en la web), `TodoWrite` (su lista de pendientes) y `Agent`
 (subagentes; `Task` es el nombre anterior de la misma). El revisor y la auditoría solo tienen `Read`, `Glob` y `Grep`.
 
+## Instrucciones del taller: modo completo y modo corto
+
+Cada encargo lleva unas instrucciones fijas (dónde trabajar, cómo publicar, formularios, diseño, cómo informar).
+
+- **Completo** (por defecto): todas las reglas van pegadas al encargo, unas 6.600 letras.
+- **Corto** (`TALLER_CONTEXTO=corto`): una base de unas 2.400 letras con lo que vale para todo encargo, y tres guías
+  (`sitio.md`, `diseno.md`, `pruebas.md`) que Claude Code lee solo si el encargo las necesita.
+
+**Por qué el corto no es el de por defecto.** Se midió el 2026-12-13 con el mismo encargo de landing (Sonnet, 3 corridas
+en corto y 2 en completo): los tokens de entrada fueron los mismos (14,2 a 14,6 mil en los dos modos), el tiempo también
+(35 a 41 s) y todas cerraron verificadas con el formulario bien puesto. La razón: para un sitio, el modelo lee las guías
+de todos modos, así que lo que se quita de las instrucciones vuelve como lectura. El ahorro posible (cerca de mil tokens)
+existe solo en encargos que no necesitan ninguna guía, y es pequeño frente a lo que ya pesa Claude Code por su cuenta
+(unos 14 mil tokens por llamada, casi todos en caché).
+
+El modo corto queda disponible por si más adelante las evaluaciones muestran que conviene en algún tipo de encargo.
+
 ## Variables
 
 | Variable | Para qué |
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
+| `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
 | `TALLER_MAX_WEB` (15) | Consultas a la web por encargo (`-1` = sin tope) |

@@ -852,6 +852,29 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'claves, rutas fuera del proyecto, descargas (también escondidas), subir, publicar, instalar global y administrador se bloquean con un mensaje que dice qué hacer; tras editar se comprueba la sintaxis; en la imagen los ganchos son administrados';
   });
 
+  await check('Taller, contexto corto (opcional): instrucciones base breves y guías que se leen solo cuando el encargo las necesita', async () => {
+    const { RULES_SHORT } = await import('../workshop/workshop.service'); const { GUIDES_DIR, LIBS_DIR } = await import('../workshop/hooks'); const { designRules } = await import('../workshop/design-check');
+    const { pathToFileURL } = await import('node:url'); const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const base = RULES_SHORT('mi-proyecto', 'https://ejemplo.test/formulario'), guides = ['sitio.md', 'diseno.md', 'pruebas.md'];
+    must(base.length < 2600 && base.length < (designRules().length + 4000) / 2, `la base es corta: ${base.length} caracteres`);
+    must(guides.every((g) => base.includes(`${GUIDES_DIR}/${g}`) && existsSync(join(GUIDES_DIR, g))) && readdirSync(GUIDES_DIR).filter((f) => f.endsWith('.md')).sort().join() === [...guides].sort().join(), 'la base nombra cada guía con su ruta, y no hay guías sin nombrar');
+    must(base.includes('"mi-proyecto"') && base.includes('https://ejemplo.test/formulario') && base.includes(LIBS_DIR) && /ESTADO\.md/.test(base) && /BLOQUEADO: motivo/.test(base) && /Comprobado:/.test(base) && /Sin comprobar:/.test(base) && /No inventes datos/.test(base) && /sigue sin ella y dilo en el informe/.test(base), 'lo que vale para todo encargo sigue en la base');
+    // La guía de diseño es el mismo texto que ya se usaba (el revisor sigue leyendo el original).
+    const norm = (t: string) => t.replace(/\{\{LIBS\}\}|la carpeta de librerías del taller \(su ruta está en las instrucciones\)/g, 'LIBS').trim();
+    must(norm(readFileSync(join(GUIDES_DIR, 'diseno.md'), 'utf8')) === norm(readFileSync(resolve(__dirname, '../../prompts/taller-diseno.md'), 'utf8')), 'la guía de diseño y prompts/taller-diseno.md dicen lo mismo (si cambia una, cambiar la otra)');
+    const sitio = readFileSync(join(GUIDES_DIR, 'sitio.md'), 'utf8');
+    must(/sitio\/index\.html/.test(sitio) && /RELATIVAS/.test(sitio) && /autoriza: true/.test(sitio) && /casilla de autorización/.test(sitio) && /sitio\/vendor\//.test(sitio) && /npm test/.test(readFileSync(join(GUIDES_DIR, 'pruebas.md'), 'utf8')), 'las reglas de publicar, formularios y pruebas pasaron a sus guías');
+    // El gancho deja LEER las guías y las librerías, y no escribirlas.
+    const pre = await load(pathToFileURL(resolve(__dirname, '../../vendor/taller-hooks/pre.mjs')).href), cwd = realpathSync(mkdtempSync(join(tmpdir(), 'corto-'))), roots = [LIBS_DIR, GUIDES_DIR].join(require('node:path').delimiter);
+    const j = (tool_name: string, file_path: string) => pre.judge({ tool_name, tool_input: { file_path, content: 'x' }, cwd }, roots) as string;
+    must(j('Read', join(GUIDES_DIR, 'diseno.md')) === '' && j('Read', join(LIBS_DIR, 'gsap', 'gsap.min.js')) === '' && /fuera de la carpeta/.test(j('Write', join(GUIDES_DIR, 'diseno.md'))) && /fuera de la carpeta/.test(j('Read', resolve(GUIDES_DIR, '..', '..', '.env'))) && /fuera de la carpeta/.test(j('Read', join(GUIDES_DIR, '..', 'taller-hooks', 'pre.mjs'))), 'las guías se leen y no se escriben; lo de al lado sigue cerrado');
+    // El modo: corto por defecto; "completo" vuelve a pegar todo.
+    const prev = process.env.TALLER_CONTEXTO; process.env.TALLER_CONTEXTO = 'corto'; const short = new ConfigService().tallerContext; process.env.TALLER_CONTEXTO = 'otra-cosa'; const odd = new ConfigService().tallerContext; if (prev === undefined) delete process.env.TALLER_CONTEXTO; else process.env.TALLER_CONTEXTO = prev;
+    must(wcfg.tallerContext === 'completo' && short === 'corto' && odd === 'completo', 'por defecto van las reglas completas (el modo corto no mostró ahorro al medirlo); TALLER_CONTEXTO=corto lo activa');
+    rmSync(cwd, { recursive: true, force: true });
+    return `instrucciones base de ${base.length} caracteres (antes ~${designRules().length + 4900}); tres guías a demanda que el taller puede leer y no cambiar`;
+  });
+
   await check('Taller: el ciclo se detiene por límites en código (sin progreso, máximo de pasadas, bloqueo) y nunca afirma que pasó', async () => {
     const a = await job('para-igual', [{ write: TEST_FAIL, say: 'Todo quedó funcionando y probado.' }, { say: 'Ya lo arreglé.' }]);
     must(a.run.stop === 'sin_progreso' && a.run.passes === 2 && !a.d.ok, `sin cambios debía parar en la pasada 2: ${a.run.stop}, ${a.run.passes}`);

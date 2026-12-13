@@ -233,6 +233,8 @@ export class ConfigService {
   readonly connectionWaitMs: number;
   readonly connectionVoiceMax: number;
   readonly tallerGateSeconds: number;
+  /** Instrucciones del taller: 'corto' = base breve + guías que se leen a demanda; 'completo' = todo pegado en cada encargo. */
+  readonly tallerContext: 'corto' | 'completo';
   /** Topes por encargo de lo que gasta dentro del taller (-1 = sin tope). */
   readonly tallerMaxAgents: number;
   readonly tallerMaxWeb: number;
@@ -498,6 +500,8 @@ export class ConfigService {
     this.connectionWaitMs = Math.min(20, int('CONEXION_ESPERA_S', 5, 1)) * 1000;
     this.connectionVoiceMax = Math.min(60, int('CONEXION_VOZ_MAX', 24, 1));
     this.tallerGateSeconds = int('TALLER_GATE_SECONDS', 300, 5);
+    // Por defecto 'completo': medido el 2026-12-13, el modo corto no ahorra tokens de forma medible (ver docs/taller.md).
+    this.tallerContext = (process.env.TALLER_CONTEXTO ?? 'completo').trim().toLowerCase() === 'corto' ? 'corto' : 'completo';
     this.tallerMaxAgents = Math.min(50, int('TALLER_MAX_SUBAGENTES', 3, -1));
     this.tallerMaxWeb = Math.min(200, int('TALLER_MAX_WEB', 15, -1));
     this.tallerHooks = (process.env.TALLER_GANCHOS ?? '1').trim() !== '0';

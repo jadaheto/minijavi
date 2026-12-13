@@ -13,6 +13,9 @@ import { join } from 'node:path';
  *    agregar ni quitar ganchos. Donde no existe ese archivo (desarrollo) van por `--settings`.
  */
 export const HOOKS_DIR = join(__dirname, '..', '..', 'vendor', 'taller-hooks');
+/** Guías del taller: se leen a demanda (contexto corto). En la imagen son de root: el taller las lee y no las cambia. */
+export const GUIDES_DIR = join(__dirname, '..', '..', 'vendor', 'taller-guias');
+export const LIBS_DIR = join(__dirname, '..', '..', 'public', 'vendor');
 export const MANAGED_SETTINGS = '/etc/claude-code/managed-settings.json';
 const q = (p: string) => JSON.stringify(p);
 
