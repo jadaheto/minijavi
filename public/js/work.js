@@ -62,7 +62,7 @@ export function workView(st) {
   if (st.paint) return { scene: 'pintar', title: 'Creando una imagen', step: -1 };
   if (st.done) {
     const d = st.done;
-    if (d.wait) return { scene: 'esperar', title: d.stop === 'aprobacion' ? 'Plan listo: espera tu «sí»' : 'Esperando tu decisión', step: 1, tone: 'warn' };
+    if (d.wait) return { scene: 'esperar', title: d.stop === 'aprobacion' ? 'Plan listo: espera tu «sí»' : d.stop === 'eleccion' ? 'Variantes listas: elige una' : 'Esperando tu decisión', step: 1, tone: 'warn' };
     return d.tone === 'ok' ? { scene: 'listo', title: 'Terminado', step: 4 }
       : { scene: d.ok ? 'listo' : 'fallos', tone: d.tone, title: d.ok ? 'Terminado, sin comprobar' : d.stop === 'cancelado' ? 'Cancelado' : d.stop === 'bloqueado' ? 'Necesita tu decisión' : d.stop === 'compuerta' ? 'Se detuvo en un paso' : d.stop === 'tiempo' || d.stop === 'fallo' ? 'Se detuvo' : 'Terminó con fallos', step: d.ok ? 4 : 2 };
   }
@@ -72,6 +72,7 @@ export function workView(st) {
   if (p === 'auditar') return { scene: 'revisar', title: 'Auditando', step: 2 };
   if (p === 'elegir') return { scene: 'planear', title: 'Eligiendo cómo hacerlo', step: 0 };
   if (p === 'investigar') return { scene: 'revisar', title: 'Investigando', step: 0 };
+  if (p === 'variantes') return { scene: 'programar', title: w.branches ? `Haciendo ${w.branches.total} variantes` : 'Haciendo variantes', step: 1 };
   if (p === 'planear') return { scene: 'planear', title: 'Planeando', step: 0 };
   return { scene: 'programar', title: 'Programando', step: 1 };
 }
@@ -145,7 +146,8 @@ export function createWorkStrip(root, { onCancel } = {}) {
     if (d) {
       more.append(row('Resultado', d.text), row('Tiempo', clock(d.seconds)), row('Pasadas', String(d.passes)));
       if (d.pattern) more.append(row('Forma', String(d.pattern).slice(0, 40)));
-      if (d.wait && d.stop === 'aprobacion') more.append(row('Para aplicarlo', 'dile «sí, aplícalo» al avatar o por Telegram; el plan está en el panel'));
+      if (d.wait && d.stop === 'eleccion') more.append(row('Para elegir', 'dile el número al avatar («me quedo con la dos») o elígela en el panel'));
+      else if (d.wait && d.stop === 'aprobacion') more.append(row('Para aplicarlo', 'dile «sí, aplícalo» al avatar o por Telegram; el plan está en el panel'));
       else if (d.wait) more.append(row('Pasos', `${d.steps ?? 0} de ${d.stepLimit || '—'}`), row('Para seguir', 'dile «sí, sigue» al avatar o por Telegram'));
       if (stages) more.append(el('div', 'ws-sub', 'Pasos del encargo'), stagesBox(stages));
       if (d.denied) more.append(row('Negado', `${d.denied} ${d.denied === 1 ? 'acción' : 'acciones'} (el detalle está en el panel)`));

@@ -499,6 +499,10 @@ export class SessionGateway implements OnGatewayConnection {
     const viaBackup = deniedNote + pipeNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
+      : r.stop === 'eleccion'
+        ? `El taller hizo VARIAS VARIANTES del encargo, cada una en su propia copia; el proyecto todavía NO ha cambiado. Di en una frase en qué se diferencia cada una de las disponibles y pregúntale a Javier cuál quiere. Cuando diga un número, llama programar con este proyecto y elegir: ese número. No elijas por él. `
+      : r.stop === 'ramas'
+        ? 'El taller intentó hacer varias variantes y NINGUNA pasó las comprobaciones; el proyecto sigue como estaba. Dile qué falló y pregúntale si lo intentas de nuevo. '
       : r.stop === 'aprobacion'
         ? `El taller REVISÓ el proyecto (tres lectores) y escribió un PLAN de cambios; todavía NO ha cambiado nada. Cuéntale a Javier el plan en tres o cuatro frases (cuántos cambios, los más importantes y qué no se toca) y pregúntale si lo aplicas. Si dice que sí, llama programar con este proyecto y seguir: true. Si quiere otra cosa, que te diga qué cambiar y lo mandas como un encargo nuevo. No lo apliques por tu cuenta. `
       : r.stop === 'pasos'
@@ -516,9 +520,13 @@ export class SessionGateway implements OnGatewayConnection {
     // Si el encargo era de bocetos, van a la galeria (cada uno es una pagina en vivo) en vez de la tarjeta con el QR.
     const sk = (p.lastTask ?? '').startsWith('Encargo de BOCETOS') ? this.workshop.sketches(slug) : [];
     const site = this.workshop.siteUrl(slug, s.origin);
-    const gallery = sk.length && site ? { title: `Bocetos de ${p.name}`.slice(0, 60), kind: 'bocetos' as const, items: sk.map((b) => ({ frame: `${site}bocetos/${b.n}/`, label: b.name })) } : undefined;
+    // Variantes en paralelo que esperan elección: cada una es una página en vivo (/p/<proyecto>--v<n>/), numerada como su variante.
+    const vs = r?.stop === 'eleccion' ? (r.branches ?? []).filter((b) => b.ok && b.site && p.variants?.items.some((i) => i.n === b.n)) : [];
+    const gallery = vs.length ? { title: `Variantes de ${p.name}`.slice(0, 60), kind: 'bocetos' as const, items: vs.map((b) => ({ frame: `${this.cfg.publicUrl || s.origin}/p/${slug}--v${b.n}/`, label: `Variante ${b.n}` })) }
+      : sk.length && site ? { title: `Bocetos de ${p.name}`.slice(0, 60), kind: 'bocetos' as const, items: sk.map((b) => ({ frame: `${site}bocetos/${b.n}/`, label: b.name })) } : undefined;
     const sketchNote = gallery ? ` En pantalla están los ${sk.length} bocetos, numerados, y el 1 se ve de fondo: ${asData('los bocetos de Claude Code', sk.map((b) => `${b.n}. ${b.name}: ${b.desc}`).join(' | '))} Empieza con "Así podría quedar", di en una frase en qué se diferencia cada uno y pregúntale cuál le gusta.` : '';
-    s.notes.push({ text: gallery ? text.replace(/\)$/, '') + sketchNote + ')' : text, card: card ?? undefined, slug, gallery });
+    const variantNote = vs.length ? ` En pantalla ${vs.length === 1 ? 'está la variante disponible' : `están las ${vs.length} variantes`}, en el orden: ${vs.map((b) => `variante ${b.n}`).join(', ')} (OJO: el número que eliges es el de la variante, no su posición en pantalla).` : '';
+    s.notes.push({ text: vs.length ? text.replace(/\)$/, '') + variantNote + ')' : gallery ? text.replace(/\)$/, '') + sketchNote + ')' : text, card: card ?? undefined, slug, gallery });
     if (s.suspended) this.send(client, { type: 'suspend', on: true, notice: this.suspendNotice(s) }); // suspendido: aviso en pantalla, sin voz
     this.pumpNotes(client, s);
   }

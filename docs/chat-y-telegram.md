@@ -129,6 +129,9 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
 - "Investiga… y con eso hazme…" va por tubería: primero investiga en la web y deja un archivo, luego construye con él.
 - "Rediseña… / reorganiza… el proyecto X" (uno que ya existe) puede ir por la tubería de revisión: primero lo revisan tres
   lectores, luego llega «dejó un plan de N cambios… ¿Lo aplico?». Nada cambia hasta tu «sí, aplícalo».
+- "Hazme tres versiones de…" (de 2 a 4): el taller hace esas variantes a la vez, cada una en su copia. Al terminar te
+  llegan los enlaces numerados y «¿Cuál dejo?»; respondes con el número y esa queda como el proyecto. Mientras no elijas,
+  el proyecto no cambia. Cada versión gasta como un encargo entero.
 - "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
   (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.

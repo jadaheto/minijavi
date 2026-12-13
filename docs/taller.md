@@ -14,7 +14,7 @@ subir solo cuando haga falta, dejando escrito el motivo.
 |---|---|---|
 | Agente único | Un agente lo hace de principio a fin | **Disponible** |
 | Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir · auditar → plan → aplicar) |
-| Paralelo | Partes independientes que se hacen a la vez | Etapa D |
+| Paralelo | Varias versiones completas del mismo encargo, a la vez, para que elijas una | **Disponible, solo a pedido** (variantes) |
 | Orquestador | Trabajo grande que no se sabe en cuántas partes se divide | Etapa D |
 | Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
 
@@ -125,6 +125,32 @@ Las cifras de tus encargos reales salen en el panel → Taller → «Por forma d
 cuántos terminaron, cuántos planes se presentaron y cuántos se detuvieron en un paso).
 
 `TALLER_TUBERIAS=0` las apaga: aunque se pida tubería, se trabaja con un solo agente y queda anotado.
+
+## Variantes en paralelo: "hazme tres versiones"
+
+Cuando pides **varias versiones completas** de lo mismo para comparar. Solo corre si lo pides ("hazme tres versiones de…",
+o "hazlo en paralelo"): el selector nunca lo lanza por su cuenta, porque **cada variante gasta como un encargo entero**.
+
+1. El servidor hace una **copia del proyecto por variante** (2 a 4; 3 si no dices cuántas). Cada una trabaja en su copia,
+   en su propia conversación de Claude Code, sin ver a las demás y sin subagentes. Cada una recibe una dirección distinta
+   (sobria, atrevida, cálida, técnica) para que no salgan iguales. Corren hasta 3 a la vez.
+2. Al terminar cada una, el servidor le pasa **las mismas comprobaciones de siempre** (sitio, pruebas, diseño…). La que
+   falla, se queda sin pasos o sin tiempo se **descarta** y su copia se borra.
+3. **El proyecto no cambia.** El encargo queda esperando tu elección: en la página ves las variantes en la galería (cada
+   una es una página en vivo, en `/p/<proyecto>--v<n>/`), por Telegram llegan los enlaces, y en el panel → Taller están con
+   un botón «Elegir esta».
+4. Eliges una ("me quedo con la dos", el número por Telegram, o el botón). Esa copia **pasa a ser el proyecto**, con su
+   conversación (los cambios que pidas después siguen sobre ella), y las demás se borran.
+
+- Si ninguna pasa las comprobaciones, el encargo cierra diciéndolo y el proyecto sigue como estaba.
+- Si no eliges, las variantes se borran solas a los 7 días. Un encargo nuevo sobre ese proyecto también las descarta.
+- En las variantes no hay pasadas de corrección ni revisor: una variante que no pasa a la primera se descarta.
+- No aplica a agentes ADK. Los bocetos (tres portadas rápidas hechas por un solo agente) siguen igual: las variantes son
+  para versiones **completas**.
+
+Medido el 2026-12-13 con Haiku (landing de una panadería, proyecto nuevo, 3 variantes): las tres listas en 81 s en total
+(45, 50 y 81 s cada una), las tres pasaron sitio y diseño y salieron claramente distintas; unos 0,04 USD equivalentes entre
+las tres (cerca de tres veces un encargo normal).
 
 ## Límite de pasos
 
@@ -285,6 +311,10 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_PASOS` (8,25,60) | Pasos por tanda según el tamaño: pequeño, normal, exigente. `0` = sin límite para ese tamaño; un solo número vale para los tres |
 | `TALLER_PASOS_ADK` (400) | Pasos por tanda de los encargos de agentes ADK. `0` = sin límite |
 | `TALLER_TUBERIAS` (1) | `0` = sin tuberías: lo que iría por tubería va con un solo agente |
+| `TALLER_MAX_RAMAS` (4) | Tope de variantes por encargo (máximo 4). `0` = sin variantes en paralelo |
+| `TALLER_RAMAS` (3) | Cuántas variantes si no se dice el número |
+| `TALLER_RAMAS_DIAS` (7) | Días que las variantes esperan tu elección antes de borrarse |
+| `TALLER_PATRONES_A_PEDIDO` (paralelo,orquestador) | Patrones que el selector no lanza solo: corren si los pides |
 | `TALLER_TUBERIAS_A_PEDIDO` (investigar) | Tuberías que el selector no elige solo; corren si dices "hazlo con tubería". Vacío = puede elegir cualquiera |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |

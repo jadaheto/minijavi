@@ -1,5 +1,6 @@
 import { emitNotice } from '../notices/bus';
 import { designRules } from './design-check';
+import { BRANCH_PARALLEL, BRANCH_SLUG, branchNote, branchPrompt, branchSlug, copyTree } from './branches';
 import { AUDIT_FILE, auditFile, Pipeline, pipelineFor, PIPELINES, PipeStep, PLAN_FILE, planChanges } from './pipelines';
 import { defaultSelection, fromAnswers, Pattern, PATTERN_QUESTIONS, patternKey, PATTERNS, preselect, Selection } from './selector';
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
@@ -9,7 +10,7 @@ import { Audit, runAudit } from './audit';
 import { ProjectGit, Published, PublishResult } from './git';
 import { DbService } from '../db/db.service';
 import { ChildProcess, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import * as QRCode from 'qrcode';
 import { ConfigService } from '../config/config.service';
@@ -41,7 +42,10 @@ export interface Project {
   run?: RunInfo;             // como cerro el ciclo del ultimo encargo: por que se detuvo y que dijo cada gate
   audit?: Audit;             // ultima auditoria pedida por Javier (tres lectores de solo lectura)
   github?: Published;        // ultima publicacion en GitHub (desde el panel)
+  variants?: { at: string; items: { n: number; sessionId?: string }[] }; // variantes en paralelo que esperan la eleccion de Javier (cada una en su carpeta)
 }
+/** Cómo le fue a una variante (rama) de un encargo en paralelo. */
+export interface BranchInfo { n: number; note: string; ok: boolean; why: string; seconds: number; steps: number; site: boolean; summary: string; gates: RunInfo['gates'] }
 /** Resultado del ciclo de un encargo (pasadas + comprobaciones del servidor). */
 export interface RunInfo {
   at: string; stop: StopReason; passes: number; seconds: number;
@@ -54,6 +58,8 @@ export interface RunInfo {
   denied?: { tool: string; why: string; n: number }[];
   /** Tubería (etapa C): cuál fue, en qué paso quedó y cómo le fue a la compuerta de cada paso previo. */
   pipe?: { key: string; label: string; at: number; steps: { id: string; label: string; ok: boolean; why: string; seconds: number }[] };
+  /** Variantes en paralelo (etapa D): cómo le fue a cada una y cuál eligió Javier. */
+  branches?: BranchInfo[]; picked?: number;
   /** Pasos (herramientas) que usó el encargo y, si lo detuvo el límite, cuál era. */
   steps?: number; stepLimit?: number;
   /** Forma de trabajo: con qué patrón se hizo, quién lo eligió y por qué (etapa B). */
@@ -71,6 +77,8 @@ interface Run {
   sel?: Selection;                              // forma de trabajo elegida (selector de patron)
   pipe?: { def: Pipeline; i: number; retried: boolean; done: { id: string; label: string; ok: boolean; why: string; seconds: number }[] }; // tuberia en curso
   basePrompt?: string;                          // el encargo tal como iria a un solo agente (lo recibe el ultimo paso de la tuberia)
+  wantBranches?: number;                        // cuantas variantes pidio Javier (paralelo)
+  branches?: BranchInfo[];                      // resultado de cada variante
   kind?: 'adk';                                 // encargo de agente ADK: conserva los subagentes y tiene su propio limite de pasos
   stepLimit?: number;                           // pasos permitidos en la pasada en curso (0 = sin limite)
   stepsRan?: number;                            // herramientas que de verdad corrieron en el encargo (las cuenta el gancho)
@@ -84,6 +92,7 @@ interface Job {
   reviewing?: boolean;         // el revisor independiente esta leyendo el resultado
   passSteps?: number;          // herramientas pedidas en la pasada en curso (para el contador de la franja)
   overSteps?: boolean;         // siguio pidiendo herramientas tras el limite de pasos: el servidor corto la pasada
+  branches?: { total: number; done: number }; // variantes en paralelo: cuantas van listas
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
@@ -102,6 +111,8 @@ export interface WorkState {
   pass?: number; passes?: number; checking?: boolean;
   /** Forma de trabajo del encargo (nombre para mostrar). */
   pattern?: string;
+  /** Variantes en paralelo: cuántas son y cuántas ya terminaron. */
+  branches?: { total: number; done: number };
   /** Pasos permitidos en la pasada en curso (0 o ausente = sin límite) y los que lleva esa pasada. */
   stepLimit?: number; passSteps?: number;
   /** La lista de pasos del encargo y en cuál va (la dibuja la franja). */
@@ -115,7 +126,7 @@ export interface WorkState {
     /** La lista de pasos tal como quedó; con `wait`, el encargo espera el «sí, sigue» de Javier (límite de pasos). */
     stages?: WorkStage[]; wait?: boolean; /** qué decirle para seguir */ ask?: string; steps?: number; stepLimit?: number; pattern?: string };
 }
-export type WorkPhase = 'elegir' | 'investigar' | 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
+export type WorkPhase = 'elegir' | 'variantes' | 'investigar' | 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
 /** Un paso de la lista que dibuja la franja. `state`: hecho · ahora · pendiente · espera (se detuvo a la espera de Javier) · mal (ahí falló). */
 export interface WorkStage { id: string; label: string; state: 'hecho' | 'ahora' | 'pendiente' | 'espera' | 'mal' }
 /**
@@ -123,7 +134,12 @@ export interface WorkStage { id: string; label: string; state: 'hecho' | 'ahora'
  * nuevo (tubería, paralelo, evaluador) pueda mandar sus propios pasos sin tocar la página.
  * `at` = el paso en curso; `end` = cómo cerró (todo hecho, o en qué paso quedó y por qué).
  */
-export function workStages(o: { selector?: boolean; review?: boolean; audit?: boolean; pass?: number; at?: string; end?: { stop: StopReason; at?: string }; pipe?: { id: string; label: string; final?: boolean }[]; fix?: boolean }): WorkStage[] {
+export function workStages(o: { selector?: boolean; review?: boolean; audit?: boolean; pass?: number; at?: string; end?: { stop: StopReason; at?: string }; pipe?: { id: string; label: string; final?: boolean }[]; fix?: boolean; branches?: { total: number; done: number } }): WorkStage[] {
+  if (o.branches) { // variantes en paralelo: se hacen todas, el servidor las comprueba y Javier elige
+    const l: [string, string][] = [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ['variantes', `Variantes · ${o.branches.done} de ${o.branches.total}`], ['eleccion', 'Tu elección']];
+    const at = o.end ? (o.end.stop === 'eleccion' ? 'eleccion' : 'variantes') : o.at === 'elegir' ? 'elegir' : 'variantes', k0 = Math.max(0, l.findIndex(([id]) => id === at));
+    return l.map(([id, label], k) => ({ id, label, state: k < k0 ? 'hecho' : k > k0 ? 'pendiente' : !o.end ? 'ahora' : o.end.stop === 'eleccion' ? 'espera' : 'mal' }));
+  }
   // Con tubería, sus pasos reemplazan a «Planear» y «Programar» (el último paso conserva el id `programar`).
   const work: [string, string][] = o.pipe ? o.pipe.map((s) => [s.id, s.final && o.fix ? `Corregir · pasada ${o.pass}` : s.label] as [string, string])
     : [['planear', 'Planear'], ['programar', (o.pass ?? 1) > 1 ? `Corregir · pasada ${o.pass}` : 'Programar']];
@@ -254,7 +270,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!this.enabled) return;
     for (const r of await this.db.query<{ data: string }>('SELECT data FROM projects ORDER BY updated_at')) try { this.projects.push(JSON.parse(r.data)); } catch { /* registro dañado */ }
     for (const p of this.projects) if (p.status === 'trabajando') { p.status = 'error'; p.lastSummary = 'El servidor se reinició mientras trabajaba; el encargo quedó a medias y no se reanudó solo.'; p.unseen = true; this.save(p); }
-    void this.purgePrompts(); setInterval(() => void this.purgePrompts(), 12 * 3600_000).unref();
+    void this.purgePrompts(); setInterval(() => { void this.purgePrompts(); this.purgeVariants(); }, 12 * 3600_000).unref();
     this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}; ganchos ${hookMode(this.cfg.tallerHooks)}; instrucciones en modo ${this.cfg.tallerContext}`);
   }
 
@@ -293,8 +309,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
       pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}), ...(j.run.stepLimit ? { stepLimit: j.run.stepLimit } : {}),
       phase: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.phase : workPhase({ audit: j.audit, choosing: j.choosing, checking: j.checking, wrote: j.wrote, pass: j.run.pass - (j.run.pipe?.done.length ?? 0) - (j.run.pipe?.retried ? 1 : 0) }), gates: j.gates,
-      ...(j.run.stepLimit ? { passSteps: Math.min(j.passSteps ?? 0, j.run.stepLimit) } : {}),
-      stages: workStages({ selector: this.selectorOn(j.run), review: this.reviewOn(j.run), audit: j.audit, ...this.pipeView(j.run), at: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.id : j.run.pipe && stageAt({ ...j, pass: j.run.pass }) === 'planear' ? 'programar' : stageAt({ ...j, pass: j.run.pass }) }),
+      ...(j.run.stepLimit && !j.branches ? { passSteps: Math.min(j.passSteps ?? 0, j.run.stepLimit) } : {}), ...(j.branches ? { branches: j.branches, phase: 'variantes' as WorkPhase } : {}),
+      stages: workStages({ selector: this.selectorOn(j.run), review: this.reviewOn(j.run), audit: j.audit, branches: j.branches, ...this.pipeView(j.run), at: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.id : j.run.pipe && stageAt({ ...j, pass: j.run.pass }) === 'planear' ? 'programar' : stageAt({ ...j, pass: j.run.pass }) }),
     };
   }
   /** Avisa el progreso como mucho una vez por segundo. */
@@ -327,6 +343,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   /** El prompt exacto de una pasada (para repetir una falla). Vacío si ya se borró. */
   async passPrompt(id: number) { const r = (await this.db.query<{ prompt: string; slug: string; at: string }>('SELECT prompt, slug, at FROM job_passes WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0]; return r ?? null; }
   /** Los prompts guardados se vacían pasado el plazo (la fila con sus cifras se conserva). */
+  /** Variantes que nadie eligió en TALLER_RAMAS_DIAS: se borran sus copias (el proyecto nunca cambió). */
+  purgeVariants(now = Date.now()) { for (const p of this.projects) if (p.variants && this.job?.slug !== p.slug && now - Date.parse(p.variants.at) > this.cfg.tallerBranchDays * 86_400_000) { this.dropVariants(p); this.save(p); this.log.log(`taller: "${p.slug}": variantes sin elegir borradas por vencidas`); } }
   async purgePrompts() { const days = this.cfg.tallerPromptDays; await this.db.query('UPDATE job_passes SET prompt = $1 WHERE prompt <> $2 AND at < $3', ['', '', new Date(Date.now() - Math.max(days, 0) * 86_400_000).toISOString()]).catch((e) => this.log.warn(`no se pudieron vaciar los prompts viejos: ${(e as Error).message}`)); }
   /** Encargos terminados, del mas reciente al mas antiguo (para el panel). */
   jobs(limit = 100) { return this.db.query('SELECT id, slug, at, seconds, model, ok, repair, turns, usd, issues, task FROM jobs ORDER BY id DESC LIMIT $1', [Math.min(500, Math.max(1, limit))]); }
@@ -367,6 +385,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (this.job?.slug === slug) return 'ocupado';
     const dir = this.dir(slug);
     if (resolve(dir) !== join(this.root, slug) || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) return 'no_existe';
+    this.dropVariants(this.projects[i]);
     if (this.cfg.tallerUser && existsSync(dir)) spawnSync('sudo', ['-n', '-u', this.cfg.tallerUser, '/bin/rm', '-rf', '--', dir], { stdio: 'ignore', timeout: 60_000 });
     try { rmSync(dir, { recursive: true, force: true }); } catch (e) { this.log.warn(`no se pudo borrar ${slug}: ${(e as Error).message}`); }
     if (existsSync(dir)) return 'archivos';
@@ -395,7 +414,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -411,6 +430,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       this.projects.push(p);
     }
     const project = p;
+    // Variantes que quedaron sin elegir: un encargo nuevo las descarta (el proyecto nunca cambió por ellas).
+    if (project.variants) { this.log.log(`taller: "${project.slug}" tenía variantes sin elegir; se descartan por el encargo nuevo`); this.dropVariants(project); }
     // Sesion de Claude Code: retomarla le da memoria, pero cada encargo relee toda la conversacion anterior. Tras
     // TALLER_SESSION_JOBS encargos se empieza una sesion nueva que arranca leyendo ESTADO.md (si el proyecto ya lo tiene;
     // si no, se sigue retomando hasta que lo escriba). Las pasadas de correccion de un encargo siguen en su misma sesion.
@@ -432,7 +453,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
@@ -744,8 +765,152 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   }
   /** ¿Puede usar subagentes? En agente único no (salvo los agentes ADK); `TALLER_MAX_SUBAGENTES=0` los apaga para todos. */
   private subagents(run: Run): boolean { return this.cfg.tallerMaxAgents !== 0 && run.kind === 'adk'; }
+  private branchDir(slug: string, n: number) { return join(this.root, branchSlug(slug, n)); }
+  /** Borra una carpeta del taller: primero el usuario del taller (los archivos son suyos), después el avatar. */
+  private wipe(dir: string) {
+    if (!existsSync(dir) || !resolve(dir).startsWith(this.root + sep)) return;
+    if (this.cfg.tallerUser) spawnSync('sudo', ['-n', '-u', this.cfg.tallerUser, '/bin/rm', '-rf', '--', dir], { stdio: 'ignore', timeout: 60_000 });
+    try { rmSync(dir, { recursive: true, force: true }); } catch (e) { this.log.warn(`no se pudo borrar ${dir}: ${(e as Error).message}`); }
+  }
+  /** Descarta las variantes que esperaban elección (sus carpetas); el proyecto no cambia. */
+  private dropVariants(p: Project) { for (let n = 1; n <= 4; n++) this.wipe(this.branchDir(p.slug, n)); p.variants = undefined; }
+  /**
+   * Paralelo por variantes: el mismo encargo, N veces a la vez, cada rama en SU copia del proyecto y en sesión propia.
+   * Nada toca el proyecto: al terminar, el servidor comprueba cada copia, descarta las que fallan y Javier elige.
+   */
+  private fanOut(job: Job, prompt: string): string | undefined {
+    const run = job.run, project = run.project, base = this.dir(project.slug);
+    const total = Math.max(2, Math.min(this.cfg.tallerMaxBranches, Math.round(Number(run.wantBranches) || this.cfg.tallerBranches)));
+    const hasFiles = this.files(project.slug, 1).length > 0, dirs: string[] = [];
+    try { for (let n = 1; n <= total; n++) { const d = this.branchDir(project.slug, n); this.wipe(d); copyTree(base, d); dirs.push(d); } }
+    catch (e) { for (const d of dirs) this.wipe(d); return `No se pudieron preparar las copias para las variantes: ${(e as Error).message}`; }
+    run.pass = total; run.stepLimit = this.cfg.tallerHooks ? this.stepLimit(run) : 0;
+    job.branches = { total, done: 0 }; job.activity = `${total} variantes en paralelo`; job.spoken = `está haciendo ${total} variantes a la vez para que elijas`;
+    this.log.log(`taller: "${project.slug}": ${total} variantes en paralelo`); this.usage.add('taller_variantes', total);
+    const queue = dirs.map((_, i) => i + 1), out: (BranchInfo & { sessionId?: string })[] = [];
+    const worker = async (): Promise<void> => {
+      for (let n = queue.shift(); n; n = queue.shift()) {
+        const r = await this.branchRun(job, n, total, dirs[n - 1], branchPrompt(prompt, n, total, hasFiles)).catch((e) => ({ n: n!, note: '', ok: false, why: `falló el servidor: ${(e as Error).message}`, seconds: 0, steps: 0, site: false, summary: '', gates: [] }) as BranchInfo);
+        out.push(r); job.branches!.done++; job.activity = `variantes: ${job.branches!.done} de ${total} listas`; this.emit(true);
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(BRANCH_PARALLEL, total) }, () => worker())).then(() => {
+      if (this.job !== job) return;
+      out.sort((a, b) => a.n - b.n);
+      const alive = out.filter((b) => b.ok && !job.cancelled);
+      for (const b of out) if (!alive.includes(b)) this.wipe(this.branchDir(project.slug, b.n));
+      run.branches = out.map(({ sessionId: _s, ...b }) => b);
+      if (job.cancelled) { this.close(job, 'cancelado', [], 'El encargo se canceló mientras se hacían las variantes.'); return; }
+      if (!alive.length) { this.close(job, 'ramas', [], `Ninguna de las ${total} variantes sirvió: ${out.map((b) => `la ${b.n}, ${b.why}`).join('; ')}. El proyecto sigue como estaba.`); return; }
+      project.variants = { at: new Date().toISOString(), items: alive.map((b) => ({ n: b.n, sessionId: b.sessionId })) };
+      this.close(job, 'eleccion', [], `VARIANTES LISTAS (${alive.length} de ${total}; el proyecto todavía NO ha cambiado):\n${out.map((b) => `Variante ${b.n}${b.ok ? '' : ' (DESCARTADA)'}: ${b.ok ? b.note : b.why}`).join('\n')}`);
+    });
+    return undefined;
+  }
+  /** Una rama: una tanda de Claude Code en su copia y, si termina bien, las comprobaciones del servidor sobre esa copia. Nunca falla: devuelve cómo le fue. */
+  private branchRun(job: Job, n: number, total: number, dir: string, prompt: string): Promise<BranchInfo & { sessionId?: string }> {
+    const run = job.run, project = run.project, t0 = Date.now(), track = this.tracker(job);
+    const allowed = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite'];
+    const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', allowed.join(','), '--disallowedTools', 'Agent,Task', '--max-turns', String(this.cfg.tallerMaxTurns),
+      '--append-system-prompt', RULES(project.slug, run.formUrl, false) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')
+        + (run.stepLimit ? `\n- CUPO DE PASOS: puedes usar herramientas como máximo ${run.stepLimit} veces. Planea para terminar dentro de ese cupo; si se acaba, cierra con tu informe.\n` : ''),
+      ...hookArgs(this.cfg.tallerHooks), ...(run.model.id ? ['--model', run.model.id] : [])];
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUDE_CODE_OAUTH_TOKEN: this.cfg.claudeToken, TALLER_QUEDAN_AGENTES: '0' };
+    const hookLog = this.cfg.tallerHooks ? openHookLog() : '';
+    if (hookLog) env.TALLER_HOOK_LOG = hookLog;
+    if (run.stepLimit) env.TALLER_PASOS = String(run.stepLimit);
+    if (this.cfg.tallerMaxWeb >= 0) env.TALLER_QUEDAN_WEB = String(this.cfg.tallerMaxWeb);
+    let cmd = this.cfg.claudeBin, argv = args;
+    if (this.cfg.tallerUser) { argv = ['-n', '-H', '-u', this.cfg.tallerUser, `--preserve-env=${Object.keys(env).join(',')}`, this.cfg.claudeBin, ...args]; cmd = 'sudo'; } else env.HOME = process.env.HOME;
+    const base = { n, note: '', site: false, gates: [] as RunInfo['gates'] };
+    return new Promise((done) => {
+      let proc: ChildProcess;
+      try { proc = spawn(cmd, argv, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] }); }
+      catch (e) { done({ ...base, ok: false, why: `no se pudo iniciar Claude Code: ${(e as Error).message}`, seconds: 0, steps: 0, summary: '' }); return; }
+      try { if (proc.pid && this.cfg.tallerNice) require('node:os').setPriority(proc.pid, this.cfg.tallerNice); } catch { /* sin permiso */ }
+      track(proc, true);
+      let late = false; const timer = setTimeout(() => { late = true; proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }, Math.max(1000, run.deadline - Date.now()));
+      let pending = '', result: any, stderr = '', lastText = '', sessionId: string | undefined, steps = 0, closed = false; const tools: Record<string, number> = {};
+      proc.stdout!.on('data', (d: Buffer) => {
+        pending += d.toString('utf8'); let nl: number;
+        while ((nl = pending.indexOf('\n')) >= 0) {
+          const line = pending.slice(0, nl); pending = pending.slice(nl + 1);
+          let ev: any; try { ev = JSON.parse(line); } catch { continue; }
+          if (ev.session_id && ev.type === 'system') sessionId = ev.session_id;
+          if (ev.type === 'assistant') for (const b of ev.message?.content ?? []) {
+            if (b.type === 'text' && b.text?.trim()) lastText = b.text.trim();
+            if (b.type === 'tool_use') { steps++; job.steps++; const tn = String(b.name ?? '?').slice(0, 60); if (tn in tools || Object.keys(tools).length < 40) tools[tn] = (tools[tn] ?? 0) + 1;
+              if (run.stepLimit && steps > run.stepLimit + STEP_SLACK) { proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }
+              const src = String(b.input?.content ?? b.input?.new_string ?? b.input?.command ?? ''); for (const l of src.split('\n')) { const t = l.replace(/\s+$/, '').slice(0, 64); if (t.trim()) job.code.push(t); } if (job.code.length > 60) job.code.splice(0, job.code.length - 60);
+              this.emit(); }
+          }
+          if (ev.type === 'system' && ev.subtype === 'permission_denied') deny(run, String(ev.tool_name ?? '?'), 'no está entre las herramientas permitidas del taller');
+          if (ev.type === 'result') result = ev;
+        }
+      });
+      proc.stderr!.on('data', (d: Buffer) => { stderr = (stderr + d.toString('utf8')).slice(-600); });
+      const finish = async (code: number | null, err?: Error) => {
+        if (closed) return; closed = true; clearTimeout(timer); track(proc, false);
+        const seconds = Math.round((Date.now() - t0) / 1000), turns = Number(result?.num_turns) || 0, usd = Number(result?.total_cost_usd) || 0, hk = readHookLog(hookLog), tk = passTokens(result);
+        this.usage.add('claude_jobs'); this.usage.add('claude_s', seconds); this.usage.add('claude_turns', turns); this.usage.add('claude_usd', usd); this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
+        run.turns += turns; run.usd += usd; run.webUsed += hk.web; run.stepsRan = (run.stepsRan ?? 0) + hk.steps;
+        for (const i of hk.items) if (i.k !== 'aviso') deny(run, i.tool, i.why);
+        const summary = (String(result?.result ?? '').trim() || lastText).slice(0, 3000), raw = `${summary} ${stderr}`;
+        let ok = !!result && !result.is_error && code === 0, why = '';
+        if (job.cancelled) { ok = false; why = 'se canceló'; }
+        else if (late) { ok = false; why = 'se acabó el tiempo del encargo'; }
+        else if (hk.limited > 0 || (run.stepLimit && steps > run.stepLimit + STEP_SLACK)) { ok = false; why = `llegó al límite de ${run.stepLimit} pasos sin terminar`; }
+        else if (!ok) why = (explainClaudeError(raw) ?? (err ? `no arrancó: ${err.message}` : result?.subtype === 'error_max_turns' ? 'llegó al máximo de turnos' : `Claude Code terminó con error${stderr ? `: ${stderr.slice(-160)}` : ''}`)).slice(0, 200);
+        else if (blockedReason(summary)) { ok = false; why = `quedó bloqueada: ${blockedReason(summary)}`.slice(0, 200); }
+        void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks, stage) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)',
+          [this.cfg.businessId, project.slug, new Date(run.t0).toISOString(), n, new Date(t0).toISOString(), 'paralelo', run.model.label, 0, seconds, steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0, (job.cancelled ? 'cancelado' : late ? 'tiempo' : String(result?.subtype ?? (err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(tools), 0, this.cfg.tallerPromptDays ? prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped || hk.limited ? JSON.stringify(hk) : '', `variante-${n}`])
+          .catch((e) => this.log.error(`No se pudo guardar el registro de la variante: ${(e as Error).message}`));
+        const gates: GateResult[] = [];
+        if (ok) for (const g of detectGates(dir, { design: this.cfg.tallerDesign, adkVenv: this.cfg.adkVenv })) {
+          if (job.cancelled || this.job !== job) break;
+          gates.push(await runGate(g, dir, { npmBin: this.cfg.npmBin, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, onProc: (p) => { if (p) { track(p, true); p.once('close', () => track(p, false)); } }, seconds: Math.max(5, Math.min(this.cfg.tallerGateSeconds, Math.round((run.deadline - Date.now()) / 1000))) }));
+        }
+        const bad = gates.filter((g) => !g.ok);
+        if (ok && bad.length) { ok = false; why = `no pasó: ${bad.map((g) => g.label).join(', ')}`; }
+        this.log.log(`taller: "${project.slug}": variante ${n} de ${total} ${ok ? 'lista' : `descartada (${why})`} en ${seconds} s`);
+        done({ n, note: branchNote(summary, n), ok, why, seconds, steps, site: existsSync(join(dir, 'sitio', 'index.html')), summary: summary.slice(0, 1500), sessionId,
+          gates: gates.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 1500) })) });
+      };
+      proc.on('error', (e) => void finish(null, e));
+      proc.on('close', (code) => void finish(code));
+    });
+  }
+  /**
+   * Javier eligió una variante: su copia pasa a ser el proyecto (con su conversación de Claude Code, para seguirla
+   * después) y las demás se borran. Es lo único que cambia el proyecto en un encargo por variantes.
+   */
+  async pick(projectName: string, n: number): Promise<string> {
+    const waiting = this.projects.filter((x) => x.variants);
+    const p = this.find(projectName) ?? (projectName.trim() ? undefined : waiting.length === 1 ? waiting[0] : undefined);
+    if (!p) return `NO se eligió nada: no existe un proyecto parecido a "${projectName}".`;
+    if (!p.variants || p.run?.stop !== 'eleccion') return `NO se eligió nada: el proyecto "${p.name}" no tiene variantes esperando.`;
+    if (this.job) return `NO se eligió nada: hay un encargo en curso en "${this.job.slug}". Espera a que termine.`;
+    const it = p.variants.items.find((x) => x.n === Math.round(Number(n))), info = p.run.branches?.find((b) => b.n === it?.n);
+    if (!it || !info) return `NO se eligió nada: la variante ${n} no está entre las disponibles de "${p.name}" (${p.variants.items.map((x) => x.n).join(', ')}).`;
+    const src = this.branchDir(p.slug, it.n), dst = this.dir(p.slug), old = join(this.root, `${p.slug}--old`);
+    if (!existsSync(src)) { this.dropVariants(p); this.save(p); return `NO se eligió nada: la copia de la variante ${it.n} ya no está en el servidor. Pide el encargo de nuevo.`; }
+    try { this.wipe(old); if (existsSync(dst)) renameSync(dst, old); try { renameSync(src, dst); } catch (e) { if (existsSync(old)) renameSync(old, dst); throw e; } if (this.cfg.tallerUser) chmodSync(dst, 0o777); }
+    catch (e) { return `NO se eligió nada: no se pudo poner la variante en el proyecto (${(e as Error).message}).`; }
+    this.wipe(old); this.dropVariants(p);
+    const stop: StopReason = info.gates.length ? 'verificado' : 'sin_comprobar';
+    const site = detectGates(dst).find((g) => g.kind === 'sitio');
+    p.check = site ? (await runGate(site, dst, { npmBin: this.cfg.npmBin, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: 30 })).site : undefined;
+    p.sessionId = it.sessionId; p.sessionJobs = 1; p.status = 'libre'; p.unseen = false; p.lastSummary = info.summary; p.updatedAt = new Date().toISOString();
+    p.run = { ...p.run, stop, gates: info.gates, picked: it.n };
+    this.save(p); this.usage.add('taller_variantes_elegidas');
+    void this.db.query('UPDATE job_runs SET stop = $1, verified = $2 WHERE business = $3 AND slug = $4 AND at = $5', [stop, stop === 'verificado' ? 1 : 0, this.cfg.businessId, p.slug, p.run.at]).catch(() => undefined);
+    void this.git.commit(p.slug, `[variante ${it.n}] ${(p.lastTask ?? '').split('\n')[0]}`).catch(() => undefined);
+    this.log.log(`taller: "${p.slug}": Javier eligió la variante ${it.n}`);
+    return `Listo: la variante ${it.n} quedó como el proyecto "${p.name}" (${stop === 'verificado' ? 'pasó las comprobaciones' : 'nadie la comprobó: no hay sitio ni pruebas'}) y las demás se borraron.${p.check ? ' Su sitio ya está publicado en la dirección de siempre.' : ''} Los cambios que pida después siguen sobre esta.`;
+  }
   /** Lanza el paso que toca: una tanda de Claude Code, o un paso que ejecuta el servidor (la auditoría de tres lectores). */
   private launch(job: Job, prompt: string): string | undefined {
+    if (job.run.sel?.pattern === 'paralelo') return this.fanOut(job, prompt);
     return this.pipeStepOf(job.run)?.server === 'audit' ? this.auditStep(job) : this.pass(job, prompt);
   }
   /**
@@ -813,6 +978,13 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * al seguir uno que se detuvo); si no, el encargo tal cual. Con las tuberías apagadas se trabaja con un solo agente y queda anotado.
    */
   private firstPrompt(run: Run, prompt: string, at?: number, key?: string): string {
+    if (run.sel?.pattern === 'paralelo') {
+      // Solo a pedido (decisión de Javier): cada variante gasta como un encargo entero. Si lo elige el selector, queda como recomendado.
+      const no = !this.cfg.tallerMaxBranches ? 'Las variantes en paralelo están apagadas (TALLER_MAX_RAMAS=0)' : run.kind === 'adk' ? 'Un agente ADK no se hace por variantes'
+        : run.sel.by === 'selector' && this.cfg.tallerOnRequest.includes('paralelo') ? 'Las variantes en paralelo solo corren si Javier las pide' : '';
+      if (no) run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'paralelo', reason: `${run.sel.reason} ${no}: se trabaja con un solo agente.`.slice(0, 240) };
+      return prompt;
+    }
     if (run.sel?.pattern !== 'tuberia') return prompt;
     if (!this.cfg.tallerPipelines) { run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'tuberia', reason: `${run.sel.reason} Las tuberías están apagadas (TALLER_TUBERIAS=0): se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
     const def = key && PIPELINES[key] ? PIPELINES[key] : pipelineFor(run.task, this.files(run.project.slug, 1).length > 0, run.sel.pipe);
@@ -923,7 +1095,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     for (const r of tagged) byPattern.set(r.pattern, [...(byPattern.get(r.pattern) ?? []), r]);
     const patterns = [...byPattern.entries()].map(([key, all]) => {
       // Un plan que espera aprobación no es un encargo terminado: su costo cuenta, pero no entra en el % de verificados.
-      const list = all.filter((r) => r.stop !== 'aprobacion'), n = list.length || 1;
+      const list = all.filter((r) => r.stop !== 'aprobacion' && r.stop !== 'eleccion'), n = list.length || 1;
       const ok = list.filter((r) => Number(r.verified) === 1), cost = all.reduce((a, r) => a + Number(r.usd), 0), withSteps = list.filter((r) => Number(r.steps) > 0);
       return { pattern: key, label: (PATTERNS as Record<string, { label: string }>)[key]?.label ?? key, runs: list.length, verified: ok.length, rate: list.length ? ok.length / list.length : 0,
         avgSeconds: list.length ? all.reduce((a, r) => a + Number(r.seconds), 0) / n : null, avgTokens: list.length ? all.reduce((a, r) => a + tokens(r), 0) / n : null,
@@ -949,16 +1121,16 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const run = job.run, project = run.project;
     clearTimeout(job.timer); this.job = undefined;
     { const ok = stop === 'verificado' || stop === 'sin_comprobar';
-      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: stop === 'aprobacion' ? 'dejó un plan de cambios y espera tu aprobación' : STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
-        stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, ...this.pipeView(run), end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : this.preStep(run) ? { at: this.preStep(run)!.id } : {}) } }),
-        ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : stop === 'aprobacion' ? { wait: true, ask: 'di «sí, aplícalo» o dime qué cambiar del plan' } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
+      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: stop === 'aprobacion' ? 'dejó un plan de cambios y espera tu aprobación' : stop === 'eleccion' ? 'las variantes están listas: elige una' : STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
+        stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, ...this.pipeView(run), branches: job.branches, end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : this.preStep(run) ? { at: this.preStep(run)!.id } : {}) } }),
+        ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : stop === 'aprobacion' ? { wait: true, ask: 'di «sí, aplícalo» o dime qué cambiar del plan' } : stop === 'eleccion' ? { wait: true, ask: 'di cuál variante quieres' } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
       this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
     if (run.backup) { this.backup?.revoke(run.backup.token); project.sessionId = undefined; project.sessionJobs = 0; }
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
     void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps, pipe) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
@@ -980,7 +1152,10 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * (un enlace simbolico hacia fuera no se sirve: el taller escribe ahi y no debe poder publicar archivos del avatar).
    */
   siteFile(slug: string, rel: string): string | null {
-    if (!/^[a-z0-9-]{2,40}$/.test(slug) || !this.projects.some((p) => p.slug === slug)) return null;
+    // Una variante que espera elección se ve en /p/<proyecto>--v<n>/ (solo mientras espere).
+    const br = BRANCH_SLUG.exec(slug);
+    if (br) { if (!this.projects.find((p) => p.slug === br[1])?.variants?.items.some((i) => i.n === Number(br[2]))) return null; }
+    else if (!/^[a-z0-9-]{2,40}$/.test(slug) || !this.projects.some((p) => p.slug === slug)) return null;
     const base = join(this.dir(slug), 'sitio');
     if (rel.split('/').some((part) => part.startsWith('.'))) return null;
     try {

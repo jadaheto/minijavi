@@ -330,7 +330,7 @@ export class OwnerController {
     const projects = await Promise.all(this.workshop.list().map(async (p) => {
       const url = this.workshop.siteUrl(p.slug, origin);
       return {
-        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', pattern: p.pattern ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
+        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', pattern: p.pattern ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, variants: p.variants?.items.map((i) => i.n) ?? [], audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
         url, qr: url ? await QRCode.toDataURL(url, { margin: 1, width: 240 }) : '', files: this.workshop.files(p.slug, 60),
       };
     }));
@@ -339,6 +339,15 @@ export class OwnerController {
   }
 
   /** Patron fijo de un proyecto: sus encargos siguientes van con ese (vacio = lo decide el selector). */
+  /** Javier elige una variante de un encargo en paralelo: pasa a ser el proyecto y las demás se borran. */
+  @Post('projects/:slug/variante')
+  async projectVariant(@Req() req: Request, @Param('slug') slug: string, @Body() body: { n?: unknown }) {
+    this.require(req);
+    const text = await this.workshop.pick(slug, Number(body?.n));
+    if (text.startsWith('NO ')) throw new HttpException({ error: text }, 409);
+    return { ok: true, text };
+  }
+
   @Post('projects/:slug/patron')
   projectPattern(@Req() req: Request, @Param('slug') slug: string, @Body() body: { patron?: unknown }) {
     this.require(req);

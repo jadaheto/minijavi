@@ -956,7 +956,7 @@ async function loadImages() {
   }));
 }
 
-const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', aprobacion: 'Plan listo: espera tu aprobación (no ha cambiado nada)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
+const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', aprobacion: 'Plan listo: espera tu aprobación (no ha cambiado nada)', eleccion: 'Variantes listas: falta que elijas una (el proyecto no ha cambiado)', ramas: 'Ninguna variante pasó las comprobaciones (el proyecto no cambió)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
   sin_progreso: 'Se detuvo: la última pasada no cambió nada', tiempo: 'Se detuvo: se acabó el tiempo', bloqueado: 'Se detuvo: necesita una decisión tuya', cancelado: 'Cancelado', fallo: 'Claude Code no pudo terminar' };
 /** Resultado del ciclo del último encargo: por qué se detuvo y qué dijo cada comprobación del servidor (salida literal). */
 function runBox(p) {
@@ -981,6 +981,23 @@ function runBox(p) {
 const PATRONES = {};
 
 /** Patrón fijo del proyecto: sus encargos siguientes van con ese; "lo elige el selector" lo quita. */
+/** Variantes en paralelo: cómo le fue a cada una y, mientras esperen, verlas y elegir (doble toque). */
+function variantsBox(p, working) {
+  const bs = p.run && p.run.branches; if (!bs || !bs.length) return null;
+  const waiting = p.run.stop === 'eleccion' && (p.variants || []).length, msg = el('small', { textContent: '' });
+  const rows = bs.map((b) => {
+    const open = waiting && b.ok && p.variants.includes(b.n);
+    const pick = open ? el('button', { type: 'button', className: 'small', textContent: 'Elegir esta', disabled: working }) : null;
+    if (pick) { let armed = 0; pick.addEventListener('click', async () => {
+      if (Date.now() - armed > 6000) { armed = Date.now(); pick.textContent = '¿Segura? Las demás se borran'; return; }
+      pick.disabled = true; const r = await api(`projects/${p.slug}/variante`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ n: b.n }) }); const data = r ? await r.json().catch(() => ({})) : {};
+      msg.style.color = r && r.ok ? 'var(--ok)' : 'var(--warn)'; msg.textContent = data.text || data.error || 'No se pudo elegir.'; if (r && r.ok) loadProjects(); else pick.disabled = false; }); }
+    return el('li', {}, el('div', { className: 'row' }, el('strong', { textContent: `Variante ${b.n}${p.run.picked === b.n ? ' · elegida' : ''}` }), el('span', { className: `chip ${b.ok ? 'ok' : 'bad'}`, textContent: b.ok ? 'Pasó' : 'Descartada' }),
+      open && b.site ? el('a', { href: `./p/${p.slug}--v${b.n}/`, target: '_blank', rel: 'noopener', textContent: 'Verla' }) : null, pick),
+      el('small', { textContent: `${b.ok ? b.note : b.why} · ${b.seconds} s · ${b.steps} pasos${b.gates.length ? ` · ${b.gates.map((g) => `${g.label} ${g.ok ? '✓' : '✗'}`).join(', ')}` : ''}` }));
+  });
+  return el('details', { open: !!waiting }, el('summary', { textContent: `Variantes (${bs.filter((b) => b.ok).length} de ${bs.length} pasaron)${waiting ? ' · falta elegir' : ''}` }), el('ul', { className: 'list' }, ...rows), msg);
+}
 function patternBox(p, patterns, working) {
   if (!patterns || !patterns.length) return null;
   const sel = el('select', { ariaLabel: `Forma de trabajo de ${p.name}`, disabled: working },
@@ -1081,7 +1098,7 @@ async function loadProjects() {
     const links = el('div', { className: 'row' }, p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: 'Abrir sitio' }) : null, el('a', { href: `./owner/projects/${p.slug}/descargar`, textContent: 'Descargar código' }), del);
     const files = el('details', {}, el('summary', { textContent: `Archivos (${p.files.length})` }), el('pre', { textContent: p.files.join('\n') }));
     return el('li', {}, el('div', { className: 'row' }, el('strong', { textContent: p.name }), el('span', { className: 'tag', textContent: p.status })),
-      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, patternBox(p, patterns, busy === p.slug), audit, hist, pub, links,
+      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, variantsBox(p, !!busy), patternBox(p, patterns, busy === p.slug), audit, hist, pub, links,
       p.qr ? el('img', { src: p.qr, alt: `Código QR de ${p.name}`, width: 160, height: 160 }) : null, files);
   }));
   const { jobs, passes = [], promptDays = 0, hooks = '' } = await json('jobs');

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -971,9 +971,9 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
   await check('Taller, selector de patrón: empieza siempre con un solo agente, anota quién eligió y por qué, no escala solo y no hace esperar a la voz', async () => {
     const { patternKey, preselect, settle, selectionNote, PATTERNS, PATTERN_KEYS, defaultSelection } = await import('../workshop/selector');
     must(patternKey('Agente único') === 'agente_unico' && patternKey('tubería') === 'tuberia' && patternKey('en paralelo') === 'paralelo' && patternKey('evaluador-optimizador') === 'evaluador' && patternKey('orquestador') === 'orquestador' && patternKey('constructor') === undefined && patternKey('') === undefined && patternKey('__proto__') === undefined, 'los nombres de patrón se reconocen y lo demás no');
-    must(PATTERN_KEYS.filter((k) => PATTERNS[k].ready).join() === 'agente_unico,tuberia', 'se ejecutan el agente único y, desde la etapa C, la tubería');
-    const notYet = settle('paralelo', 'selector', 'Motivo.', 2);
-    must(notYet.pattern === 'agente_unico' && notYet.suggested === 'paralelo' && /todavía no está disponible/.test(notYet.reason) && /iría mejor con el patrón Paralelo/.test(selectionNote(notYet)) && selectionNote(defaultSelection()) === '', 'un patrón que aún no existe queda como recomendado y se trabaja con un solo agente');
+    must(PATTERN_KEYS.filter((k) => PATTERNS[k].ready).join() === 'agente_unico,tuberia,paralelo', 'se ejecutan el agente único, la tubería (etapa C) y las variantes en paralelo (etapa D1)');
+    const notYet = settle('evaluador', 'selector', 'Motivo.', 2);
+    must(notYet.pattern === 'agente_unico' && notYet.suggested === 'evaluador' && /todavía no está disponible/.test(notYet.reason) && /iría mejor con el patrón Evaluador-optimizador/.test(selectionNote(notYet)) && selectionNote(defaultSelection()) === '', 'un patrón que aún no existe queda como recomendado y se trabaja con un solo agente');
     const asked = preselect('Haz una página', { forced: 'orquestador', project: 'tuberia' })!, fixed = preselect('Haz una página', { project: 'agente_unico' })!;
     must(asked.sel.by === 'javier' && asked.sel.forced && asked.sel.suggested === 'orquestador' && !asked.sized && fixed.sel.by === 'proyecto' && fixed.sel.forced && fixed.sel.pattern === 'agente_unico', 'lo que pide Javier manda sobre el patrón del proyecto, y ambos sobre el selector');
     must(preselect('Encargo de BOCETOS (todavía no es el trabajo final).')!.sized && preselect('x', { kind: 'adk' })!.sel.size === 2 && preselect('Haz una página') === undefined && preselect('Haz una página', { forced: 'inventado' }) === undefined, 'bocetos y ADK tienen forma fija; lo demás se le pregunta al selector');
@@ -991,7 +991,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const a = await go(mk(P.decisions), 'sel-recomienda');
     must(a.ms < 200 && /Encargo iniciado/.test(a.text), `arrancar no espera al selector: ${a.ms} ms`);
     must(a.run.pattern.key === 'agente_unico' && a.run.pattern.suggested === 'paralelo' && a.run.pattern.by === 'selector' && !a.run.pattern.forced && a.run.pattern.size === 2 && a.run.stop === 'verificado', `no quedó anotado lo que recomendó: ${JSON.stringify(a.run.pattern)}`);
-    must(a.row.pattern === 'agente_unico' && a.row.suggested === 'paralelo' && a.row.pattern_by === 'selector' && a.row.size === 2 && a.row.forced === 0 && /partes independientes/.test(a.row.pattern_reason), `la fila del encargo no lleva el patrón: ${JSON.stringify(a.row)}`);
+    must(a.row.pattern === 'agente_unico' && a.row.suggested === 'paralelo' && a.row.pattern_by === 'selector' && a.row.size === 2 && a.row.forced === 0 && /varias versiones/.test(a.row.pattern_reason) && /solo corren si Javier las pide/.test(a.row.pattern_reason), `la fila del encargo no lleva el patrón: ${JSON.stringify(a.row)}`);
     must((await P.db.query<any>('SELECT pattern FROM job_passes WHERE slug = $1', ['sel-recomienda'])).every((r) => r.pattern === 'agente_unico' || r.pattern === 'revisor'), 'las pasadas llevan el patrón con el que se ejecutó');
     const dec = (await P.db.query<any>(`SELECT outcome FROM decisions WHERE kind = 'patron_taller' ORDER BY id DESC`))[0];
     must(/Agente único \(recomendaba paralelo\): verificado/.test(dec?.outcome ?? '') && !P.decisions.inShadow('patron_taller') && !withJev.decisions.inShadow('patron_taller'), `la decisión queda con cómo le fue y no nace en sombra: ${dec?.outcome}`);
@@ -1026,7 +1026,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     P.decisions.useProviders(fake('deepseek', { answers: { nivel: { value: 0, confidence: null } } })); // como lo dejó la comprobación anterior: las que siguen no deben heredar un proveedor lento
     // La herramienta y el panel.
     const src = readFileSync(resolve(__dirname, '../../src/tools/tools.service.ts'), 'utf8'), ctl = readFileSync(resolve(__dirname, '../../src/owner/owner.controller.ts'), 'utf8');
-    must(/patron: \{ type: 'string', enum: PATTERN_KEYS/.test(src) && /\{ pattern: args\.patron \}/.test(src) && /@Post\('projects\/:slug\/patron'\)/.test(ctl) && /kind: 'adk'/.test(readFileSync(resolve(__dirname, '../../src/adk/adk-tasks.service.ts'), 'utf8')), 'forzar por voz, patrón por proyecto en el panel y ADK con su forma fija');
+    must(/patron: \{ type: 'string', enum: PATTERN_KEYS/.test(src) && /pattern: args\.variantes \? 'paralelo' : args\.patron/.test(src) && /@Post\('projects\/:slug\/patron'\)/.test(ctl) && /kind: 'adk'/.test(readFileSync(resolve(__dirname, '../../src/adk/adk-tasks.service.ts'), 'utf8')), 'forzar por voz, patrón por proyecto en el panel y ADK con su forma fija');
     return `arrancar tardó ${a.ms} ms con un selector de 400 ms; recomendado, forzado, por proyecto, por defecto, apagado y cancelado quedan bien anotados`;
   });
 
@@ -1228,6 +1228,74 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const tubRuns = await P.db.query<any>("SELECT stop FROM job_runs WHERE pattern = 'tuberia'");
     must(!!pa && pa.runs === 2 && pa.verified === 1 && pa.plans === 2 && pa.gate === 1 && tp.runs === tubRuns.filter((r) => r.stop !== 'aprobacion').length && tp.runs < tubRuns.length && typeof tp.avgSeconds === 'number' && typeof tp.avgTokens === 'number' && /Tuberías: /.test(readFileSync(resolve(__dirname, '../../public/js/dueno.js'), 'utf8')), `cifras por tubería: ${JSON.stringify(pa)} ${JSON.stringify(tp)}`);
     return 'tres lectores → AUDITORIA.md (servidor) → docs/plan.md → pausa; con el «sí» aplica una sola vez; sin auditoría o sin plan no sigue';
+  });
+
+  await check('Taller, variantes en paralelo: cada rama en su copia, el servidor descarta las que fallan y el proyecto solo cambia cuando Javier elige', async () => {
+    const { branchPrompt, branchNote, branchSlug, copyTree, BRANCH_SLUG, BRANCH_HINTS } = await import('../workshop/branches');
+    const { treeHash, STOP_TEXT } = await import('../workshop/gates'); const { PATTERNS } = await import('../workshop/selector');
+    // 1) Piezas sueltas.
+    const bp = branchPrompt('Haz la página', 2, 3, true);
+    must(bp.startsWith('Haz la página') && /VARIANTE 2 de 3/.test(bp) && bp.includes(BRANCH_HINTS[1]) && /lee ESTADO\.md/.test(bp) && !/lee ESTADO\.md/.test(branchPrompt('x', 1, 2, false)) && /DIRECCIÓN:/.test(bp), 'cada rama sabe que es una variante y cuál es su dirección');
+    must(branchNote('Hice todo.\nDIRECCIÓN: sobria, **azul** y <b>clara</b>', 1) === 'sobria, azul y b clara /b' && branchNote('sin línea', 2) === BRANCH_HINTS[1] && branchSlug('mi-sitio', 3) === 'mi-sitio--v3' && BRANCH_SLUG.exec('mi-sitio--v3')![1] === 'mi-sitio' && !BRANCH_SLUG.test('mi-sitio--v5') && !BRANCH_SLUG.test('mi-sitio-v3'), 'nombre de carpeta y frase de la variante');
+    const cs = realpathSync(mkdtempSync(join(tmpdir(), 'copia-'))), cd = join(cs, '..', `copia-dst-${Date.now()}`);
+    mkdirSync(join(cs, 'sitio')); mkdirSync(join(cs, 'node_modules/x'), { recursive: true }); mkdirSync(join(cs, '.git')); writeFileSync(join(cs, 'sitio/index.html'), 'hola'); writeFileSync(join(cs, 'node_modules/x/a.js'), '1'); writeFileSync(join(cs, '.git/HEAD'), 'x'); symlinkSync('/etc/hosts', join(cs, 'enlace'));
+    copyTree(cs, cd);
+    must(readFileSync(join(cd, 'sitio/index.html'), 'utf8') === 'hola' && !existsSync(join(cd, 'node_modules')) && !existsSync(join(cd, '.git')) && !existsSync(join(cd, 'enlace')) && (statSync(cd).mode & 0o777) === 0o777, 'la copia va sin dependencias, sin historial y sin enlaces');
+    rmSync(cs, { recursive: true, force: true }); rmSync(cd, { recursive: true, force: true });
+
+    const mk = (d: any, cfg: any = wcfg) => new WorkshopService(cfg, usage, P.db, d), lines = (f: string) => (existsSync(join(fakeDir, f)) ? readFileSync(join(fakeDir, f), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const plan = (slug: string, steps: any[]) => { writeFileSync(join(fakeDir, `plan-${slug}.json`), JSON.stringify(steps)); writeFileSync(join(fakeDir, `n-${slug}`), '0'); };
+    const go = async (w: any, start: () => string) => { const seen: any[] = []; w.onProgress((x: any) => seen.push(JSON.parse(JSON.stringify(x)))); const fin = new Promise<any>((r) => w.onDone(r)), text = start(); const d = await Promise.race([fin, wait(60_000).then(() => { throw new Error(`no terminó: ${text}`); })]); await wait(150); return { text, d, run: d.project.run, seen }; };
+    const page = (t: string) => ({ 'sitio/index.html': `<title>${t}</title>` }), w = mk(undefined), FORM = 'http://localhost/formulario', TASK = 'Hazme la portada de la tienda en tres versiones';
+    // 2) Proyecto que ya existe. Tres variantes: la 1 y la 3 pasan, la 2 deja un enlace roto (el servidor la descarta).
+    plan('var-tienda', [{ write: page('Original') }]); await go(w, () => w.start('var-tienda', 'Página de prueba de la tienda', FORM, true));
+    const dir = w.dir('var-tienda'), before = treeHash(dir), session0 = w.list().find((x: any) => x.slug === 'var-tienda')!.sessionId;
+    plan('var-tienda--v1', [{ write: page('Uno'), say: 'Listo.\nDIRECCIÓN: sobria y azul' }]); plan('var-tienda--v2', [{ write: { 'sitio/index.html': '<title>Dos</title><a href="falta.html">x</a>' }, say: 'Listo.\nDIRECCIÓN: atrevida' }]); plan('var-tienda--v3', [{ write: page('Tres'), say: 'Listo.\nDIRECCIÓN: cálida' }]);
+    const a = await go(w, () => w.start('var-tienda', TASK, FORM, false, undefined, undefined, { pattern: 'paralelo', branches: 3 }));
+    const bs = a.run.branches, p0: any = w.list().find((x: any) => x.slug === 'var-tienda')!;
+    must(a.run.stop === 'eleccion' && a.d.ok === false && p0.status === 'libre' && a.run.pattern.key === 'paralelo' && a.run.pattern.by === 'javier' && bs.map((b: any) => `${b.n}:${b.ok}`).join() === '1:true,2:false,3:true' && /no pasó: /.test(bs[1].why) && bs[0].note === 'sobria y azul' && bs[0].site && bs[0].gates.length >= 1 && bs[0].gates.every((g: any) => g.ok), `debían quedar dos variantes: ${JSON.stringify(bs?.map((b: any) => [b.n, b.ok, b.why]))} ${a.run.stop}`);
+    must(treeHash(dir) === before && p0.sessionId === session0 && p0.variants.items.map((i: any) => i.n).join() === '1,3' && existsSync(w.dir('var-tienda--v1')) && !existsSync(w.dir('var-tienda--v2')) && existsSync(w.dir('var-tienda--v3')) && readFileSync(join(w.dir('var-tienda--v1'), 'sitio/index.html'), 'utf8').includes('Uno'), 'el proyecto no cambió y solo quedan las copias de las variantes que pasaron');
+    const av = lines('argv-var-tienda--v1.txt')[0], ae = lines('env-var-tienda--v1.txt')[0], off = av[av.indexOf('--disallowedTools') + 1];
+    must(/VARIANTE 1 de 3/.test(av[1]) && av[1].startsWith(TASK) && !av.includes('--resume') && off === 'Agent,Task' && ae.TALLER_QUEDAN_AGENTES === '0' && ae.TALLER_PASOS === '25' && ae.CLAUDE_CODE_OAUTH_TOKEN === wcfg.claudeToken && !('DEEPSEEK_API_KEY' in ae) && lines('argv-var-tienda.txt').length === 1, 'cada rama corre en sesión propia, sin subagentes, con su cupo y sin las claves del avatar; el proyecto no recibe ninguna tanda');
+    // (La carpeta temporal de las pruebas pasa por un enlace del sistema; para probar las direcciones se abre el mismo taller con la ruta real.)
+    const viewer = async () => { await wait(200); const x = mk(undefined, Object.assign(Object.create(Object.getPrototypeOf(wcfg)), wcfg, { dataDir: realpathSync(wcfg.dataDir) })); await x.onModuleInit(); return x; };
+    const v1 = await viewer();
+    must(!!v1.siteFile('var-tienda--v1', '') && !!v1.siteFile('var-tienda--v3', 'index.html') && v1.siteFile('var-tienda--v2', '') === null && v1.siteFile('var-tienda--v4', '') === null && v1.siteFile('otro--v1', '') === null && /Original/.test(readFileSync(v1.siteFile('var-tienda', '')!, 'utf8')) && /Uno/.test(readFileSync(v1.siteFile('var-tienda--v1', '')!, 'utf8')), 'solo se pueden ver las variantes que esperan elección');
+    const rows = await P.db.query<any>('SELECT pattern, stage, ok FROM job_passes WHERE slug = $1 AND pattern = $2 ORDER BY stage', ['var-tienda', 'paralelo']);
+    must(rows.map((r) => `${r.stage}:${r.ok}`).join() === 'variante-1:1,variante-2:1,variante-3:1', `cada variante deja su fila en el registro: ${JSON.stringify(rows)}`);
+    const fin = a.seen.at(-1).done, mid = a.seen.filter((x: any) => x.active && x.branches);
+    must(mid.length >= 1 && mid.every((x: any) => x.phase === 'variantes' && /^Variantes · \d de 3$/.test(x.stages.find((y: any) => y.id === 'variantes').label)) && fin.wait === true && /cuál variante/.test(fin.ask) && fin.stages.map((y: any) => `${y.id}:${y.state}`).join() === 'variantes:hecho,eleccion:espera' && /VARIANTES LISTAS \(2 de 3; el proyecto todavía NO ha cambiado\)/.test(a.d.summary) && /Variante 2 \(DESCARTADA\)/.test(a.d.summary), `la franja muestra las variantes y la espera: ${JSON.stringify(fin.stages)}`);
+    // 3) Elegir: la 2 no está; la 3 pasa a ser el proyecto con su conversación, y todo lo demás se borra.
+    must(/NO se eligió nada: la variante 2 no está/.test(await w.pick('var-tienda', 2)) && /NO se eligió nada/.test(await w.pick('var-tienda', 9)) && treeHash(dir) === before, 'una variante descartada o inexistente no se puede elegir');
+    const picked = await w.pick('var-tienda', 3), p1: any = w.list().find((x: any) => x.slug === 'var-tienda')!;
+    must(/^Listo: la variante 3 quedó como el proyecto/.test(picked) && readFileSync(join(dir, 'sitio/index.html'), 'utf8').includes('Tres') && p1.sessionId === 's-var-tienda--v3' && !p1.variants && p1.run.stop === 'verificado' && p1.run.picked === 3 && p1.run.gates.length >= 1 && !!p1.check?.ok && !existsSync(w.dir('var-tienda--v1')) && !existsSync(w.dir('var-tienda--v3')) && !existsSync(w.dir('var-tienda--old')) && (await viewer()).siteFile('var-tienda--v3', '') === null, `la elegida debía quedar como el proyecto: ${picked}`);
+    await wait(150); const jr = (await P.db.query<any>('SELECT stop, verified FROM job_runs WHERE slug = $1 ORDER BY id DESC LIMIT 1', ['var-tienda']))[0];
+    must(jr.stop === 'verificado' && Number(jr.verified) === 1 && /NO se eligió nada: el proyecto .* no tiene variantes esperando/.test(await w.pick('var-tienda', 1)), 'la elección actualiza el registro y solo se elige una vez');
+    // 4) Ninguna sirve: el proyecto sigue igual y no queda ninguna copia.
+    const before2 = treeHash(dir); for (const n of [1, 2]) plan(`var-tienda--v${n}`, [{ write: { 'sitio/index.html': '<title>Mal</title><img src="no-hay.png" alt="x">' } }]);
+    const e = await go(w, () => w.start('var-tienda', TASK, FORM, false, undefined, undefined, { pattern: 'paralelo', branches: 2 }));
+    must(e.run.stop === 'ramas' && treeHash(dir) === before2 && !w.list().find((x: any) => x.slug === 'var-tienda')!.variants && !existsSync(w.dir('var-tienda--v1')) && !existsSync(w.dir('var-tienda--v2')) && /Ninguna de las 2 variantes sirvió/.test(e.d.summary) && e.seen.at(-1).done.stages.at(0).state === 'mal', `sin variantes buenas el proyecto no cambia: ${e.run.stop}`);
+    // 5) Tope de ramas, proyecto nuevo, y un encargo nuevo descarta las variantes sin elegir; las vencidas se borran solas.
+    for (const n of [1, 2, 3, 4]) plan(`var-nuevo--v${n}`, [{ write: page(`N${n}`) }]);
+    const f = await go(w, () => w.start('var-nuevo', 'Portada nueva en muchas versiones', FORM, true, undefined, undefined, { pattern: 'paralelo', branches: 9 }));
+    must(f.run.stop === 'eleccion' && f.run.branches.length === 4 && !existsSync(join(w.dir('var-nuevo'), 'sitio')) && !!(await viewer()).siteFile('var-nuevo--v4', ''), `máximo cuatro ramas, también en un proyecto nuevo: ${f.run.branches?.length}`);
+    const pv: any = w.list().find((x: any) => x.slug === 'var-nuevo')!; pv.variants.at = new Date(Date.now() - 8 * 86_400_000).toISOString(); w.purgeVariants();
+    must(!pv.variants && [1, 2, 3, 4].every((n) => !existsSync(w.dir(`var-nuevo--v${n}`))) && /no tiene variantes esperando/.test(await w.pick('var-nuevo', 1)), 'las variantes que nadie elige en 7 días se borran');
+    for (const n of [1, 2]) plan(`var-nuevo--v${n}`, [{ write: page(`M${n}`) }]);
+    await go(w, () => w.start('var-nuevo', 'Portada nueva en dos versiones', FORM, false, undefined, undefined, { pattern: 'paralelo', branches: 2 }));
+    plan('var-nuevo', [{ write: page('Directo') }]); const g = await go(w, () => w.start('var-nuevo', 'Mejor hazla directa, azul', FORM, false, undefined, undefined, { pattern: 'agente_unico' }));
+    must(g.run.stop === 'verificado' && !w.list().find((x: any) => x.slug === 'var-nuevo')!.variants && !existsSync(w.dir('var-nuevo--v1')) && /Directo/.test(readFileSync(join(w.dir('var-nuevo'), 'sitio/index.html'), 'utf8')), 'un encargo nuevo descarta las variantes sin elegir');
+    // 6) Apagado, ADK y «solo a pedido».
+    plan('var-apagado', [{ write: page('x') }]); const wo = mk(undefined, Object.assign(Object.create(Object.getPrototypeOf(wcfg)), wcfg, { tallerMaxBranches: 0 }));
+    const h = await go(wo, () => wo.start('var-apagado', 'Portada en tres versiones', FORM, true, undefined, undefined, { pattern: 'paralelo' }));
+    must(h.run.pattern.key === 'agente_unico' && h.run.pattern.suggested === 'paralelo' && /apagadas/.test(h.run.pattern.reason) && !h.run.branches && wcfg.tallerOnRequest.join() === 'paralelo,orquestador' && wcfg.tallerMaxBranches === 4 && wcfg.tallerBranches === 3 && PATTERNS.paralelo.ready, 'con TALLER_MAX_RAMAS=0 trabaja un solo agente');
+    // 7) Cómo se entera y cómo elige Javier.
+    const { doneText, TG_CONFIRM } = await import('../telegram/telegram-chat.service');
+    const tgText = doneText({ ...a.d, project: { ...a.d.project, run: a.run } }, 'https://ejemplo.test');
+    const src = (f2: string) => readFileSync(resolve(__dirname, '../../', f2), 'utf8'), gw = src('src/session/session.gateway.ts'), tools = src('src/tools/tools.service.ts'), ctl = src('src/owner/owner.controller.ts');
+    must(/hizo 2 variantes/.test(tgText) && tgText.includes('https://ejemplo.test/p/var-tienda--v1/') && tgText.includes('https://ejemplo.test/p/var-tienda--v3/') && !tgText.includes('--v2/') && /Descartadas: la 2/.test(tgText) && /Responde con el número/.test(tgText) && TG_CONFIRM.programar({ elegir: 3, proyecto: 'x' }).key === 'programar-elegir' && TG_CONFIRM.programar({ seguir: true }).key === 'programar-seguir'
+      && /r\.stop === 'eleccion'/.test(gw) && /No elijas por él/.test(gw) && /--v\$\{b\.n\}\//.test(gw) && /workshop\.pick\(String\(args\.proyecto/.test(tools) && /variantes: \{ type: 'integer', minimum: 2, maximum: 4/.test(tools) && /@Post\('projects\/:slug\/variante'\)/.test(ctl) && /variantsBox/.test(src('public/js/dueno.js')) && /Variantes listas: elige una/.test(src('public/js/work.js')) && /espera a que Javier elija/.test(STOP_TEXT.eleccion), `voz, Telegram, panel y franja preguntan cuál: ${tgText}`);
+    return '3 variantes → 2 pasan → el proyecto intacto → elegir una (con su conversación) → las demás se borran; ninguna buena, vencidas y encargo nuevo no dejan copias';
   });
 
   await check('Taller: la auditoría usa tres lectores de solo lectura en paralelo y no cambia nada', async () => {

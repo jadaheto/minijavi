@@ -79,3 +79,6 @@ intento, la barrita de ese paso queda en rojo y el título dice «Se detuvo en u
 
 Con la tubería de revisión la lista es *Auditar → Plan → Aplicar → Comprobar → Revisor → Listo*. Al terminar el plan la
 franja queda en ámbar con el título «Plan listo: espera tu «sí»» y la barrita de «Aplicar» en espera.
+
+Con variantes en paralelo la lista es *Variantes · 2 de 3 → Tu elección*: el contador sube cuando cada variante termina y
+pasa sus comprobaciones. Al cerrar, la franja queda en ámbar con «Variantes listas: elige una».
