@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { EvalCase, parseCases, seedCases } from './cases';
-import { fewCasesNote, HELP, parseArgs, pickCases, report, runEval, summarize } from './runner';
+import { compareReport, compareSummary, fewCasesNote, HELP, makeRunner, parseArgs, parseSide, pickCases, report, runCompare, runEval, SideConfig, sideText, summarize } from './runner';
 
 /**
  * `npm run evaluar`: corre los casos de evaluación del taller en una carpeta y una base TEMPORALES. No toca los proyectos
@@ -23,9 +23,19 @@ async function main() {
   }
   const cases = pickCases(all, a);
   if (!cases.length) { console.error('No hay casos que correr con esas opciones.'); process.exit(2); }
-  const total = cases.length * a.reps;
-  console.log(`Casos: ${cases.length} (${cases.filter((c) => c.source === 'ejemplo').length} de ejemplo, ${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps} · modelo: ${a.model} · forma: ${a.pattern || 'la que elija el selector'} · revisor: ${a.review ? 'sí' : 'no'}`);
+  let sides: [SideConfig, SideConfig] | undefined;
+  if (a.compare) {
+    if (!a.a.trim() && !a.b.trim()) { console.error('Para comparar hacen falta --a "<config>" y --b "<config>" (al menos una distinta). Mira --ayuda.'); process.exit(2); }
+    const sa = parseSide('A', a.a, a.model), sb = parseSide('B', a.b, a.model);
+    for (const x of [sa, sb]) if (typeof x === 'string') { console.error(x); process.exit(2); }
+    sides = [sa as SideConfig, sb as SideConfig];
+    if (sideText(sides[0]) === sideText(sides[1])) { console.error('Las dos configuraciones son iguales: no hay nada que comparar.'); process.exit(2); }
+  } else if (a.a || a.b) { console.error('--a y --b solo se usan con --comparar.'); process.exit(2); }
+  const total = cases.length * a.reps * (sides ? 2 : 1);
+  if (sides) console.log(`Comparación sobre ${cases.length} ${cases.length === 1 ? 'caso' : 'casos'} (${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps}\n  A: ${sideText(sides[0])}\n  B: ${sideText(sides[1])}`);
+  else console.log(`Casos: ${cases.length} (${cases.filter((c) => c.source === 'ejemplo').length} de ejemplo, ${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps} · modelo: ${a.model} · forma: ${a.pattern || 'la que elija el selector'} · revisor: ${a.review ? 'sí' : 'no'}`);
   const few = fewCasesNote(cases.length); if (few) console.log(few);
+  if (sides && a.reps < 2) console.log('Con una sola repetición, una diferencia de un caso puede ser azar.');
   console.log(`${total === 1 ? 'Es 1 encargo REAL' : `Son ${total} encargos REALES`} de Claude Code${total === 1 ? '' : ', uno tras otro'} (cada uno suele tardar de 1 a 4 minutos). ${total === 1 ? 'Gasta' : 'Gastan'} tu suscripción.`);
   if (!a.yes) {
     if (!process.stdin.isTTY) { console.error('Para correr sin preguntar agrega --si.'); process.exit(2); }
@@ -35,23 +45,42 @@ async function main() {
   }
   if (existsSync('.env')) process.loadEnvFile('.env');
   if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) { console.error('Falta CLAUDE_CODE_OAUTH_TOKEN en el .env: sin eso el taller no puede trabajar.'); process.exit(2); }
-  const data = realpathSync(mkdtempSync(join(tmpdir(), 'minijavi-eval-')));
-  // Nada de esta corrida sale de la máquina salvo los proveedores de modelos: base y carpeta temporales, sin Telegram, sin
-  // Plane, sin tareas programadas, sin modo negocio. La base de producción nunca se usa.
-  Object.assign(process.env, { DATA_DIR: data, DATABASE_URL: '', MODO: '', TALLER_USER: '', TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', TELEGRAM_BUTTONS: '0', PLANE_MCP_URL: '', RESUMEN_HORA: '-1', NOTICIAS_URL: '',
-    NOTICIAS_COLOMBIA: '0', CORREO_AVISOS_MIN: '0', ALERT_CHECK_MINUTES: '600', BACKUP_TELEGRAM: '0', RUTINAS: '0', ADK_TAREAS: '0', CLAUDE_MODEL: a.model, TALLER_REVIEW: a.review ? '1' : '0', TALLER_GIT: '0',
-    TALLER_MAX_MINUTES: process.env.EVALUAR_MAX_MINUTOS || '15', TALLER_MAX_PROJECTS: '50' });
   const { NestFactory } = await import('@nestjs/core'), { AppModule } = await import('../app.module');
   const { WorkshopService } = await import('../workshop/workshop.service'), { DbService } = await import('../db/db.service');
-  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
-  const ws = app.get(WorkshopService), db = app.get(DbService), t0 = Date.now();
-  const results = await runEval(ws as any, db, cases, { model: a.model, pattern: a.pattern || undefined, reps: a.reps, formUrl: 'http://localhost/formulario', waitMinutes: Number(process.env.TALLER_MAX_MINUTES) + 5 }, (l) => console.log(l));
-  console.log(`\n${report(cases, results)}`);
+  const maxMin = process.env.EVALUAR_MAX_MINUTOS || '15', dirs: string[] = [], original = { ...process.env };
+  /** Un taller completo con su carpeta y su base TEMPORALES. La configuración se lee al crearlo: cada lado tiene la suya. */
+  const open = async (model: string, review: boolean, extra: Record<string, string> = {}) => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), 'minijavi-eval-'))); dirs.push(data);
+    for (const k of Object.keys(process.env)) if (!(k in original)) delete process.env[k];
+    Object.assign(process.env, original, extra);
+    // Nada de esta corrida sale de la máquina salvo los proveedores de modelos: base y carpeta temporales, sin Telegram, sin
+    // Plane, sin tareas programadas, sin modo negocio. La base de producción nunca se usa. Esto va DESPUÉS de lo que pida cada lado.
+    Object.assign(process.env, { DATA_DIR: data, DATABASE_URL: '', MODO: '', TALLER_USER: '', TELEGRAM_BOT_TOKEN: '', TELEGRAM_CHAT_ID: '', TELEGRAM_BUTTONS: '0', PLANE_MCP_URL: '', RESUMEN_HORA: '-1', NOTICIAS_URL: '',
+      NOTICIAS_COLOMBIA: '0', CORREO_AVISOS_MIN: '0', ALERT_CHECK_MINUTES: '600', BACKUP_TELEGRAM: '0', RUTINAS: '0', ADK_TAREAS: '0', CLAUDE_MODEL: model, TALLER_REVIEW: review ? '1' : '0', TALLER_GIT: '0',
+      TALLER_MAX_MINUTES: maxMin, TALLER_MAX_PROJECTS: '50' });
+    const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+    return { ws: app.get(WorkshopService) as any, db: app.get(DbService) };
+  };
+  const t0 = Date.now(), waitMinutes = Number(maxMin) + 5, formUrl = 'http://localhost/formulario';
   const outDir = resolve(process.cwd(), 'data', 'evaluacion'); mkdirSync(outDir, { recursive: true });
-  const file = join(outDir, `corrida-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), options: { model: a.model, pattern: a.pattern, reps: a.reps, review: a.review }, summary: summarize(results), results }, null, 1));
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let file: string;
+  if (sides) {
+    const [sa, sb] = sides, ta = await open(sa.model, sa.review, sa.env), tb = await open(sb.model, sb.review, sb.env);
+    const run = (s: SideConfig, t: { ws: any; db: any }) => makeRunner(t.ws, t.db, { model: s.model, pattern: s.pattern || undefined, reps: a.reps, formUrl, waitMinutes }, (l) => console.log(l), s.label);
+    const res = await runCompare(run(sa, ta), run(sb, tb), cases, a.reps);
+    console.log(`\n${compareReport(cases, res, sa, sb)}`);
+    file = join(outDir, `comparacion-${stamp}.json`);
+    writeFileSync(file, JSON.stringify({ kind: 'comparacion', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), reps: a.reps, a: { config: sideText(sa), results: res.A }, b: { config: sideText(sb), results: res.B }, summary: compareSummary(cases, res) }, null, 1));
+  } else {
+    const t = await open(a.model, a.review);
+    const results = await runEval(t.ws, t.db, cases, { model: a.model, pattern: a.pattern || undefined, reps: a.reps, formUrl, waitMinutes }, (l) => console.log(l));
+    console.log(`\n${report(cases, results)}`);
+    file = join(outDir, `corrida-${stamp}.json`);
+    writeFileSync(file, JSON.stringify({ kind: 'corrida', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), options: { model: a.model, pattern: a.pattern, reps: a.reps, review: a.review }, summary: summarize(results), results }, null, 1));
+  }
   console.log(`\nDetalle guardado en ${file}`);
-  if (!a.keep) rmSync(data, { recursive: true, force: true }); else console.log(`Carpeta temporal conservada: ${data}`);
+  if (!a.keep) for (const d of dirs) rmSync(d, { recursive: true, force: true }); else console.log(`Carpetas temporales conservadas: ${dirs.join(', ')}`);
   process.exit(0);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

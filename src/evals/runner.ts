@@ -13,7 +13,7 @@ export interface EvalResult {
   case: string; name: string; rep: number; slug: string; started: boolean; stop: string; verified: boolean; seconds: number; passes: number; steps: number;
   pattern: string; suggested: string; model: string; usd: number; tokens: number; failing: string[]; denied: number; review: string; design: number | null; kb: number | null; backup: boolean; note?: string;
 }
-export interface EvalArgs { files: string[]; seeds: boolean; only: string; model: string; pattern: string; reps: number; review: boolean; yes: boolean; max: number; keep: boolean; help: boolean; bad: string[] }
+export interface EvalArgs { files: string[]; seeds: boolean; only: string; model: string; pattern: string; reps: number; review: boolean; yes: boolean; max: number; keep: boolean; help: boolean; bad: string[]; compare: boolean; a: string; b: string }
 
 /** Lo mínimo que el comando necesita del taller y de la base (así se puede probar con un taller simulado). */
 export interface EvalWorkshop {
@@ -23,12 +23,13 @@ export interface EvalWorkshop {
 export interface EvalDb { query<T = any>(sql: string, params?: unknown[]): Promise<T[]> }
 
 export function parseArgs(argv: string[]): EvalArgs {
-  const a: EvalArgs = { files: [], seeds: true, only: '', model: 'haiku', pattern: '', reps: 1, review: false, yes: false, max: 0, keep: false, help: false, bad: [] };
+  const a: EvalArgs = { files: [], seeds: true, only: '', model: 'haiku', pattern: '', reps: 1, review: false, yes: false, max: 0, keep: false, help: false, bad: [], compare: false, a: '', b: '' };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], next = () => argv[++i] ?? '';
     if (k === '--casos') a.files.push(next()); else if (k === '--sin-ejemplos') a.seeds = false; else if (k === '--solo') a.only = next().toLowerCase();
     else if (k === '--modelo') a.model = next() || 'haiku'; else if (k === '--patron') a.pattern = next();
     else if (k === '--repeticiones') a.reps = Math.max(1, Math.min(5, Math.round(Number(next())) || 1)); else if (k === '--max') a.max = Math.max(0, Math.round(Number(next())) || 0);
+    else if (k === '--comparar') a.compare = true; else if (k === '--a') a.a = next(); else if (k === '--b') a.b = next();
     else if (k === '--revisor') a.review = true; else if (k === '--si') a.yes = true; else if (k === '--conservar') a.keep = true; else if (k === '--ayuda' || k === '-h' || k === '--help') a.help = true;
     else a.bad.push(k);
   }
@@ -46,7 +47,15 @@ export const HELP = `npm run evaluar -- [opciones]
   --repeticiones <n>    Veces que se corre cada caso (1 a 5). Con una sola no se distingue el azar de una mejora.
   --revisor             Enciende el revisor independiente (gasta más).
   --si                  No pregunta antes de empezar.
-  --conservar           No borra la carpeta temporal al terminar.`;
+  --conservar           No borra la carpeta temporal al terminar.
+
+  Comparar dos configuraciones sobre los mismos casos (el doble de encargos):
+  --comparar --a "<config>" --b "<config>"
+      Cada config es una lista clave=valor separada por comas: modelo, patron, revisor=si y variables TALLER_ del
+      funcionamiento. Ejemplos:
+        --a "modelo=haiku" --b "modelo=sonnet"
+        --a "patron=agente_unico" --b "patron=tuberia"
+        --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXTO=corto"`;
 
 export function pickCases(all: EvalCase[], a: Pick<EvalArgs, 'only' | 'max'>): EvalCase[] {
   let list = a.only ? all.filter((c) => c.key.includes(a.only) || c.name.toLowerCase().includes(a.only)) : all.slice();
@@ -61,22 +70,21 @@ export function fewCasesNote(n: number): string {
 
 const rand = () => Math.random().toString(16).slice(2, 8).padEnd(6, '0');
 
-export async function runEval(ws: EvalWorkshop, db: EvalDb, cases: EvalCase[], o: EvalOptions, log: (line: string) => void = () => undefined): Promise<EvalResult[]> {
-  const out: EvalResult[] = [];
+/** Prepara un taller para correr casos de uno en uno (escucha su aviso de cierre una sola vez). */
+export function makeRunner(ws: EvalWorkshop, db: EvalDb, o: EvalOptions, log: (line: string) => void = () => undefined, tag = '') {
   let waiting: ((d: any) => void) | undefined;
   ws.onDone((d) => { const w = waiting; waiting = undefined; w?.(d); });
-  // Las repeticiones van intercaladas (todos los casos, luego otra vez todos): así un mal rato de red no cae en un solo caso.
-  for (let rep = 1; rep <= o.reps; rep++) for (const c of cases) {
-    const name = `ev-${c.key.slice(0, 22)}-${rand()}`;
+  return async (c: EvalCase, rep: number): Promise<EvalResult> => {
+    const name = `ev-${c.key.slice(0, 22)}-${rand()}`, pre = tag ? `[${tag}] ` : '';
     const base: EvalResult = { case: c.key, name: c.name, rep, slug: '', started: false, stop: 'no_arranco', verified: false, seconds: 0, passes: 0, steps: 0, pattern: '', suggested: '', model: o.model, usd: 0, tokens: 0, failing: [], denied: 0, review: '', design: null, kb: null, backup: false };
     const done = new Promise<any>((r) => { waiting = r; });
     let said = '';
     try { said = ws.start(name, c.task, o.formUrl, true, o.model, undefined, { ...(o.pattern ? { pattern: o.pattern } : {}), ...(hasBase(c) ? { seed: (dir: string) => seedProject(c, dir) } : {}) }); } catch (e) { said = `error: ${(e as Error).message}`; }
-    if (!/iniciad/i.test(said)) { waiting = undefined; out.push({ ...base, note: said.slice(0, 200) }); log(`✗ ${c.key} (${rep}): no arrancó: ${said.slice(0, 120)}`); continue; }
+    if (!/iniciad/i.test(said)) { waiting = undefined; log(`${pre}✗ ${c.key} (${rep}): no arrancó: ${said.slice(0, 120)}`); return { ...base, note: said.slice(0, 200) }; }
     let timer: NodeJS.Timeout | undefined;
     const d = await Promise.race([done, new Promise<null>((r) => { timer = setTimeout(() => r(null), o.waitMinutes * 60_000); })]);
     clearTimeout(timer);
-    if (!d) { waiting = undefined; try { ws.cancel(); } catch { /* nada que cancelar */ } await new Promise((r) => setTimeout(r, 3000)); out.push({ ...base, started: true, stop: 'sin_respuesta', note: `no terminó en ${o.waitMinutes} min` }); log(`✗ ${c.key} (${rep}): sin respuesta`); continue; }
+    if (!d) { waiting = undefined; try { ws.cancel(); } catch { /* nada que cancelar */ } await new Promise((r) => setTimeout(r, 3000)); log(`${pre}✗ ${c.key} (${rep}): sin respuesta`); return { ...base, started: true, stop: 'sin_respuesta', note: `no terminó en ${o.waitMinutes} min` }; }
     await new Promise((r) => setTimeout(r, 300)); // que el registro de la última tanda alcance a escribirse
     const p = d.project, run = p.run ?? {}, slug: string = p.slug, dir = ws.dir(slug);
     const passes = await db.query<{ tokens_in: number; tokens_out: number; usd: number; pattern: string }>('SELECT tokens_in, tokens_out, usd, pattern FROM job_passes WHERE slug = $1', [slug]).catch(() => []);
@@ -85,9 +93,48 @@ export async function runEval(ws: EvalWorkshop, db: EvalDb, cases: EvalCase[], o
       pattern: run.pattern?.key ?? 'agente_unico', suggested: run.pattern?.suggested ?? '', usd: +passes.reduce((a, x) => a + Number(x.usd), 0).toFixed(4), tokens: passes.reduce((a, x) => a + Number(x.tokens_in) + Number(x.tokens_out), 0),
       failing: (run.gates ?? []).filter((g: any) => !g.ok).map((g: any) => String(g.id)), denied: (run.denied ?? []).reduce((a: number, x: any) => a + (Number(x.n) || 1), 0), review: run.review?.verdict ?? '',
       design: weight && strict?.linted ? strict.findings.length : null, kb: weight?.kb ?? null, backup: !!run.backup };
-    out.push(r);
-    log(`${r.verified ? '✓' : '✗'} ${c.key} (${rep}): ${r.stop} · ${r.seconds} s · ${r.pattern} · ${r.steps} pasos · ${r.usd.toFixed(2)} USD equiv.${r.design !== null ? ` · ${r.design} obs. de diseño` : ''}`);
+    log(`${pre}${r.verified ? '✓' : '✗'} ${c.key} (${rep}): ${r.stop} · ${r.seconds} s · ${r.pattern} · ${r.steps} pasos · ${r.usd.toFixed(2)} USD equiv.${r.design !== null ? ` · ${r.design} obs. de diseño` : ''}`);
     await ws.remove(slug).catch(() => undefined);
+    return r;
+  };
+}
+
+export async function runEval(ws: EvalWorkshop, db: EvalDb, cases: EvalCase[], o: EvalOptions, log: (line: string) => void = () => undefined): Promise<EvalResult[]> {
+  const out: EvalResult[] = [], one = makeRunner(ws, db, o, log);
+  // Las repeticiones van intercaladas (todos los casos, luego otra vez todos): así un mal rato de red no cae en un solo caso.
+  for (let rep = 1; rep <= o.reps; rep++) for (const c of cases) out.push(await one(c, rep));
+  return out;
+}
+
+// ---- Comparar dos configuraciones (F2): los mismos casos con A y con B, alternando quién va primero ----
+export interface SideConfig { label: 'A' | 'B'; model: string; pattern: string; review: boolean; env: Record<string, string>; text: string }
+/** Variables del taller que una configuración puede cambiar. Nada de claves, rutas, usuario ni límites de tiempo del comando. */
+const SIDE_ENV = /^TALLER_(CONTEXTO|SELECTOR|TUBERIAS|TUBERIAS_A_PEDIDO|PATRONES_A_PEDIDO|GANCHOS|DISENO|AUTO_FIX|MAX_PASSES|NO_PROGRESS|PASOS|MAX_WEB|MAX_SUBAGENTES|MAX_PARTES|MAX_RAMAS|RAMAS|RONDAS|SESSION_JOBS|REVIEW_MODEL|MODELO_PLAN|MODELO_PARTES|AUTO_MODELS)$/;
+/** "modelo=sonnet,patron=tuberia,revisor=si,TALLER_CONTEXTO=corto" → la configuración de un lado. Devuelve un texto si algo no se entiende. */
+export function parseSide(label: 'A' | 'B', text: string, fallbackModel: string): SideConfig | string {
+  const side: SideConfig = { label, model: fallbackModel, pattern: '', review: false, env: {}, text: text.trim() };
+  for (const part of text.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const eq = part.indexOf('='); if (eq < 1) return `En la configuración ${label}, «${part}» no tiene la forma clave=valor.`;
+    const k = part.slice(0, eq).trim(), v = part.slice(eq + 1).trim();
+    if (k === 'modelo') { if (!/^[a-z0-9.-]{2,40}$/i.test(v)) return `Modelo no válido en ${label}: ${v}`; side.model = v; }
+    else if (k === 'patron') { if (!/^[a-z_]{3,20}$/.test(v)) return `Patrón no válido en ${label}: ${v}`; side.pattern = v; }
+    else if (k === 'revisor') side.review = /^(si|sí|1|true)$/i.test(v);
+    else if (SIDE_ENV.test(k)) { if (v.length > 80 || /[\n\r]/.test(v)) return `Valor no válido para ${k} en ${label}.`; side.env[k] = v; }
+    else return `En la configuración ${label} no se puede cambiar «${k}». Se puede: modelo, patron, revisor y variables TALLER_ del funcionamiento (contexto, selector, tuberías, pasos, rondas…).`;
+  }
+  return side;
+}
+export function sideText(s: SideConfig): string { return [`modelo ${s.model}`, s.pattern ? `forma ${s.pattern}` : 'forma según el selector', s.review ? 'con revisor' : '', ...Object.entries(s.env).map(([k, v]) => `${k}=${v}`)].filter(Boolean).join(' · '); }
+
+export interface CompareResult { A: EvalResult[]; B: EvalResult[] }
+export type RunOne = (c: EvalCase, rep: number) => Promise<EvalResult>;
+/** Cada caso se corre con las dos; quién va primero se alterna caso a caso y repetición a repetición. */
+export async function runCompare(a: RunOne, b: RunOne, cases: EvalCase[], reps: number): Promise<CompareResult> {
+  const out: CompareResult = { A: [], B: [] };
+  let turn = 0;
+  for (let rep = 1; rep <= reps; rep++) for (const c of cases) {
+    const first = turn++ % 2 === 0 ? 'A' : 'B';
+    for (const side of first === 'A' ? (['A', 'B'] as const) : (['B', 'A'] as const)) out[side].push(await (side === 'A' ? a : b)(c, rep));
   }
   return out;
 }
@@ -118,3 +165,28 @@ export function report(cases: EvalCase[], results: EvalResult[]): string {
   if (s.note) lines.push(s.note);
   return lines.join('\n');
 }
+
+export interface CompareSummary { cases: number; reps: number; winsA: number; winsB: number; ties: number; A: EvalSummary; B: EvalSummary; perCase: { case: string; name: string; a: number; b: number; n: number; winner: 'A' | 'B' | 'empate' }[]; note: string }
+/**
+ * Quién quedó mejor. Un caso lo "gana" quien lo dejó verificado más veces; con lo mismo, es empate (tiempo y costo se
+ * muestran, pero no deciden: varían mucho de una corrida a otra).
+ */
+export function compareSummary(cases: EvalCase[], r: CompareResult): CompareSummary {
+  const perCase = cases.map((c) => { const a = r.A.filter((x) => x.case === c.key), b = r.B.filter((x) => x.case === c.key), va = a.filter((x) => x.verified).length, vb = b.filter((x) => x.verified).length; return { case: c.key, name: c.name, a: va, b: vb, n: Math.max(a.length, b.length), winner: (va > vb ? 'A' : vb > va ? 'B' : 'empate') as 'A' | 'B' | 'empate' }; }).filter((x) => x.n > 0);
+  const reps = Math.max(0, ...perCase.map((x) => x.n)), notes: string[] = [];
+  if (reps < 2) notes.push('Con una sola repetición, una diferencia de un caso puede ser azar: repite con --repeticiones 2 o más antes de decidir.');
+  const few = fewCasesNote(perCase.length); if (few) notes.push(few);
+  return { cases: perCase.length, reps, winsA: perCase.filter((x) => x.winner === 'A').length, winsB: perCase.filter((x) => x.winner === 'B').length, ties: perCase.filter((x) => x.winner === 'empate').length, A: summarize(r.A), B: summarize(r.B), perCase, note: notes.join(' ') };
+}
+
+export function compareReport(cases: EvalCase[], r: CompareResult, a: SideConfig, b: SideConfig): string {
+  const s = compareSummary(cases, r), pad = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t.padEnd(n));
+  const med = (list: EvalResult[]) => `${Math.round(median(list.filter((x) => x.started).map((x) => x.seconds)))} s`, usd = (list: EvalResult[]) => list.reduce((t, x) => t + x.usd, 0).toFixed(2);
+  const lines = [`A: ${sideText(a)}`, `B: ${sideText(b)}`, '', `${pad('Caso', 34)} ${pad('Verif. A', 9)} ${pad('Verif. B', 9)} ${pad('Tiempo A/B', 14)} ${pad('USD A/B', 12)} Mejor`];
+  for (const pc of s.perCase) { const la = r.A.filter((x) => x.case === pc.case), lb = r.B.filter((x) => x.case === pc.case); lines.push(`${pad(pc.name, 34)} ${pad(`${pc.a} de ${la.length}`, 9)} ${pad(`${pc.b} de ${lb.length}`, 9)} ${pad(`${med(la)} / ${med(lb)}`, 14)} ${pad(`${usd(la)} / ${usd(lb)}`, 12)} ${pc.winner}`); }
+  const line = (k: string, x: EvalSummary) => `${k}: ${x.verified} de ${x.started} verificados (${Math.round(x.rate * 100)} %) · tiempo típico ${x.seconds} s · ${x.usd.toFixed(2)} USD equiv. · ${Math.round(x.tokens / 1000)} mil tokens${x.design !== null ? ` · ${x.design} obs. de diseño` : ''}${x.denied ? ` · ${x.denied} negadas` : ''}`;
+  lines.push('', line('A', s.A), line('B', s.B), '', `Por casos: A mejor en ${s.winsA}, B mejor en ${s.winsB}, empate en ${s.ties}. (Gana quien deja el caso verificado más veces; tiempo y costo no deciden.)`);
+  if (s.note) lines.push(s.note);
+  return lines.join('\n');
+}
+

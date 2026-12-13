@@ -475,6 +475,24 @@ npm run evaluar -- --ayuda
 - El detalle queda en `data/evaluacion/corrida-<fecha>.json` (fuera de git).
 - `EVALUAR_MAX_MINUTOS` (15): tope de cada encargo dentro de una evaluación.
 
+### Comparar dos configuraciones
+
+```
+npm run evaluar -- --comparar --a "modelo=haiku" --b "modelo=sonnet"
+npm run evaluar -- --comparar --a "patron=agente_unico" --b "patron=tuberia" --solo investigar --repeticiones 2
+npm run evaluar -- --comparar --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXTO=corto" --casos casos-minijavi.json
+```
+
+- Cada caso se corre con A y con B (el **doble** de encargos), alternando quién va primero, cada lado en su propio taller
+  temporal con su configuración.
+- Una configuración es una lista `clave=valor` separada por comas: `modelo`, `patron`, `revisor=si` y variables `TALLER_`
+  del funcionamiento (contexto, selector, tuberías, patrones a pedido, ganchos, diseño, pasadas, pasos, topes de web y
+  subagentes, partes, ramas, rondas, modelos por rol). No se pueden cambiar claves, rutas, el usuario del taller ni la base.
+- **Quién gana un caso:** quien lo deja verificado más veces. Con lo mismo es empate; tiempo y costo se muestran pero no
+  deciden, porque cambian mucho de una corrida a otra.
+- Con una sola repetición avisa que una diferencia de un caso puede ser azar.
+- El detalle queda en `data/evaluacion/comparacion-<fecha>.json`.
+
 Los 6 casos de ejemplo están en `content/evaluacion/casos.json` (negocios inventados): landing, página con formulario,
 sitio de tres páginas, cambio pequeño a un sitio que existe, rediseño de una página con defectos, e investigar y construir.
 
