@@ -790,12 +790,23 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    */
   async metrics(days = 30) {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
-    const rows = await this.db.query<{ passes: number; stop: string; verified: number; usd: number; failing: string; review: string }>('SELECT passes, stop, verified, usd, failing, review FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
+    const rows = await this.db.query<{ passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
     const closed = rows.filter((r) => r.stop !== 'cancelado'), verified = closed.filter((r) => Number(r.verified) === 1);
     const passes = closed.map((r) => Number(r.passes)).sort((a, b) => a - b), usd = rows.reduce((a, r) => a + Number(r.usd), 0);
     const count = (list: string[]) => { const m: Record<string, number> = {}; for (const k of list) if (k) m[k] = (m[k] ?? 0) + 1; return m; };
     const blocking = Object.entries(count(closed.flatMap((r) => r.failing.split(',')))).sort((a, b) => b[1] - a[1]).map(([gate, n]) => ({ gate, n }));
+    // Por forma de trabajo (etapa B): solo los encargos que ya quedaron con su patron anotado (los anteriores no lo traen).
+    const tagged = closed.filter((r) => r.pattern && r.pattern !== 'auditor'), byPattern = new Map<string, typeof tagged>();
+    for (const r of tagged) byPattern.set(r.pattern, [...(byPattern.get(r.pattern) ?? []), r]);
+    const patterns = [...byPattern.entries()].map(([key, list]) => {
+      const ok = list.filter((r) => Number(r.verified) === 1), cost = list.reduce((a, r) => a + Number(r.usd), 0), withSteps = list.filter((r) => Number(r.steps) > 0);
+      return { pattern: key, label: (PATTERNS as Record<string, { label: string }>)[key]?.label ?? key, runs: list.length, verified: ok.length, rate: ok.length / list.length,
+        avgSteps: withSteps.length ? withSteps.reduce((a, r) => a + Number(r.steps), 0) / withSteps.length : null, usdPerVerified: ok.length ? cost / ok.length : null,
+        limited: list.filter((r) => r.stop === 'pasos').length, forced: list.filter((r) => Number(r.forced) === 1).length };
+    }).sort((a, b) => b.runs - a.runs);
+    const sizes = [0, 1, 2].map((n) => { const list = tagged.filter((r) => Number(r.size) === n); return { size: n, runs: list.length, limited: list.filter((r) => r.stop === 'pasos').length, limit: this.cfg.tallerSteps[n] ?? 0 }; });
     return {
+      patterns, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
       days, runs: closed.length, cancelled: rows.length - closed.length, verified: verified.length, unchecked: closed.filter((r) => r.stop === 'sin_comprobar').length,
       rate: closed.length ? verified.length / closed.length : null,
       avgPasses: passes.length ? passes.reduce((a, b) => a + b, 0) / passes.length : null, p90Passes: passes.length ? passes[Math.min(passes.length - 1, Math.ceil(passes.length * 0.9) - 1)] : null,

@@ -70,6 +70,17 @@ agentes ADK.
 Medido el 2026-12-13 con Haiku, un sitio de tres páginas con hoja de estilos: 19 pasos, verificado (el selector lo
 clasificó como normal, cupo de 25). Si un tipo de encargo tuyo choca seguido con el límite, sube ese número en `TALLER_PASOS`.
 
+## Cifras por forma de trabajo
+
+Panel → Taller, bajo las cuatro cifras generales, la tabla **«Por forma de trabajo»** (últimos 30 días): encargos,
+verificados, pasos en promedio, costo equivalente por encargo verificado, cuántos pararon por el límite de pasos y cuántos
+fueron forzados. Debajo, por tamaño: cuántos encargos pequeños, normales y exigentes hubo y cuántos alcanzaron su límite;
+y cuántas veces el selector (o tú) habría preferido un patrón que todavía no existe.
+
+Sirve para dos decisiones: si un tamaño choca seguido con su límite, sube ese número en `TALLER_PASOS`; y si el selector
+recomienda mucho un patrón que aún no existe, esa es la etapa que más conviene construir. Sale del registro de encargos,
+sin ningún modelo; solo cuenta los encargos cerrados desde que existe el selector.
+
 ## Registro de ejecuciones
 
 Cada pasada de Claude Code deja una fila con lo necesario para entender qué pasó y repetir una falla.

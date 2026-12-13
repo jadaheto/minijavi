@@ -1087,6 +1087,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const gw = readFileSync(resolve(__dirname, '../../src/session/session.gateway.ts'), 'utf8'), tools = readFileSync(resolve(__dirname, '../../src/tools/tools.service.ts'), 'utf8'), tgs = readFileSync(resolve(__dirname, '../../src/telegram/telegram-chat.service.ts'), 'utf8');
     must(/r\.stop === 'pasos'/.test(gw) && /seguir: true\. No sigas por tu cuenta/.test(gw) && /if \(args\.seguir === true\) return workshop\.resume\(/.test(tools) && /key: 'programar-seguir', turn: this\.turn/.test(tgs) && /pasos: 'Se detuvo: llegó al límite de pasos/.test(readFileSync(resolve(__dirname, '../../public/js/dueno.js'), 'utf8')), 'el aviso hablado pregunta, programar sabe seguir y el panel lo nombra');
     P.decisions.useProviders(fake('deepseek', { answers: { nivel: { value: 0, confidence: null } } }));
+    // Etapa B4: las cifras por forma de trabajo salen del registro, sin ningún modelo.
+    const mt = await w.metrics(30), au = mt.patterns.find((x: any) => x.pattern === 'agente_unico')!;
+    must(!!au && au.label === 'Agente único' && au.runs === mt.tagged && au.verified >= 1 && au.rate > 0 && au.rate <= 1 && au.limited >= 2 && mt.limited === au.limited && au.forced >= 1 && au.avgSteps !== null && (mt.suggested.paralelo ?? 0) >= 1 && (mt.suggested.tuberia ?? 0) >= 1 && !('' in mt.suggested), `cifras por patrón: ${JSON.stringify({ au, s: mt.suggested })}`);
+    must(mt.sizes.map((x: any) => x.limit).join() === '8,25,60' && mt.sizes[0].limited >= 2 && mt.sizes.reduce((n: number, x: any) => n + x.runs, 0) === mt.tagged && mt.runs >= mt.tagged, `por tamaño se ve cuántos alcanzan su límite: ${JSON.stringify(mt.sizes)}`);
+    const pjs = readFileSync(resolve(__dirname, '../../public/js/dueno.js'), 'utf8');
+    must(/function showPatterns\(m\)/.test(pjs) && /id="pattern-metrics"/.test(readFileSync(resolve(__dirname, '../../public/dueno.html'), 'utf8')) && !/innerHTML/.test(pjs.slice(pjs.indexOf('function showPatterns'), pjs.indexOf('function showPatterns') + 2500)), 'el panel las muestra');
     return 'gancho real: 2 pasos corren y el tercero se niega; encargo pequeño detenido en 8 pasos, seguido en la misma sesión; terco cortado; 8 / 25 / 60 y ADK 400';
   });
 
