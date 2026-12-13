@@ -162,7 +162,7 @@ flowchart LR
 
 En modo dueño se le puede escribir al avatar en la página y por Telegram (texto, notas de voz, fotos y archivos): consultas, taller, tareas de ADK, Plane, imágenes, archivos de Google y más. La guía de uso está en [docs/chat-y-telegram.md](docs/chat-y-telegram.md).
 
-Mientras el taller programa o se genera una imagen, arriba sale una franja animada con el avatar haciendo eso mismo: [docs/franja-de-trabajo.md](docs/franja-de-trabajo.md).
+Mientras el taller programa o se genera una imagen, arriba sale una franja animada con el avatar haciendo eso mismo: [docs/franja-de-trabajo.md](docs/franja-de-trabajo.md). El taller y su registro de ejecuciones: [docs/taller.md](docs/taller.md).
 
 ## El panel del dueño
 

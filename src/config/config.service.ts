@@ -233,6 +233,8 @@ export class ConfigService {
   readonly connectionWaitMs: number;
   readonly connectionVoiceMax: number;
   readonly tallerGateSeconds: number;
+  /** Días que se conserva el prompt exacto de cada pasada del taller (0 = no se guarda). */
+  readonly tallerPromptDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
   /** npm con el que el servidor ejecuta las comprobaciones (en Docker, la ruta exacta que permite sudo). */
@@ -491,6 +493,7 @@ export class ConfigService {
     this.connectionWaitMs = Math.min(20, int('CONEXION_ESPERA_S', 5, 1)) * 1000;
     this.connectionVoiceMax = Math.min(60, int('CONEXION_VOZ_MAX', 24, 1));
     this.tallerGateSeconds = int('TALLER_GATE_SECONDS', 300, 5);
+    this.tallerPromptDays = Math.min(365, int('TALLER_PROMPT_DIAS', 30, 0));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');
     this.tallerReview = process.env.TALLER_REVIEW !== '0';

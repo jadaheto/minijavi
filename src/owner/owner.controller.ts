@@ -1,6 +1,6 @@
 import { ScoringService } from '../scoring/scoring.service';
 import { ScoreMarksService } from '../scoring/score-marks.service';
-import { Body, Controller, Delete, Get, HttpException, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpException, NotFoundException, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
 import { Optional } from '@nestjs/common';
 import { DemoDocsService } from '../demo/demo-docs.service';
 import { ConfigService } from '../config/config.service';
@@ -168,7 +168,10 @@ export class OwnerController {
   async removeCaseImage(@Req() req: Request, @Param('id') id: string) { this.require(req); return { ok: await this.portfolio.clearImage(Number(id)) }; }
 
   @Get('jobs')
-  async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100) }; }
+  async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays }; }
+  /** El prompt exacto que recibió Claude Code en una pasada (para repetir una falla). */
+  @Get('jobs/pasada/:id')
+  async passPrompt(@Req() req: Request, @Param('id') id: string) { this.require(req); const r = await this.workshop.passPrompt(Number(id)); if (!r) throw new NotFoundException(); return r; }
 
   // ---- interesados (solo desde un dispositivo registrado) ----
   /** Interesados con su calificacion (puntos, nivel y desglose). El puntaje ordena y sugiere: no cambia nada por si solo. */

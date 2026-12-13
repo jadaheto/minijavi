@@ -117,6 +117,14 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS job_gates (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, gate TEXT NOT NULL, kind TEXT NOT NULL,
      ok INTEGER NOT NULL, exit_code INTEGER, seconds INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS job_gates_run ON job_gates (slug, run_at)`,
+  // Registro de cada ejecucion del taller (2026-12-13): una fila por pasada de Claude Code con lo necesario para repetir una
+  // falla (patron, herramientas, tokens, turnos, costo y el prompt exacto). Fuera del respaldo: el prompt puede traer texto
+  // de un documento de Javier, y se vacia a los TALLER_PROMPT_DIAS.
+  `CREATE TABLE IF NOT EXISTS job_passes (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, pattern TEXT NOT NULL DEFAULT 'agente_unico',
+     model TEXT NOT NULL DEFAULT '', backup INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0,
+     tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, tokens_cache INTEGER NOT NULL DEFAULT 0, usd {{REAL}} NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0,
+     result TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL DEFAULT '', resumed INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS job_passes_run ON job_passes (slug, run_at)`,
   // Documentos de las demos "Crea tu propio asistente" (2026-11-21): la ficha del negocio y el estado. El texto completo
   // vive en Qdrant (scope demo). Se borran al vencer (expires_at); NO van en el respaldo diario (datos de terceros, 7 dias).
   // Modo negocio (C2): pedidos y citas que toma el asistente del cliente, y chats pasados a una persona (el asistente calla hasta until_at).

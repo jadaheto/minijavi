@@ -89,6 +89,14 @@ export function workPhase(j: { audit?: boolean; checking?: boolean; wrote?: bool
   return j.audit ? 'auditar' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
 }
 const WRITES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/**
+ * Tokens de una pasada, del `usage` de la línea final de Claude Code (comprobado con una corrida real el 2026-12-13).
+ * Entrada = lo nuevo + lo que se escribió en caché; lo leído de caché va aparte (se cobra distinto y suele ser la mayor parte).
+ */
+export function passTokens(result: any): { in: number; out: number; cache: number } {
+  const u = result?.usage ?? {}, n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
+  return { in: n(u.input_tokens) + n(u.cache_creation_input_tokens), out: n(u.output_tokens), cache: n(u.cache_read_input_tokens) };
+}
 export interface JobDone { project: Project; ok: boolean; summary: string; seconds: number; site: boolean; check?: SiteCheck; stop: StopReason; }
 
 /** Nombre de carpeta seguro: minusculas, digitos y guiones. */
@@ -150,6 +158,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!this.enabled) return;
     for (const r of await this.db.query<{ data: string }>('SELECT data FROM projects ORDER BY updated_at')) try { this.projects.push(JSON.parse(r.data)); } catch { /* registro dañado */ }
     for (const p of this.projects) if (p.status === 'trabajando') { p.status = 'error'; p.lastSummary = 'El servidor se reinició mientras trabajaba; el encargo quedó a medias y no se reanudó solo.'; p.unseen = true; this.save(p); }
+    void this.purgePrompts(); setInterval(() => void this.purgePrompts(), 12 * 3600_000).unref();
     this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}`);
   }
 
@@ -204,6 +213,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     void this.db.query('INSERT INTO projects (slug, name, status, updated_at, data) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (slug) DO UPDATE SET name = excluded.name, status = excluded.status, updated_at = excluded.updated_at, data = excluded.data',
       [p.slug, p.name, p.status, p.updatedAt, JSON.stringify(p)]).catch((e) => this.log.error(`No se pudo guardar el proyecto ${p.slug}: ${(e as Error).message}`));
   }
+  /** Registro de ejecuciones (una fila por pasada), sin el prompt: para el panel. */
+  passes(limit = 100) { return this.db.query('SELECT id, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, CASE WHEN prompt = \'\' THEN 0 ELSE 1 END AS has_prompt FROM job_passes WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(500, Math.max(1, limit))]); }
+  /** El prompt exacto de una pasada (para repetir una falla). Vacío si ya se borró. */
+  async passPrompt(id: number) { const r = (await this.db.query<{ prompt: string; slug: string; at: string }>('SELECT prompt, slug, at FROM job_passes WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0]; return r ?? null; }
+  /** Los prompts guardados se vacían pasado el plazo (la fila con sus cifras se conserva). */
+  async purgePrompts() { const days = this.cfg.tallerPromptDays; await this.db.query('UPDATE job_passes SET prompt = $1 WHERE prompt <> $2 AND at < $3', ['', '', new Date(Date.now() - Math.max(days, 0) * 86_400_000).toISOString()]).catch((e) => this.log.warn(`no se pudieron vaciar los prompts viejos: ${(e as Error).message}`)); }
   /** Encargos terminados, del mas reciente al mas antiguo (para el panel). */
   jobs(limit = 100) { return this.db.query('SELECT id, slug, at, seconds, model, ok, repair, turns, usd, issues, task FROM jobs ORDER BY id DESC LIMIT $1', [Math.min(500, Math.max(1, limit))]); }
   list(): Project[] { return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
@@ -351,7 +366,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     job.timer = setTimeout(() => { job.activity = 'tiempo agotado'; job.timedOut = true; proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }, Math.max(1000, run.deadline - Date.now()));
 
     const passT0 = Date.now();
-    let pending = '', result: any, stderr = '', lastText = '', closed = false;
+    let pending = '', result: any, stderr = '', lastText = '', closed = false, passSteps = 0;
+    const tools: Record<string, number> = {}, resumed = !!project.sessionId; // lo que uso esta pasada, para el registro
     proc.stdout!.on('data', (d: Buffer) => {
       pending += d.toString('utf8');
       let nl: number;
@@ -363,7 +379,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
           for (const b of ev.message?.content ?? []) {
             if (b.type === 'text' && b.text?.trim()) lastText = b.text.trim();
             if (b.type === 'tool_use') {
-              job.steps++; if (WRITES.has(String(b.name))) job.wrote = true;
+              job.steps++; passSteps++; if (WRITES.has(String(b.name))) job.wrote = true;
+              { const tn = String(b.name ?? '?').slice(0, 60); if (tn in tools || Object.keys(tools).length < 40) tools[tn] = (tools[tn] ?? 0) + 1; }
               const d = describe(b.name, b.input); job.activity = d.screen; job.spoken = d.spoken;
               if (b.name === 'Agent' || b.name === 'Task') { job.agents.add(b.id); job.agentsTotal++; }
               // Lineas reales de lo que esta escribiendo o ejecutando: se ven reflejadas en las gafas del avatar.
@@ -384,7 +401,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const finish = (code: number | null, err?: Error) => {
       if (this.job !== job || closed) return;
       closed = true; clearTimeout(job.timer); job.proc = undefined;
-      void this.afterPass(job, { code, err, result, lastText, stderr, passT0, prompt }).catch((e) => {
+      void this.afterPass(job, { code, err, result, lastText, stderr, passT0, prompt, tools, steps: passSteps, resumed }).catch((e) => {
         this.log.error(`taller: fallo al cerrar la pasada de "${project.slug}": ${(e as Error).message}`);
         if (this.job === job) this.close(job, 'fallo', [], `El servidor falló al comprobar el resultado: ${(e as Error).message}`);
       });
@@ -395,7 +412,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   }
 
   /** Termino una pasada: se ejecutan los gates y se decide, en codigo, si hay otra pasada o por que se detiene. */
-  private async afterPass(job: Job, r: { code: number | null; err?: Error; result: any; lastText: string; stderr: string; passT0: number; prompt: string }) {
+  private async afterPass(job: Job, r: { code: number | null; err?: Error; result: any; lastText: string; stderr: string; passT0: number; prompt: string; tools: Record<string, number>; steps: number; resumed: boolean }) {
     const run = job.run, project = run.project, dir = this.dir(project.slug), { result, lastText } = r;
     const seconds = Math.round((Date.now() - r.passT0) / 1000);
     // Consumo de la pasada. total_cost_usd es el equivalente a precio de API que informa Claude Code; con la suscripcion no se cobra aparte.
@@ -464,6 +481,13 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     }
     const site = results.find((x) => x.kind === 'sitio')?.site;
     const at = new Date().toISOString(), runAt = new Date(run.t0).toISOString();
+    // Registro de la ejecucion: suficiente para repetir una falla (que se le pidio, con que herramientas, cuanto gasto y como termino).
+    { const tk = passTokens(result);
+      this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
+      void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)',
+        [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
+          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : ''])
+        .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
       [project.slug, new Date(r.passT0).toISOString(), seconds, run.model.label, ok ? 1 : 0, run.pass > 1 ? 1 : 0, turns, usd, site ? site.issues.length : null, (run.pass > 1 ? `(Pasada ${run.pass}, corrección tras las comprobaciones) ` : '') + run.task.slice(0, 2000), summary.slice(0, 4000)])
       .catch((e) => this.log.error(`No se pudo guardar el encargo: ${(e as Error).message}`));

@@ -777,6 +777,26 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return `momentos avisados en un encargo real simulado: ${phases.join(', ')}; el cierre viaja una vez con su resultado; siete escenas con su estilo; cancelar solo el dueño`;
   });
 
+  await check('Taller, registro de ejecuciones: cada pasada queda con su patrón, herramientas, tokens, turnos, costo y el prompt exacto (que se borra a su plazo)', async () => {
+    const { passTokens } = await import('../workshop/workshop.service'); const { BACKUP_TABLES } = await import('../ops/ops.service');
+    must(JSON.stringify(passTokens({ usage: { input_tokens: 120, cache_creation_input_tokens: 3000, cache_read_input_tokens: 45000, output_tokens: 800 } })) === '{"in":3120,"out":800,"cache":45000}' && JSON.stringify(passTokens(undefined)) === '{"in":0,"out":0,"cache":0}' && passTokens({ usage: { input_tokens: 'x', output_tokens: -4 } }).out === 0, 'los tokens salen del resultado de Claude Code; sin dato, cero');
+    const a = await job('registro-sitio', [{ write: { 'sitio/index.html': '<title>Prueba</title><img src="foto.png">' } }, { write: { 'sitio/foto.png': 'x' } }]);
+    const rows = await P.db.query<any>('SELECT * FROM job_passes WHERE slug = $1 ORDER BY id', ['registro-sitio']);
+    must(a.run.passes === 2 && rows.length === 2 && rows[0].pass === 1 && rows[1].pass === 2 && rows[0].run_at === rows[1].run_at && rows.every((r) => r.pattern === 'agente_unico' && r.turns === 1 && Number(r.usd) === 0.01 && r.ok === 1 && r.result === 'success' && r.tools === '{}' && r.backup === 0), `una fila por pasada, del mismo encargo: ${JSON.stringify(rows.map((r) => ({ ...r, prompt: r.prompt.length })))}`);
+    must(rows[0].prompt === a.prompts[0].trim() || a.prompts[0].includes(rows[0].prompt.slice(0, 200)), 'el prompt guardado es el que recibió Claude Code');
+    must(/foto\.png/.test(rows[1].prompt) && rows[0].resumed === 0 && rows[1].resumed === 1, 'la pasada de corrección guarda su propio prompt (con la falla) y que retomó la sesión');
+    const list = await ws.passes(10) as any[];
+    must(list.length >= 2 && !('prompt' in list[0]) && Number(list[0].has_prompt) === 1 && (await ws.passPrompt(rows[0].id))!.prompt === rows[0].prompt && (await ws.passPrompt(999999)) === null, 'la lista del panel no trae los prompts; cada uno se pide aparte');
+    // Plazo: pasado TALLER_PROMPT_DIAS se vacía el prompt y la fila queda con sus cifras.
+    await P.db.query('UPDATE job_passes SET at = $1 WHERE id = $2', [new Date(Date.now() - (wcfg.tallerPromptDays + 1) * 86_400_000).toISOString(), rows[0].id]); await ws.purgePrompts();
+    const after = await P.db.query<any>('SELECT id, prompt, turns FROM job_passes WHERE slug = $1 ORDER BY id', ['registro-sitio']);
+    must(wcfg.tallerPromptDays === 30 && after[0].prompt === '' && after[0].turns === 1 && after[1].prompt !== '' && Number(((await ws.passes(10)) as any[]).find((x) => x.id === rows[0].id).has_prompt) === 0, 'a los 30 días se borra el prompt, no la fila');
+    must(!(BACKUP_TABLES as readonly string[]).includes('job_passes'), 'el registro (con prompts) no va en el respaldo diario');
+    const octl = readFileSync(join(__dirname, '..', '..', 'src', 'owner', 'owner.controller.ts'), 'utf8');
+    must(/@Get\('jobs\/pasada\/:id'\)\s+async passPrompt\(@Req\(\) req: Request, @Param\('id'\) id: string\) \{ this\.require\(req\);/.test(octl), 'el prompt solo se entrega a un dispositivo registrado');
+    return 'una fila por pasada con patrón, turnos, costo, resultado y prompt; el prompt se pide aparte, se borra a los 30 días y no va al respaldo';
+  });
+
   await check('Taller: el ciclo se detiene por límites en código (sin progreso, máximo de pasadas, bloqueo) y nunca afirma que pasó', async () => {
     const a = await job('para-igual', [{ write: TEST_FAIL, say: 'Todo quedó funcionando y probado.' }, { say: 'Ya lo arreglé.' }]);
     must(a.run.stop === 'sin_progreso' && a.run.passes === 2 && !a.d.ok, `sin cambios debía parar en la pasada 2: ${a.run.stop}, ${a.run.passes}`);
