@@ -39,6 +39,12 @@ const SCENES = {
   fallos: `<path d="M78 76h58l5 12H73z" fill="#c9d3e6"/><rect x="84" y="40" width="46" height="36" rx="4" fill="#2e2410" stroke="#c9d3e6" stroke-width="2"/>
     <g class="ws-sello"><circle class="ws-aviso" cx="107" cy="58" r="12"/><path d="M107 51v8" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><circle cx="107" cy="64.5" r="1.9" fill="#fff"/></g>
     ${body()}<circle class="ws-mano" cx="64" cy="60" r="5"/>`,
+  esperar: `<rect x="84" y="46" width="54" height="42" rx="5" fill="#0a1020" stroke="#2c4f93"/>
+    <path d="M92 58h22M92 66h34M92 74h16" stroke="#7fb2ff" stroke-width="2.4" stroke-linecap="round" opacity=".45"/>
+    <g class="ws-pausa"><rect x="118" y="70" width="4" height="12" rx="1.5" fill="#e8b04a"/><rect x="126" y="70" width="4" height="12" rx="1.5" fill="#e8b04a"/></g>
+    <g class="ws-globo"><path d="M82 6h50a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H98l-10 9 2-9h-8a6 6 0 0 1-6-6V12a6 6 0 0 1 6-6z" fill="#f1f4fa"/>
+      <text x="107" y="28" text-anchor="middle" font-size="17" font-weight="700" fill="#132a55" font-family="system-ui, sans-serif">¿Sigo?</text></g>
+    ${body()}<g class="ws-saludo"><path d="M62 76l8-22" stroke="#e8b28a" stroke-width="6" stroke-linecap="round"/><circle class="ws-mano" cx="71" cy="51" r="6"/></g>`,
   pintar: `<path d="M92 76l-8 26M124 76l8 26M108 76v26" stroke="#8a6a45" stroke-width="3" stroke-linecap="round"/>
     <rect x="82" y="10" width="54" height="66" rx="3" fill="#f7f3ea" stroke="#8a6a45" stroke-width="2.5"/>
     <path class="ws-mancha" d="M90 26c12-8 24 6 38-2" stroke="#3987e5"/><path class="ws-mancha p2" d="M90 40c14 6 22-8 38 0" stroke="#e8b04a"/>
@@ -56,6 +62,7 @@ export function workView(st) {
   if (st.paint) return { scene: 'pintar', title: 'Creando una imagen', step: -1 };
   if (st.done) {
     const d = st.done;
+    if (d.wait) return { scene: 'esperar', title: 'Esperando tu decisión', step: 1, tone: 'warn' };
     return d.tone === 'ok' ? { scene: 'listo', title: 'Terminado', step: 4 }
       : { scene: d.ok ? 'listo' : 'fallos', tone: d.tone, title: d.ok ? 'Terminado, sin comprobar' : d.stop === 'cancelado' ? 'Cancelado' : d.stop === 'bloqueado' ? 'Necesita tu decisión' : d.stop === 'tiempo' || d.stop === 'fallo' ? 'Se detuvo' : 'Terminó con fallos', step: d.ok ? 4 : 2 };
   }
@@ -63,6 +70,7 @@ export function workView(st) {
   if (p === 'corregir') return { scene: 'corregir', title: `Corrigiendo · pasada ${w.pass ?? 2}${w.passes ? ` de ${w.passes}` : ''}`, step: 1, tone: 'warn' };
   if (p === 'revisar') return { scene: 'revisar', title: 'Revisando', step: 2 };
   if (p === 'auditar') return { scene: 'revisar', title: 'Auditando', step: 2 };
+  if (p === 'elegir') return { scene: 'planear', title: 'Eligiendo cómo hacerlo', step: 0 };
   if (p === 'planear') return { scene: 'planear', title: 'Planeando', step: 0 };
   return { scene: 'programar', title: 'Programando', step: 1 };
 }
@@ -80,13 +88,25 @@ export function createWorkStrip(root, { onCancel } = {}) {
   for (const [name, svg] of Object.entries(SCENES)) scene.insertAdjacentHTML('beforeend', `<svg data-e="${name}" viewBox="0 0 150 104">${svg}</svg>`);
   const text = el('div', 'ws-texto'), title = el('div', 'ws-titulo'), detail = el('div', 'ws-detalle'), meta = el('div', 'ws-meta'), steps = el('div', 'ws-pasos');
   steps.setAttribute('aria-hidden', 'true'); for (let i = 0; i < 4; i++) steps.append(el('i'));
-  text.append(title, detail, meta, steps); head.append(scene, text);
+  const stageName = el('div', 'ws-etapa');
+  text.append(title, detail, meta, steps, stageName); head.append(scene, text);
   const more = el('div', 'ws-mas'); more.hidden = true;
   root.append(head, more);
 
   const st = { work: null, done: null, paint: null }; let open = false, hideAt = 0, timer = 0, armed = 0;
   head.addEventListener('click', () => { open = !open; armed = 0; draw(); });
 
+  /** La lista de pasos que mandó el servidor, saneada: hasta 12, con etiquetas cortas y solo estados conocidos. */
+  function stageList(list) {
+    if (!Array.isArray(list) || !list.length) return null;
+    const ok = new Set(['hecho', 'ahora', 'pendiente', 'espera', 'mal']);
+    return list.slice(0, 12).map((x) => ({ label: String(x?.label ?? '').slice(0, 28), state: ok.has(x?.state) ? x.state : 'pendiente' }));
+  }
+  function stagesBox(list) {
+    const box = el('ol', 'ws-lista');
+    for (const x of list) { const li = el('li', x.state); li.append(el('span', 'ws-marca', x.state === 'hecho' ? '✓' : x.state === 'ahora' ? '●' : x.state === 'espera' ? '⏸' : x.state === 'mal' ? '✗' : '○'), el('span', '', x.label)); box.append(li); }
+    return box;
+  }
   function row(k, v) { const r = el('div', 'ws-fila'); r.append(el('span', 'ws-k', k), el('span', 'ws-v', v)); return r; }
   function gates(list) {
     const box = el('ul', 'ws-gates');
@@ -101,22 +121,39 @@ export function createWorkStrip(root, { onCancel } = {}) {
     title.textContent = v.title;
     const w = st.work, d = st.done;
     if (st.paint) { detail.textContent = st.paint.text || ''; meta.textContent = 'tarda unos segundos'; }
-    else if (d) { detail.textContent = `${d.project} · ${d.text}`; meta.textContent = `${clock(d.seconds)} · ${d.passes} ${d.passes === 1 ? 'pasada' : 'pasadas'}`; }
-    else { detail.textContent = `${w.project || ''} · ${w.activity || ''}`; meta.textContent = `${w.model || ''} · ${clock(w.seconds)}${w.agentsTotal ? ` · ${w.agentsTotal} ${w.agentsTotal === 1 ? 'agente' : 'agentes'}` : ''}`; }
-    steps.hidden = v.step < 0;
-    [...steps.children].forEach((s, i) => { s.className = i < v.step ? 'hecho' : i === v.step ? 'ahora' : ''; });
+    else if (d) { detail.textContent = d.wait ? `${d.project} · di «sí, sigue» o déjalo así` : `${d.project} · ${d.text}`; meta.textContent = `${clock(d.seconds)} · ${d.passes} ${d.passes === 1 ? 'pasada' : 'pasadas'}`; }
+    else { detail.textContent = `${w.project || ''} · ${w.activity || ''}`; meta.textContent = `${w.model || ''} · ${clock(w.seconds)}${w.stepLimit ? ` · paso ${Math.min(w.passSteps ?? 0, w.stepLimit)} de ${w.stepLimit}` : ''}${w.agentsTotal ? ` · ${w.agentsTotal} ${w.agentsTotal === 1 ? 'agente' : 'agentes'}` : ''}`; }
+    // La lista de pasos la manda el servidor (cada patrón trae la suya); sin ella, los cuatro puntos de siempre.
+    const stages = st.paint ? null : stageList(d ? d.stages : w?.stages);
+    steps.hidden = stages ? false : v.step < 0;
+    if (stages) {
+      while (steps.children.length < stages.length) steps.append(el('i')); while (steps.children.length > stages.length) steps.lastChild.remove();
+      [...steps.children].forEach((s, i) => { s.className = stages[i].state === 'pendiente' ? '' : stages[i].state; });
+      const cur = stages.find((x) => x.state !== 'hecho' && x.state !== 'pendiente'), k = stages.indexOf(cur);
+      stageName.textContent = cur ? `${k + 1} de ${stages.length} · ${cur.label}` : `${stages.length} de ${stages.length} · ${stages[stages.length - 1].label}`;
+    } else {
+      while (steps.children.length < 4) steps.append(el('i')); while (steps.children.length > 4) steps.lastChild.remove();
+      [...steps.children].forEach((s, i) => { s.className = i < v.step ? 'hecho' : i === v.step ? 'ahora' : ''; });
+      stageName.textContent = '';
+    }
+    stageName.hidden = !stageName.textContent || steps.hidden;
     head.setAttribute('aria-expanded', String(open)); more.hidden = !open;
     if (!open) return;
     more.replaceChildren();
     if (st.paint) { more.append(row('Qué', st.paint.text || 'una imagen')); return; }
     if (d) {
       more.append(row('Resultado', d.text), row('Tiempo', clock(d.seconds)), row('Pasadas', String(d.passes)));
+      if (d.pattern) more.append(row('Forma', String(d.pattern).slice(0, 40)));
+      if (d.wait) more.append(row('Pasos', `${d.steps ?? 0} de ${d.stepLimit || '—'}`), row('Para seguir', 'dile «sí, sigue» al avatar o por Telegram'));
+      if (stages) more.append(el('div', 'ws-sub', 'Pasos del encargo'), stagesBox(stages));
       if (d.denied) more.append(row('Negado', `${d.denied} ${d.denied === 1 ? 'acción' : 'acciones'} (el detalle está en el panel)`));
       if (d.review) more.append(row('Revisor', d.review === 'aprobar' ? 'recomienda aprobar' : d.review === 'rechazar' ? 'recomienda corregir' : String(d.review).slice(0, 40)));
       if (d.gates?.length) more.append(el('div', 'ws-sub', 'Comprobaciones'), gates(d.gates));
       return;
     }
-    more.append(row('Ahora', w.activity || ''), row('Modelo', w.model || ''), row('Tiempo', clock(w.seconds)), row('Pasada', `${w.pass ?? 1}${w.passes ? ` de ${w.passes}` : ''}`), row('Pasos', String(w.steps ?? 0)));
+    more.append(row('Ahora', w.activity || ''), row('Modelo', w.model || ''), row('Tiempo', clock(w.seconds)), row('Pasada', `${w.pass ?? 1}${w.passes ? ` de ${w.passes}` : ''}`), row('Pasos', w.stepLimit ? `${Math.min(w.passSteps ?? 0, w.stepLimit)} de ${w.stepLimit} en esta tanda` : String(w.steps ?? 0)));
+    if (w.pattern) more.append(row('Forma', String(w.pattern).slice(0, 40)));
+    if (stages) more.append(el('div', 'ws-sub', 'Pasos del encargo'), stagesBox(stages));
     if (w.agentsTotal) more.append(row('Agentes', String(w.agentsTotal)));
     if (w.gates?.length) more.append(el('div', 'ws-sub', 'Última comprobación'), gates(w.gates));
     if (onCancel) {
@@ -131,7 +168,7 @@ export function createWorkStrip(root, { onCancel } = {}) {
     /** Mensaje `work` del servidor: en curso, o el cierre (`done`). */
     work(msg) {
       if (msg && msg.active) { st.work = msg; st.done = null; hideAt = 0; }
-      else { st.work = null; armed = 0; if (msg?.done) { st.done = msg.done; hideAt = Date.now() + (msg.done.tone === 'ok' ? 12000 : 20000); later(); } }
+      else { st.work = null; armed = 0; if (msg?.done) { st.done = msg.done; hideAt = Date.now() + (msg.done.wait ? 90000 : msg.done.tone === 'ok' ? 12000 : 20000); later(); } }
       draw();
     },
     /** Mensaje `paint`: se está generando una imagen. */

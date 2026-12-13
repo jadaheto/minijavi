@@ -84,13 +84,23 @@ body.showing .cover-art { display: none; } /* con una imagen en grande, la carat
 .ws-escena { width: 216px; height: 150px; flex: none; border-radius: 16px; background: #0e1729; overflow: hidden; }
 .ws-escena svg { width: 100%; height: 100%; display: none; }
 .ws[data-e="planear"] svg[data-e="planear"], .ws[data-e="programar"] svg[data-e="programar"], .ws[data-e="corregir"] svg[data-e="corregir"], .ws[data-e="revisar"] svg[data-e="revisar"],
-.ws[data-e="listo"] svg[data-e="listo"], .ws[data-e="fallos"] svg[data-e="fallos"], .ws[data-e="pintar"] svg[data-e="pintar"] { display: block; }
+.ws[data-e="listo"] svg[data-e="listo"], .ws[data-e="fallos"] svg[data-e="fallos"], .ws[data-e="pintar"] svg[data-e="pintar"], .ws[data-e="esperar"] svg[data-e="esperar"] { display: block; }
 .ws-texto { min-width: 0; }
 .ws-titulo { font-weight: 650; font-size: 20px; }
 .ws-detalle, .ws-meta { color: #8fa0bf; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 340px; }
 .ws-meta { font-size: 13px; opacity: .85; }
 .ws-pasos { display: flex; gap: 6px; margin-top: 10px; }
 .ws-pasos i { width: 34px; height: 6px; border-radius: 3px; background: #24324d; }
+.ws-pasos { flex-wrap: wrap; max-width: 300px; } .ws-pasos i { flex: 1 1 18px; max-width: 34px; min-width: 14px; }
+.ws-pasos i.espera { background: #c98500; animation: ws-late 1.6s ease-in-out infinite; } .ws-pasos i.mal { background: #c0504d; }
+.ws-etapa { margin-top: 5px; color: #8fa0bf; font-size: 12.5px; } .ws-etapa[hidden] { display: none; }
+.ws-lista { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 3px; font-size: 13.5px; } .ws-lista li { display: flex; gap: 8px; color: #8fa0bf; }
+.ws-lista li.hecho { color: #cfe9dd; } .ws-lista li.hecho .ws-marca { color: #2fbf8a; } .ws-lista li.ahora { color: #e8eefb; font-weight: 600; } .ws-lista li.ahora .ws-marca { color: #3987e5; }
+.ws-lista li.espera { color: #f1d9a0; font-weight: 600; } .ws-lista li.mal { color: #f0b4b1; } .ws-lista .ws-marca { flex: none; width: 14px; text-align: center; }
+.ws[data-e="esperar"] .ws-cabeza { animation: ws-mirar 3s ease-in-out infinite; }
+.ws-saludo { transform-box: fill-box; transform-origin: 20% 100%; animation: ws-saludar 1.4s ease-in-out infinite; } @keyframes ws-saludar { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(12deg); } }
+.ws-globo { transform-box: fill-box; transform-origin: 20% 100%; animation: ws-globo 2.6s ease-in-out infinite; } @keyframes ws-globo { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+.ws-pausa { animation: ws-late 1.6s ease-in-out infinite; }
 .ws-pasos i.hecho { background: #199e70; } .ws-pasos i.ahora { background: #3987e5; animation: ws-late 1.2s ease-in-out infinite; }
 .ws[data-tono="warn"] .ws-pasos i.ahora { background: #c98500; } .ws[data-tono="bad"] .ws-pasos i.ahora { background: #c0504d; animation: none; }
 .ws-mas { padding: 4px 20px 16px; border-top: 1px solid #24324d; display: grid; gap: 6px; font-size: 14px; }

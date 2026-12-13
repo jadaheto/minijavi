@@ -76,6 +76,8 @@ interface Run {
 interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
   model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean; wrote?: boolean; audit?: boolean; gates?: { label: string; ok: boolean }[];
+  reviewing?: boolean;         // el revisor independiente esta leyendo el resultado
+  passSteps?: number;          // herramientas pedidas en la pasada en curso (para el contador de la franja)
   overSteps?: boolean;         // siguio pidiendo herramientas tras el limite de pasos: el servidor corto la pasada
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
@@ -95,19 +97,43 @@ export interface WorkState {
   pass?: number; passes?: number; checking?: boolean;
   /** Forma de trabajo del encargo (nombre para mostrar). */
   pattern?: string;
-  /** Pasos permitidos en la pasada en curso (0 o ausente = sin límite). */
-  stepLimit?: number;
+  /** Pasos permitidos en la pasada en curso (0 o ausente = sin límite) y los que lleva esa pasada. */
+  stepLimit?: number; passSteps?: number;
+  /** La lista de pasos del encargo y en cuál va (la dibuja la franja). */
+  stages?: WorkStage[];
   /** En qué momento va, para la franja animada de la página. */
   phase?: WorkPhase;
   /** Las comprobaciones de la última pasada (solo nombre y si pasó). */
   gates?: { label: string; ok: boolean }[];
   /** Solo en el aviso de cierre: cómo terminó. */
-  done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string; /** cuántas acciones negó el taller */ denied?: number };
+  done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string; /** cuántas acciones negó el taller */ denied?: number;
+    /** La lista de pasos tal como quedó; con `wait`, el encargo espera el «sí, sigue» de Javier (límite de pasos). */
+    stages?: WorkStage[]; wait?: boolean; steps?: number; stepLimit?: number; pattern?: string };
 }
-export type WorkPhase = 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
+export type WorkPhase = 'elegir' | 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
+/** Un paso de la lista que dibuja la franja. `state`: hecho · ahora · pendiente · espera (se detuvo a la espera de Javier) · mal (ahí falló). */
+export interface WorkStage { id: string; label: string; state: 'hecho' | 'ahora' | 'pendiente' | 'espera' | 'mal' }
+/**
+ * La lista de pasos del encargo, tal como la ve Javier en la franja. La arma el SERVIDOR (etapa B3) para que cada patrón
+ * nuevo (tubería, paralelo, evaluador) pueda mandar sus propios pasos sin tocar la página.
+ * `at` = el paso en curso; `end` = cómo cerró (todo hecho, o en qué paso quedó y por qué).
+ */
+export function workStages(o: { selector?: boolean; review?: boolean; audit?: boolean; pass?: number; at?: string; end?: { stop: StopReason; at?: string } }): WorkStage[] {
+  const list: [string, string][] = o.audit ? [['auditar', 'Auditar'], ['listo', 'Listo']]
+    : [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ['planear', 'Planear'], ['programar', (o.pass ?? 1) > 1 ? `Corregir · pasada ${o.pass}` : 'Programar'], ['comprobar', 'Comprobar'], ...(o.review ? [['revisor', 'Revisor']] as [string, string][] : []), ['listo', 'Listo']];
+  if (o.end && (o.end.stop === 'verificado' || o.end.stop === 'sin_comprobar')) return list.map(([id, label]) => ({ id, label, state: 'hecho' }));
+  const cur = o.end ? (o.end.at ?? (o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'cancelado' || o.end.stop === 'tiempo' || o.end.stop === 'fallo' ? 'programar' : 'comprobar')) : o.at ?? list[0][0];
+  const i = Math.max(0, list.findIndex(([id]) => id === cur));
+  const mark: WorkStage['state'] = !o.end ? 'ahora' : o.end.stop === 'pasos' || o.end.stop === 'bloqueado' ? 'espera' : 'mal';
+  return list.map(([id, label], k) => ({ id, label, state: k < i ? 'hecho' : k === i ? mark : 'pendiente' }));
+}
+/** En qué paso de la lista va un encargo en curso. */
+export function stageAt(j: { choosing?: boolean; audit?: boolean; reviewing?: boolean; checking?: boolean; wrote?: boolean; pass: number }): string {
+  return j.audit ? 'auditar' : j.choosing ? 'elegir' : j.reviewing ? 'revisor' : j.checking ? 'comprobar' : j.wrote || j.pass > 1 ? 'programar' : 'planear';
+}
 /** El momento del encargo: revisar mientras corre una comprobación o el revisor; corregir desde la segunda pasada; planear hasta que escribe el primer archivo. */
-export function workPhase(j: { audit?: boolean; checking?: boolean; wrote?: boolean; pass: number }): WorkPhase {
-  return j.audit ? 'auditar' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
+export function workPhase(j: { audit?: boolean; choosing?: boolean; checking?: boolean; wrote?: boolean; pass: number }): WorkPhase {
+  return j.audit ? 'auditar' : j.choosing ? 'elegir' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
 }
 const WRITES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 /** Cuántas herramientas más puede PEDIR (y recibir negadas) tras el límite de pasos antes de que el servidor corte la pasada. */
@@ -249,7 +275,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       active: true, project: p?.name ?? j.slug, model: MODELS.find((m) => m.id === j.model)?.label ?? j.model, activity: j.activity, spoken: j.spoken,
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
       pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}), ...(j.run.stepLimit ? { stepLimit: j.run.stepLimit } : {}),
-      phase: workPhase({ audit: j.audit, checking: j.checking, wrote: j.wrote, pass: j.run.pass }), gates: j.gates,
+      phase: workPhase({ audit: j.audit, choosing: j.choosing, checking: j.checking, wrote: j.wrote, pass: j.run.pass }), gates: j.gates,
+      ...(j.run.stepLimit ? { passSteps: Math.min(j.passSteps ?? 0, j.run.stepLimit) } : {}),
+      stages: workStages({ selector: this.selectorOn(j.run), review: this.reviewOn(j.run), audit: j.audit, pass: j.run.pass, at: stageAt({ ...j, pass: j.run.pass }) }),
     };
   }
   /** Avisa el progreso como mucho una vez por segundo. */
@@ -463,7 +491,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     catch (e) { return `No se pudo iniciar Claude Code: ${(e as Error).message}`; }
     try { if (proc.pid && this.cfg.tallerNice) require('node:os').setPriority(proc.pid, this.cfg.tallerNice); } catch { /* sin permiso para cambiar la prioridad */ }
     run.pass++;
-    job.proc = proc; job.checking = false;
+    job.proc = proc; job.checking = false; job.passSteps = 0;
     // El tiempo maximo es de TODO el encargo (todas las pasadas y sus comprobaciones), no de cada pasada.
     job.timer = setTimeout(() => { job.activity = 'tiempo agotado'; job.timedOut = true; proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }, Math.max(1000, run.deadline - Date.now()));
 
@@ -481,7 +509,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
           for (const b of ev.message?.content ?? []) {
             if (b.type === 'text' && b.text?.trim()) lastText = b.text.trim();
             if (b.type === 'tool_use') {
-              job.steps++; passSteps++; if (WRITES.has(String(b.name))) job.wrote = true;
+              job.steps++; passSteps++; job.passSteps = passSteps; if (WRITES.has(String(b.name))) job.wrote = true;
               // Tras el limite el gancho niega todo; si aun asi sigue pidiendo herramientas, el servidor corta la pasada.
               if (run.stepLimit && !job.agentsTotal && passSteps > run.stepLimit + STEP_SLACK && !job.overSteps) { job.overSteps = true; proc.kill('SIGTERM'); setTimeout(() => proc.kill('SIGKILL'), 5000).unref(); }
               { const tn = String(b.name ?? '?').slice(0, 60); if (tn in tools || Object.keys(tools).length < 40) tools[tn] = (tools[tn] ?? 0) + 1; }
@@ -574,6 +602,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const gates = detectGates(dir, { design: this.cfg.tallerDesign && !run.task.startsWith('Encargo de BOCETOS'), adkVenv: this.cfg.adkVenv }).filter((g) => !stop || g.kind === 'sitio');
     const results: GateResult[] = [];
     job.checking = true;
+    if (gates.length) { job.activity = 'comprobando el resultado'; job.spoken = 'está ejecutando las comprobaciones'; this.emit(true); } // la franja pasa a «Comprobar» aunque la comprobación sea instantánea
     for (const g of gates) {
       if (job.cancelled) break;
       if (g.kind !== 'sitio') { job.activity = `comprobando: ${g.label}`; job.spoken = 'está ejecutando las comprobaciones'; this.emit(true); }
@@ -628,7 +657,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // Revisor independiente: solo si Claude Code termino su trabajo. Informa; no cambia por que se detuvo el ciclo.
     let review: RunInfo['review'];
     if (this.cfg.tallerReview && ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso'].includes(stop)) {
-      job.checking = true; job.activity = 'revisor independiente: leyendo el resultado'; job.spoken = 'ya terminó, y un revisor independiente está leyendo el resultado'; this.emit(true);
+      job.checking = true; job.reviewing = true; job.activity = 'revisor independiente: leyendo el resultado'; job.spoken = 'ya terminó, y un revisor independiente está leyendo el resultado'; this.emit(true);
       const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
         model: this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel).id : run.model.id, env: run.backup && this.backup ? this.backup.env(run.backup.token) : undefined, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job });
       job.checking = false;
@@ -674,6 +703,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       }
     } catch (e) { this.log.warn(`taller: el selector no respondió: ${(e as Error).message}`); }
   }
+  /** ¿La lista de pasos lleva «Elegir forma» y «Revisor»? Solo si de verdad van a ocurrir en este encargo. */
+  private selectorOn(run: Run) { return this.cfg.tallerSelector && !!run.sel && (run.sel.by === 'selector' || run.sel.by === 'defecto') && !!this.decisions; }
+  private reviewOn(run: Run) { return this.cfg.tallerReview && !run.task.startsWith('Auditoría'); }
   /** Pasos permitidos por pasada: ADK tiene el suyo; lo demás, según el tamaño que estimó el selector. 0 = sin límite. */
   stepLimit(run: { kind?: 'adk'; sel?: Selection }): number {
     if (run.kind === 'adk') return this.cfg.tallerStepsAdk;
@@ -776,7 +808,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const run = job.run, project = run.project;
     clearTimeout(job.timer); this.job = undefined;
     { const ok = stop === 'verificado' || stop === 'sin_comprobar';
-      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0) };
+      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
+        stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, pass: run.pass, end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : {}) } }),
+        ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
       this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
     if (run.backup) { this.backup?.revoke(run.backup.token); project.sessionId = undefined; project.sessionJobs = 0; }

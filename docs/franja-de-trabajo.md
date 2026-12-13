@@ -52,3 +52,23 @@ __avatarDebug.work({ active: false })   // la quita
 ```
 
 `phase` puede ser `planear`, `programar`, `corregir`, `revisar` o `auditar`.
+
+## La lista de pasos (etapa B del taller)
+
+Desde la etapa B la franja ya no adivina en qué va: **el servidor le manda la lista de pasos del encargo** y cuál está
+en curso. Así cada forma de trabajo nueva (tubería, paralelo, evaluador) podrá traer sus propios pasos sin cambiar la página.
+
+Con un solo agente la lista es: **Elegir forma → Planear → Programar → Comprobar → Revisor → Listo**.
+«Elegir forma» solo aparece cuando de verdad elige el selector, y «Revisor» solo si el revisor está encendido. En una
+corrección, «Programar» pasa a llamarse «Corregir · pasada 2».
+
+Qué se ve:
+
+- **Barritas**, una por paso: verde = hecho, azul = en curso, ámbar = detenido esperándote, rojo = ahí falló.
+- Debajo, **«3 de 6 · Programar»**.
+- En la línea del modelo, el **contador de pasos de la tanda**: «paso 9 de 25».
+- Al tocar la franja: la lista completa con sus marcas, la forma de trabajo («Agente único») y los pasos usados.
+
+**Esperando tu decisión.** Si el encargo llega a su límite de pasos, la franja cambia de escena (el avatar levanta la
+mano y pregunta «¿Sigo?»), queda en ámbar y se mantiene un minuto y medio. Dile «sí, sigue» al avatar, escríbelo en el
+chat o respóndelo por Telegram; si no dices nada, el encargo queda detenido donde iba.
