@@ -342,7 +342,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!s) return undefined;
     return this.projects.find((p) => p.slug === s)
       ?? this.projects.find((p) => p.slug.includes(s) || s.includes(p.slug))
-      ?? this.projects.find((p) => s.split('-').filter((w) => w.length > 2).every((w) => p.slug.includes(w)));
+      ?? ((words) => (words.length ? this.projects.find((p) => words.every((w) => p.slug.includes(w))) : undefined))(s.split('-').filter((w) => w.length > 2));
+    // Sin palabras de más de dos letras ("r-t1", "tv") no hay con qué comparar: antes eso coincidía con el PRIMER proyecto.
   }
 
   /** Que esta haciendo ahora, para contarlo en voz. */
@@ -817,6 +818,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const def = key && PIPELINES[key] ? PIPELINES[key] : pipelineFor(run.task, this.files(run.project.slug, 1).length > 0, run.sel.pipe);
     // «Auditar → plan → aplicar» sobre un proyecto vacío no tiene qué auditar: un solo agente, y queda dicho.
     if (!def) { run.sel = { ...run.sel, pattern: 'agente_unico', reason: `${run.sel.reason} El proyecto aún no tiene archivos que revisar: se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
+    // Decisión de Javier (2026-12-13, tras la comparación real): una tubería «a pedido» no la elige el selector por su cuenta.
+    if (!key && run.sel.by === 'selector' && this.cfg.tallerPipesOnRequest.includes(def.key)) { run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'tuberia', reason: `${run.sel.reason} La tubería «${def.label}» solo corre si Javier la pide: se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
     const i = Math.max(0, Math.min(def.steps.length - 1, Math.round(Number(at) || 0)));
     run.pipe = { def, i, retried: false, done: [] };
     const step = def.steps[i];
@@ -906,7 +909,11 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    */
   async metrics(days = 30) {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
-    const rows = await this.db.query<{ passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
+    const rows = await this.db.query<{ slug: string; at: string; seconds: number; pipe: string; passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT slug, at, seconds, pipe, passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
+    // Tokens de cada encargo: la suma de sus tandas (incluye lectores y revisor). Entrada nueva + salida; lo leído de caché va aparte.
+    const tk = new Map<string, number>();
+    for (const p of await this.db.query<{ slug: string; run_at: string; t: number }>('SELECT slug, run_at, SUM(tokens_in + tokens_out) AS t FROM job_passes WHERE business = $1 AND at >= $2 GROUP BY slug, run_at', [this.cfg.businessId, since])) tk.set(`${p.slug}|${p.run_at}`, Number(p.t) || 0);
+    const tokens = (r: { slug: string; at: string }) => tk.get(`${r.slug}|${typeof r.at === 'string' ? r.at : new Date(r.at).toISOString()}`) ?? 0;
     const closed = rows.filter((r) => r.stop !== 'cancelado'), verified = closed.filter((r) => Number(r.verified) === 1);
     const passes = closed.map((r) => Number(r.passes)).sort((a, b) => a - b), usd = rows.reduce((a, r) => a + Number(r.usd), 0);
     const count = (list: string[]) => { const m: Record<string, number> = {}; for (const k of list) if (k) m[k] = (m[k] ?? 0) + 1; return m; };
@@ -914,15 +921,22 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // Por forma de trabajo (etapa B): solo los encargos que ya quedaron con su patron anotado (los anteriores no lo traen).
     const tagged = closed.filter((r) => r.pattern && r.pattern !== 'auditor'), byPattern = new Map<string, typeof tagged>();
     for (const r of tagged) byPattern.set(r.pattern, [...(byPattern.get(r.pattern) ?? []), r]);
-    const patterns = [...byPattern.entries()].map(([key, list]) => {
-      const ok = list.filter((r) => Number(r.verified) === 1), cost = list.reduce((a, r) => a + Number(r.usd), 0), withSteps = list.filter((r) => Number(r.steps) > 0);
-      return { pattern: key, label: (PATTERNS as Record<string, { label: string }>)[key]?.label ?? key, runs: list.length, verified: ok.length, rate: ok.length / list.length,
+    const patterns = [...byPattern.entries()].map(([key, all]) => {
+      // Un plan que espera aprobación no es un encargo terminado: su costo cuenta, pero no entra en el % de verificados.
+      const list = all.filter((r) => r.stop !== 'aprobacion'), n = list.length || 1;
+      const ok = list.filter((r) => Number(r.verified) === 1), cost = all.reduce((a, r) => a + Number(r.usd), 0), withSteps = list.filter((r) => Number(r.steps) > 0);
+      return { pattern: key, label: (PATTERNS as Record<string, { label: string }>)[key]?.label ?? key, runs: list.length, verified: ok.length, rate: list.length ? ok.length / list.length : 0,
+        avgSeconds: list.length ? all.reduce((a, r) => a + Number(r.seconds), 0) / n : null, avgTokens: list.length ? all.reduce((a, r) => a + tokens(r), 0) / n : null,
         avgSteps: withSteps.length ? withSteps.reduce((a, r) => a + Number(r.steps), 0) / withSteps.length : null, usdPerVerified: ok.length ? cost / ok.length : null,
         limited: list.filter((r) => r.stop === 'pasos').length, forced: list.filter((r) => Number(r.forced) === 1).length };
     }).sort((a, b) => b.runs - a.runs);
+    const pipes = Object.values(PIPELINES).map((def) => {
+      const all = tagged.filter((r) => r.pipe === def.key), done = all.filter((r) => r.stop !== 'aprobacion');
+      return { pipe: def.key, label: def.label, runs: done.length, verified: done.filter((r) => Number(r.verified) === 1).length, gate: all.filter((r) => r.stop === 'compuerta').length, plans: all.length - done.length };
+    }).filter((x) => x.runs || x.plans);
     const sizes = [0, 1, 2].map((n) => { const list = tagged.filter((r) => Number(r.size) === n); return { size: n, runs: list.length, limited: list.filter((r) => r.stop === 'pasos').length, limit: this.cfg.tallerSteps[n] ?? 0 }; });
     return {
-      patterns, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
+      patterns, pipes, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
       days, runs: closed.length, cancelled: rows.length - closed.length, verified: verified.length, unchecked: closed.filter((r) => r.stop === 'sin_comprobar').length,
       rate: closed.length ? verified.length / closed.length : null,
       avgPasses: passes.length ? passes.reduce((a, b) => a + b, 0) / passes.length : null, p90Passes: passes.length ? passes[Math.min(passes.length - 1, Math.ceil(passes.length * 0.9) - 1)] : null,

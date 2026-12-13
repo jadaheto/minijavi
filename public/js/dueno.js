@@ -1040,12 +1040,15 @@ function showPatterns(m) {
   const box = $('pattern-metrics'); if (!box) return;
   if (!m.tagged) { box.replaceChildren(el('small', { textContent: 'Las cifras por forma de trabajo aparecen con el primer encargo cerrado desde que existe el selector.' })); return; }
   const num = (v, d = 1) => (v === null || v === undefined ? '—' : Number(v).toFixed(d).replace('.', ','));
-  const head = el('tr', {}, ...['Forma de trabajo', 'Encargos', 'Verificados', 'Pasos (promedio)', 'Por verificado', 'Pararon por límite', 'Forzados'].map((t) => el('th', { textContent: t, scope: 'col' })));
+  const head = el('tr', {}, ...['Forma de trabajo', 'Encargos', 'Verificados', 'Tiempo', 'Tokens', 'Pasos (promedio)', 'Por verificado', 'Pararon por límite', 'Forzados'].map((t) => el('th', { textContent: t, scope: 'col' })));
   const rows = m.patterns.map((x) => el('tr', {}, el('th', { textContent: x.label, scope: 'row' }), el('td', { textContent: String(x.runs) }), el('td', { textContent: `${x.verified} (${Math.round(x.rate * 100)} %)` }),
+    el('td', { textContent: x.avgSeconds == null ? '—' : `${Math.round(x.avgSeconds)} s` }), el('td', { textContent: x.avgTokens ? `${Math.round(x.avgTokens / 1000)} mil` : '—' }),
     el('td', { textContent: num(x.avgSteps) }), el('td', { textContent: x.usdPerVerified === null ? '—' : `US$ ${num(x.usdPerVerified, 2)}` }), el('td', { textContent: String(x.limited) }), el('td', { textContent: String(x.forced) })));
   const NOMBRE = ['pequeño', 'normal', 'exigente'], sz = m.sizes.filter((s) => s.runs).map((s) => `${s.runs} ${NOMBRE[s.size]}${s.runs === 1 ? '' : s.size === 1 ? 'es' : 's'} (límite ${s.limit || 'sin tope'}${s.limited ? `; ${s.limited} lo ${s.limited === 1 ? 'alcanzó' : 'alcanzaron'}` : ''})`);
   const sug = Object.entries(m.suggested || {}).map(([k, n]) => `${PATRONES[k] || k} ${n}`);
+  const tub = (m.pipes || []).map((x) => `«${x.label}»: ${x.runs} ${x.runs === 1 ? 'terminado' : 'terminados'} (${x.verified} ${x.verified === 1 ? 'verificado' : 'verificados'})${x.plans ? `, ${x.plans} ${x.plans === 1 ? 'plan presentado' : 'planes presentados'}` : ''}${x.gate ? `, ${x.gate} ${x.gate === 1 ? 'detenido' : 'detenidos'} en un paso` : ''}`);
   box.replaceChildren(el('h3', { textContent: 'Por forma de trabajo' }), el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, head), el('tbody', {}, ...rows))),
+    ...(tub.length ? [el('small', { textContent: `Tuberías: ${tub.join(' · ')}. Tiempo y tokens son el promedio por encargo terminado (tokens = entrada nueva + salida de todas sus tandas, lectores y revisor incluidos).` }), el('br')] : []),
     el('small', { textContent: `Por tamaño: ${sz.join(' · ') || 'sin datos'}.${sug.length ? ` El selector (o tú) habría preferido otro patrón en: ${sug.join(', ')} ${sug.length === 1 && Object.values(m.suggested)[0] === 1 ? 'encargo' : 'encargos'}; todos se hicieron con un solo agente.` : ' Ningún encargo pidió otro patrón.'}` }));
 }
 

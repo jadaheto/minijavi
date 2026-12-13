@@ -244,6 +244,8 @@ export class ConfigService {
   readonly tallerSelector: boolean;
   /** Tuberías del taller (etapa C): 0 = aunque el selector o Javier pidan tubería, se trabaja con un solo agente. */
   readonly tallerPipelines: boolean;
+  /** Tuberías que el selector NO puede elegir solo: corren únicamente si Javier pide «tubería» (o la fija en el proyecto). */
+  readonly tallerPipesOnRequest: string[];
   /** Límite de pasos (herramientas usadas) por pasada según el tamaño del encargo: pequeño, normal, exigente. 0 = sin límite. */
   readonly tallerSteps: number[];
   /** Límite de pasos de los encargos de agentes ADK (trabajan con subagentes y sus pasos también cuentan). 0 = sin límite. */
@@ -515,6 +517,7 @@ export class ConfigService {
     this.tallerHooks = (process.env.TALLER_GANCHOS ?? '1').trim() !== '0';
     this.tallerSelector = (process.env.TALLER_SELECTOR ?? '1').trim() !== '0';
     this.tallerPipelines = (process.env.TALLER_TUBERIAS ?? '1').trim() !== '0';
+    this.tallerPipesOnRequest = (process.env.TALLER_TUBERIAS_A_PEDIDO ?? 'investigar').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     { const raw = str('TALLER_PASOS', '8,25,60').split(',').map((x) => Math.max(0, Math.min(2000, Math.round(Number(x.trim()))))).filter((n) => Number.isFinite(n));
       this.tallerSteps = raw.length === 1 ? [raw[0], raw[0], raw[0]] : raw.length >= 3 ? raw.slice(0, 3) : [8, 25, 60]; }
     this.tallerStepsAdk = int('TALLER_PASOS_ADK', 400, 0);

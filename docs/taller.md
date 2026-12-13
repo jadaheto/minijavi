@@ -100,6 +100,30 @@ Medido el 2026-12-13 con Haiku (una página de ferretería con defectos puestos 
 13 s y dejaron 16 hallazgos; el plan, 30 s y 10 cambios; el sitio no cambió hasta el «sí»; aplicar tomó 31 s y cerró
 verificado. Costo equivalente total: unos 0,03 USD.
 
+### ¿Ganan las tuberías? Comparación real (2026-12-13)
+
+El mismo encargo, dos veces con un solo agente y dos con tubería, alternando (Sonnet 5.5, sin revisor, forma forzada).
+Son solo dos corridas por lado: sirve para ver diferencias grandes, no pequeñas.
+
+| Encargo | Forma | Tiempo | Tokens (entrada + salida) | Costo equivalente | Resultado |
+|---|---|---|---|---|---|
+| Investigar fiestas de Sucre y hacer la página | Un agente | 90 s y 146 s | 38 mil y 62 mil | 0,38 y 0,65 USD | verificado; 7–8 consultas web; 8 y 14 sitios citados |
+| | Tubería | 74 s y 113 s | 40 mil y 55 mil | 0,33 y 0,44 USD | verificado; 2 consultas web; 10 y 9 sitios citados |
+| Rediseñar una página con defectos | Un agente | 44 s y 63 s | 23 mil y 30 mil | 0,14 y 0,37 USD | verificado; 9 de 10 defectos (dejó tipografías de otro servidor, que el encargo prohibía); página nueva con secciones de ejemplo |
+| | Tubería | 57 s y 66 s (sin contar tu «sí») | 57 mil y 52 mil | 0,29 y 0,30 USD | verificado; 10 de 10; cambió solo lo del plan, sin contenido inventado |
+
+Lectura: en **investigar** no hay diferencia clara (la tubería consultó menos la web y costó algo menos, dentro de la
+variación). En **rediseñar**, la tubería gasta cerca del doble de tokens (tres lectores más el plan) y a cambio cumple el
+encargo completo, no agrega nada que no se pidió y te deja aprobar antes de tocar. Un solo agente entrega una página
+más vistosa y más rápida, pero se toma libertades.
+
+**Decisión (2026-12-13):** «investigar → construir» queda **solo a pedido**: el selector ya no la elige por su cuenta (lo
+anota como recomendada y trabaja un solo agente); corre cuando dices "hazlo con tubería". «Auditar → plan → aplicar»
+sí la puede elegir el selector. Se cambia con `TALLER_TUBERIAS_A_PEDIDO`.
+
+Las cifras de tus encargos reales salen en el panel → Taller → «Por forma de trabajo» (tiempo, tokens y, por tubería,
+cuántos terminaron, cuántos planes se presentaron y cuántos se detuvieron en un paso).
+
 `TALLER_TUBERIAS=0` las apaga: aunque se pida tubería, se trabaja con un solo agente y queda anotado.
 
 ## Límite de pasos
@@ -261,6 +285,7 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_PASOS` (8,25,60) | Pasos por tanda según el tamaño: pequeño, normal, exigente. `0` = sin límite para ese tamaño; un solo número vale para los tres |
 | `TALLER_PASOS_ADK` (400) | Pasos por tanda de los encargos de agentes ADK. `0` = sin límite |
 | `TALLER_TUBERIAS` (1) | `0` = sin tuberías: lo que iría por tubería va con un solo agente |
+| `TALLER_TUBERIAS_A_PEDIDO` (investigar) | Tuberías que el selector no elige solo; corren si dices "hazlo con tubería". Vacío = puede elegir cualquiera |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
