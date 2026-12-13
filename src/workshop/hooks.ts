@@ -34,7 +34,7 @@ export function hookMode(on: boolean, managed = MANAGED_SETTINGS): 'apagados' | 
   return !on ? 'apagados' : existsSync(managed) ? 'administrados' : 'por línea de comandos';
 }
 
-export interface HookNotes { blocked: number; fixed: number; items: { k: string; tool: string; why: string }[] }
+export interface HookNotes { blocked: number; fixed: number; /** negadas por pasar un tope */ capped: number; /** subagentes y consultas web que sí corrieron */ agents: number; web: number; items: { k: string; tool: string; why: string }[] }
 /** Archivo donde los ganchos anotan lo que bloquearon o avisaron en una pasada (lo escribe el usuario del taller). */
 export function openHookLog(): string {
   const file = join(tmpdir(), `taller-ganchos-${randomBytes(8).toString('hex')}.log`);
@@ -43,13 +43,14 @@ export function openHookLog(): string {
 }
 /** Lee y borra el archivo de una pasada. Es solo una cuenta para el registro: no decide nada. */
 export function readHookLog(file: string): HookNotes {
-  const notes: HookNotes = { blocked: 0, fixed: 0, items: [] };
+  const notes: HookNotes = { blocked: 0, fixed: 0, capped: 0, agents: 0, web: 0, items: [] };
   if (!file) return notes;
   try {
     for (const line of readFileSync(file, 'utf8').slice(0, 200_000).split('\n')) {
       if (!line.trim()) continue;
       let e: any; try { e = JSON.parse(line); } catch { continue; }
-      if (e?.k === 'bloqueo') notes.blocked++; else if (e?.k === 'aviso') notes.fixed++; else continue;
+      if (e?.k === 'uso') { if (e.why === 'agentes') notes.agents++; else if (e.why === 'web') notes.web++; continue; }
+      if (e?.k === 'bloqueo') notes.blocked++; else if (e?.k === 'aviso') notes.fixed++; else if (e?.k === 'tope') notes.capped++; else continue;
       if (notes.items.length < 30) notes.items.push({ k: e.k, tool: String(e.tool ?? '').slice(0, 40), why: String(e.why ?? '').replace(/\s+/g, ' ').slice(0, 200) });
     }
   } catch { /* sin archivo no hay notas */ }

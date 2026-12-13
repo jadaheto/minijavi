@@ -17,6 +17,17 @@ const NET = ['curl', 'wget', 'nc', 'ncat', 'netcat', 'telnet', 'ssh', 'scp', 'sf
 const real = (p) => { let cur = resolve(p), rest = ''; for (let i = 0; i < 64; i++) { try { return rest ? join(realpathSync(cur), rest) : realpathSync(cur); } catch { const up = dirname(cur); if (up === cur) break; rest = rest ? join(basename(cur), rest) : basename(cur); cur = up; } } return resolve(p); };
 const inside = (root, p) => p === root || p.startsWith(root + sep);
 
+/** Herramientas que gastan: subagentes y consultas a la web. Tienen tope por encargo (lo pone el servidor en el entorno). */
+export const SPEND = { Agent: 'agentes', Task: 'agentes', WebSearch: 'web', WebFetch: 'web' };
+/** ¿Se pasó del tope? `used` = cuántas llevaba esta pasada (del archivo de notas); `left` = las que quedan en el encargo ('' = sin tope). */
+export function overCap(tool, used, left) {
+  const kind = SPEND[tool]; if (!kind || left === '' || left === undefined || !Number.isFinite(Number(left))) return '';
+  if (used < Number(left)) return '';
+  return kind === 'agentes' ? 'Ya se usaron los subagentes permitidos en este encargo. Sigue tú mismo con lo que falta, sin repartirlo, y dilo en el informe.'
+    : 'Ya se hicieron las consultas a la web permitidas en este encargo. Sigue con lo que ya sabes y con lo que hay en el proyecto, y di en el informe qué dato te faltó.';
+}
+const usedSoFar = (kind) => { const f = process.env.TALLER_HOOK_LOG; if (!f) return 0; try { return readFileSync(f, 'utf8').split('\n').filter((l) => l.includes(`"k":"uso"`) && l.includes(`"why":"${kind}"`)).length; } catch { return 0; } };
+
 /** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpeta de librerías que el taller puede leer. */
 export function judge(ev, libs = '') {
   const tool = String(ev?.tool_name ?? ''), input = ev?.tool_input ?? {}, cwd = real(String(ev?.cwd || process.cwd()));
@@ -48,7 +59,9 @@ export function judge(ev, libs = '') {
 
 const main = () => {
   let ev; try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); } // sin evento legible no se bloquea nada (lo cubren las comprobaciones del final)
-  const here = dirname(fileURLToPath(import.meta.url)), why = judge(ev, process.env.TALLER_LIBS || resolve(here, '..', '..', 'public', 'vendor'));
+  const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || resolve(here, '..', '..', 'public', 'vendor'));
+  const kind = SPEND[ev.tool_name];
+  if (!why && kind) { why = overCap(ev.tool_name, usedSoFar(kind), kind === 'agentes' ? process.env.TALLER_QUEDAN_AGENTES : process.env.TALLER_QUEDAN_WEB); if (why) { note('tope', ev.tool_name, why); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2); } note('uso', ev.tool_name, kind); }
   if (!why) process.exit(0);
   note('bloqueo', ev.tool_name, why);
   process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2);

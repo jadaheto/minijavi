@@ -972,7 +972,8 @@ function runBox(p) {
       el('pre', { textContent: `${rv.summary}\n${rv.checks.map((c) => `${c.pass ? '✓' : '✗'} ${c.check}: ${c.reason}`).join('\n')}` }))
     : el('small', { textContent: `Revisor independiente: no hubo revisión (${rv.error})` });
   const bkp = r.backup ? el('small', { style: 'color:var(--warn)', textContent: `Lo terminó el modelo de respaldo (${r.backup.model}) porque ${r.backup.reason}.` }) : null;
-  return el('div', {}, head, bkp, ...gates, review);
+  const den = r.denied?.length ? el('details', {}, el('summary', { textContent: `El taller negó ${r.denied.reduce((n, x) => n + x.n, 0)} acciones y siguió sin ellas` }), el('pre', { textContent: r.denied.map((x) => `${x.tool}${x.n > 1 ? ` ×${x.n}` : ''}: ${x.why}`).join('\n') })) : null;
+  return el('div', {}, head, bkp, den, ...gates, review);
 }
 
 /** Publicar en GitHub: es un clic del dueño (con confirmación) y solo a un repositorio privado que ya exista. */
@@ -1050,7 +1051,7 @@ async function loadProjects() {
   const row = (cells, tag) => el('tr', {}, ...cells.map((c) => el(tag, c instanceof Node ? {} : { textContent: c }, ...(c instanceof Node ? [c] : []))));
   const dur = (s) => (s < 90 ? `${s} s` : `${min(s)} min`), kilo = (t) => (t >= 1000 ? `${(t / 1000).toFixed(t >= 10000 ? 0 : 1)} mil` : String(t));
   const PATRON = { agente_unico: 'Agente único', revisor: 'Revisor', auditor: 'Auditor' };
-  const hooksOf = (p) => { try { const h = JSON.parse(p.hooks || '{}'); const t = [h.blocked ? `${h.blocked} ${h.blocked === 1 ? 'bloqueo' : 'bloqueos'}` : '', h.fixed ? `${h.fixed} ${h.fixed === 1 ? 'aviso' : 'avisos'}` : ''].filter(Boolean).join(' · '); if (!t) return '—'; const s = el('span', { textContent: t }); s.title = (h.items || []).map((i) => `${i.k} (${i.tool}): ${i.why}`).join('\n'); return s; } catch { return '—'; } };
+  const hooksOf = (p) => { try { const h = JSON.parse(p.hooks || '{}'); const t = [h.blocked ? `${h.blocked} ${h.blocked === 1 ? 'bloqueo' : 'bloqueos'}` : '', h.capped ? `${h.capped} por tope` : '', h.fixed ? `${h.fixed} ${h.fixed === 1 ? 'aviso' : 'avisos'}` : ''].filter(Boolean).join(' · '); if (!t) return '—'; const s = el('span', { textContent: t }); s.title = (h.items || []).map((i) => `${i.k} (${i.tool}): ${i.why}`).join('\n'); return s; } catch { return '—'; } };
   // Registro de ejecuciones: una fila por pasada, con lo necesario para repetir una falla.
   const toolsOf = (p) => { try { return Object.entries(JSON.parse(p.tools || '{}')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(', '); } catch { return ''; } };
   const promptBtn = (p) => { const b = el('button', { className: 'small', type: 'button', textContent: 'Ver' }); b.onclick = async () => { b.disabled = true; try { const r = await json(`jobs/pasada/${p.id}`); const pre = el('pre', { className: 'prompt', textContent: r.prompt || 'Ya se borró.' }); b.replaceWith(pre); } catch { b.textContent = 'No se pudo'; } }; return b; };

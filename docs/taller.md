@@ -67,9 +67,41 @@ opción que deja correr solo esos ganchos: uno que el propio Claude Code escriba
 puede abrir la red por su cuenta (por ejemplo, con Python). Lo que de verdad aísla al taller es que corre con otro
 usuario, sin las claves del avatar y sin acceso a tus datos.
 
+## Lo que el taller niega, y cómo te enteras
+
+Si a mitad de un encargo el taller necesita algo que no tiene permitido, **no se detiene a esperarte**: lo niega, sigue
+sin eso y te lo cuenta al final. Son tres casos:
+
+| Caso | Ejemplo |
+|---|---|
+| Un gancho lo bloqueó | Quiso usar `curl`, o escribir fuera del proyecto |
+| Se pasó de un tope | Quiso lanzar un cuarto subagente, o hacer la consulta web número 16 |
+| La herramienta no está en la lista del taller | Pidió una herramienta que nadie le dio |
+
+**Topes por encargo** (suman todas las pasadas): 3 subagentes y 15 consultas a la web. Al llegar al tope, el modelo
+recibe "sigue tú mismo con lo que falta" o "sigue con lo que ya sabes", y continúa.
+
+**Dónde lo ves:**
+
+- El avatar lo dice en una frase al avisarte que terminó.
+- Por Telegram, en el mensaje de cierre: "El taller negó 2 acciones y siguió sin ellas: …".
+- En la franja, al tocarla: la fila **Negado**.
+- En el panel, dentro del proyecto: "El taller negó N acciones…" con el detalle; y en el registro, columna **Ganchos**
+  ("1 bloqueo · 1 por tope").
+
+Publicar en GitHub y borrar un proyecto siguen siendo solo con tu clic en el panel; el taller no puede hacerlos.
+
+### Herramientas del taller
+
+Cada una tiene un solo trabajo: `Read`, `Glob` y `Grep` (leer y buscar), `Edit` y `Write` (cambiar y crear archivos),
+`Bash` (ejecutar), `WebFetch` y `WebSearch` (leer y buscar en la web), `TodoWrite` (su lista de pendientes) y `Agent`
+(subagentes; `Task` es el nombre anterior de la misma). El revisor y la auditoría solo tienen `Read`, `Glob` y `Grep`.
+
 ## Variables
 
 | Variable | Para qué |
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
+| `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
+| `TALLER_MAX_WEB` (15) | Consultas a la web por encargo (`-1` = sin tope) |

@@ -47,6 +47,8 @@ export interface RunInfo {
   review?: { verdict?: 'aprobar' | 'rechazar'; checks?: { check: string; pass: boolean; reason: string }[]; summary?: string; error?: string; seconds: number; attempts: number };
   /** El encargo lo termino el modelo de respaldo, y por que la suscripcion no pudo. */
   backup?: { model: string; reason: string };
+  /** Lo que el taller NEGÓ durante el encargo (ganchos, topes y permisos): el encargo siguió sin eso. */
+  denied?: { tool: string; why: string; n: number }[];
 }
 /** Estado del ciclo en curso. */
 interface Run {
@@ -55,6 +57,8 @@ interface Run {
   stale: number; weak?: string; hash?: string; // comprobaciones seguidas con el mismo gate en rojo y los archivos iguales
   seen: Set<string>;                            // gates que ya existieron en este encargo (si desaparecen, fallan)
   usd: number; turns: number;
+  agentsUsed: number; webUsed: number;          // subagentes y consultas web ya gastados en este encargo (topes)
+  denied: Map<string, { tool: string; why: string; n: number }>; // lo negado, agrupado
   decision?: number | null;                     // decision del modelo "auto": al cerrar se anota como le fue
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
@@ -82,7 +86,7 @@ export interface WorkState {
   /** Las comprobaciones de la última pasada (solo nombre y si pasó). */
   gates?: { label: string; ok: boolean }[];
   /** Solo en el aviso de cierre: cómo terminó. */
-  done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string };
+  done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string; /** cuántas acciones negó el taller */ denied?: number };
 }
 export type WorkPhase = 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
 /** El momento del encargo: revisar mientras corre una comprobación o el revisor; corregir desde la segunda pasada; planear hasta que escribe el primer archivo. */
@@ -90,6 +94,17 @@ export function workPhase(j: { audit?: boolean; checking?: boolean; wrote?: bool
   return j.audit ? 'auditar' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
 }
 const WRITES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** Lo negado en un encargo, en una frase para Javier (vacío si no se negó nada). Solo nombres de herramienta y textos del servidor. */
+export function deniedText(denied?: { tool: string; why: string; n: number }[]): string {
+  if (!denied?.length) return '';
+  const total = denied.reduce((n, d) => n + d.n, 0);
+  return `El taller negó ${total} ${total === 1 ? 'acción' : 'acciones'} y siguió sin ${total === 1 ? 'ella' : 'ellas'}: ${denied.slice(0, 4).map((d) => `${d.tool}${d.n > 1 ? ` ×${d.n}` : ''} (${d.why.split(/[.:]/)[0].slice(0, 70)})`).join('; ')}.`;
+}
+/** Anota algo que el taller negó (agrupa lo repetido; como mucho 12 distintos). */
+function deny(run: { denied: Map<string, { tool: string; why: string; n: number }> }, tool: string, why: string) {
+  const key = `${tool}|${why.slice(0, 60)}`, d = run.denied.get(key);
+  if (d) d.n++; else if (run.denied.size < 12) run.denied.set(key, { tool: tool.slice(0, 40), why: why.replace(/\s+/g, ' ').slice(0, 200), n: 1 });
+}
 /**
  * Tokens de una pasada, del `usage` de la línea final de Claude Code (comprobado con una corrida real el 2026-12-13).
  * Entrada = lo nuevo + lo que se escribió en caché; lo leído de caché va aparte (se cobra distinto y suele ser la mayor parte).
@@ -332,7 +347,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, decision };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     const err = this.pass(job, prompt);
@@ -366,6 +381,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // Los ganchos anotan en este archivo lo que bloquearon o avisaron (solo para el registro).
     const hookLog = this.cfg.tallerHooks ? openHookLog() : '';
     if (hookLog) env.TALLER_HOOK_LOG = hookLog;
+    // Topes de lo que gasta: lo que le queda a este encargo (el gancho niega lo que pase de ahí y el encargo sigue).
+    if (this.cfg.tallerMaxAgents >= 0) env.TALLER_QUEDAN_AGENTES = String(Math.max(0, this.cfg.tallerMaxAgents - run.agentsUsed));
+    if (this.cfg.tallerMaxWeb >= 0) env.TALLER_QUEDAN_WEB = String(Math.max(0, this.cfg.tallerMaxWeb - run.webUsed));
     if (this.cfg.adkVenv) env.TALLER_ADK_VENV = this.cfg.adkVenv;
     if (this.cfg.tallerUser) {
       // sudo solo permite ejecutar claude como el usuario del taller (ver Dockerfile); la carpeta del proyecto queda abierta para el.
@@ -411,6 +429,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         if (ev.type === 'user') { // resultado de una herramienta: si era un subagente, ya termino
           for (const b of Array.isArray(ev.message?.content) ? ev.message.content : []) if (b.type === 'tool_result' && job.agents.delete(b.tool_use_id)) this.emit();
         }
+        // Una herramienta que no está en la lista y pide permiso: Claude Code la niega sola (no hay quién apruebe) y sigue.
+        if (ev.type === 'system' && ev.subtype === 'permission_denied') deny(run, String(ev.tool_name ?? '?'), 'no está entre las herramientas permitidas del taller');
         if (ev.type === 'result') result = ev;
       }
     });
@@ -500,11 +520,13 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const at = new Date().toISOString(), runAt = new Date(run.t0).toISOString();
     // Registro de la ejecucion: suficiente para repetir una falla (que se le pidio, con que herramientas, cuanto gasto y como termino).
     { const tk = passTokens(result), hk = readHookLog(r.hookLog);
+      run.agentsUsed += hk.agents; run.webUsed += hk.web;
+      for (const i of hk.items) if (i.k !== 'aviso') deny(run, i.tool, i.why);
       if (hk.blocked) this.usage.add('taller_ganchos_bloqueos', hk.blocked); if (hk.fixed) this.usage.add('taller_ganchos_avisos', hk.fixed);
       this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
       void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
         [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
-          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed ? JSON.stringify(hk) : ''])
+          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped ? JSON.stringify(hk) : ''])
         .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
       [project.slug, new Date(r.passT0).toISOString(), seconds, run.model.label, ok ? 1 : 0, run.pass > 1 ? 1 : 0, turns, usd, site ? site.issues.length : null, (run.pass > 1 ? `(Pasada ${run.pass}, corrección tras las comprobaciones) ` : '') + run.task.slice(0, 2000), summary.slice(0, 4000)])
@@ -590,7 +612,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const dir = this.dir(project.slug);
     if (!this.files(project.slug, 1).length) return `El proyecto "${project.name}" no tiene archivos que auditar.`;
     const model = this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel) : this.defaultModel, t0 = Date.now();
-    const run: Run = { project, task: 'Auditoría del proyecto', formUrl, model, t0, deadline: t0 + this.cfg.tallerAuditSeconds * 1000, pass: 1, maxPasses: 1, stale: 0, seen: new Set(), usd: 0, turns: 0 };
+    const run: Run = { project, task: 'Auditoría del proyecto', formUrl, model, t0, deadline: t0 + this.cfg.tallerAuditSeconds * 1000, pass: 1, maxPasses: 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map() };
     const job: Job = { slug: project.slug, t0, activity: 'auditoría: tres revisores leyendo el proyecto', spoken: 'tiene tres revisores leyendo el proyecto', steps: 0, model: model.id, agents: new Set(), agentsTotal: 3, code: [], run, checking: true, audit: true };
     this.job = job; this.emit(true);
     this.log.log(`taller: auditoría de "${project.slug}" con ${model.label}`);
@@ -633,14 +655,14 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const run = job.run, project = run.project;
     clearTimeout(job.timer); this.job = undefined;
     { const ok = stop === 'verificado' || stop === 'sin_comprobar';
-      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict };
+      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0) };
       this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
     if (run.backup) { this.backup?.revoke(run.backup.token); project.sessionId = undefined; project.sessionJobs = 0; }
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
     void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',

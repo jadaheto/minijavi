@@ -111,6 +111,7 @@ export function createWorkStrip(root, { onCancel } = {}) {
     if (st.paint) { more.append(row('Qué', st.paint.text || 'una imagen')); return; }
     if (d) {
       more.append(row('Resultado', d.text), row('Tiempo', clock(d.seconds)), row('Pasadas', String(d.passes)));
+      if (d.denied) more.append(row('Negado', `${d.denied} ${d.denied === 1 ? 'acción' : 'acciones'} (el detalle está en el panel)`));
       if (d.review) more.append(row('Revisor', d.review === 'aprobar' ? 'recomienda aprobar' : d.review === 'rechazar' ? 'recomienda corregir' : String(d.review).slice(0, 40)));
       if (d.gates?.length) more.append(el('div', 'ws-sub', 'Comprobaciones'), gates(d.gates));
       return;
