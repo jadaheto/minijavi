@@ -126,6 +126,8 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
 
 - "Prográmame una landing para…, directo, con Sonnet" → te dice qué va a mandar → **sí** → arranca.
 - "¿Cómo va el taller?" · "Cancela el encargo" (pide tu **sí**).
+- "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
+  (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.
 - Por Telegram no hay bocetos: los proyectos nuevos van directo.
 

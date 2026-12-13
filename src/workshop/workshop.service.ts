@@ -1,5 +1,6 @@
 import { emitNotice } from '../notices/bus';
 import { designRules } from './design-check';
+import { defaultSelection, fromAnswers, Pattern, PATTERN_QUESTIONS, patternKey, PATTERNS, preselect, Selection } from './selector';
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { DecisionsService } from '../decisions/decisions.service';
 import { QUESTIONS } from '../decisions/questions';
@@ -26,6 +27,7 @@ export interface Project {
   updatedAt: string;
   sessionId?: string;        // sesion de Claude Code: se retoma en cada encargo para que recuerde lo hecho
   status: 'libre' | 'trabajando' | 'error';
+  pattern?: Pattern;         // patron FIJO del proyecto (lo pone Javier en el panel): manda sobre el selector
   rules?: string;            // reglas propias del proyecto que se suman a las del taller en cada encargo (agentes ADK)
   lastTask?: string;
   lastSummary?: string;      // informe final del ultimo encargo
@@ -49,6 +51,8 @@ export interface RunInfo {
   backup?: { model: string; reason: string };
   /** Lo que el taller NEGÓ durante el encargo (ganchos, topes y permisos): el encargo siguió sin eso. */
   denied?: { tool: string; why: string; n: number }[];
+  /** Forma de trabajo: con qué patrón se hizo, quién lo eligió y por qué (etapa B). */
+  pattern?: { key: Pattern; by: Selection['by']; reason: string; suggested?: Pattern; forced: boolean; size: number };
 }
 /** Estado del ciclo en curso. */
 interface Run {
@@ -59,6 +63,7 @@ interface Run {
   usd: number; turns: number;
   agentsUsed: number; webUsed: number;          // subagentes y consultas web ya gastados en este encargo (topes)
   denied: Map<string, { tool: string; why: string; n: number }>; // lo negado, agrupado
+  sel?: Selection;                              // forma de trabajo elegida (selector de patron)
   decision?: number | null;                     // decision del modelo "auto": al cerrar se anota como le fue
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
@@ -66,6 +71,7 @@ interface Run {
 interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
   model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean; wrote?: boolean; audit?: boolean; gates?: { label: string; ok: boolean }[];
+  choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
 const GATE_ORDER = ['sitio', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
@@ -81,6 +87,8 @@ export interface WorkState {
   active: boolean; project?: string; model?: string; activity?: string; spoken?: string;
   steps?: number; agents?: number; agentsTotal?: number; seconds?: number; code?: string[];
   pass?: number; passes?: number; checking?: boolean;
+  /** Forma de trabajo del encargo (nombre para mostrar). */
+  pattern?: string;
   /** En qué momento va, para la franja animada de la página. */
   phase?: WorkPhase;
   /** Las comprobaciones de la última pasada (solo nombre y si pasó). */
@@ -230,7 +238,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     return {
       active: true, project: p?.name ?? j.slug, model: MODELS.find((m) => m.id === j.model)?.label ?? j.model, activity: j.activity, spoken: j.spoken,
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
-      pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking,
+      pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}),
       phase: workPhase({ audit: j.audit, checking: j.checking, wrote: j.wrote, pass: j.run.pass }), gates: j.gates,
     };
   }
@@ -317,6 +325,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!this.job) return 'No hay ningún encargo en curso.';
     const job = this.job;
     job.cancelled = true;
+    if (job.choosing) { this.close(job, 'cancelado', [], 'Encargo cancelado antes de empezar.'); return 'Encargo cancelado antes de empezar.'; }
     job.proc?.kill('SIGTERM'); for (const p of job.readers ?? []) p.kill('SIGTERM');
     setTimeout(() => { job.proc?.kill('SIGKILL'); for (const p of job.readers ?? []) p.kill('SIGKILL'); }, 5000).unref();
     return 'Encargo cancelado. Lo que alcanzó a hacer queda en el proyecto.';
@@ -330,7 +339,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk' } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -358,7 +367,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     else if (!project.sessionId && project.jobs > 0 && existsSync(join(this.dir(project.slug), 'ESTADO.md'))) {
       prompt = `(Empiezas una sesión nueva sobre un proyecto que ya existe y no recuerdas la conversación anterior. Lee primero ESTADO.md y revisa los archivos que haga falta antes de cambiar nada.)\n\n${task}`;
     }
-    const model = this.model(modelName);
+    const auto = String(modelName ?? '').trim().toLowerCase() === 'auto'; // el modelo lo elige la capa de decisiones, junto con el patron
+    const model = this.model(auto ? undefined : modelName);
     const cwd = this.dir(project.slug);
     try { mkdirSync(cwd, { recursive: true, mode: 0o777 }); if (this.cfg.tallerUser) chmodSync(cwd, 0o777); } catch (e) { return `No se pudo crear la carpeta del proyecto: ${(e as Error).message}`; }
     // Proyecto que nace de una plantilla (agentes ADK): se siembra una sola vez, con la carpeta todavia vacia.
@@ -369,14 +379,31 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
-    const err = this.pass(job, prompt);
-    if (err) { this.job = undefined; return err; }
+    // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
+    // bocetos y ADK). Si hace falta la capa de decisiones, se le pregunta EN SEGUNDO PLANO: esta llamada vuelve enseguida
+    // (la voz no espera) y la primera pasada arranca cuando el selector responde o se le acaba el tiempo.
+    const pre = this.cfg.tallerSelector ? preselect(task, { forced: opts.pattern, project: project.pattern, kind: opts.kind }) : undefined;
+    run.sel = pre?.sel ?? defaultSelection();
+    const ask = !!this.decisions && (auto || (this.cfg.tallerSelector && !pre?.sized));
+    if (!ask) {
+      const err = this.pass(job, prompt);
+      if (err) { this.job = undefined; return err; }
+    } else {
+      job.choosing = true; job.activity = 'eligiendo la forma de trabajo'; job.spoken = 'está eligiendo cómo hacerlo';
+      void this.choose(run, pre?.sel, auto).then(() => {
+        if (this.job !== job || job.cancelled) return;
+        job.choosing = false; job.model = run.model.id; project.model = run.model.label;
+        this.log.log(`taller: "${project.slug}" va con ${PATTERNS[run.sel!.pattern].label} (${run.sel!.by}; tamaño ${run.sel!.size})${run.sel!.suggested ? `; recomendado ${run.sel!.suggested}` : ''} y ${run.model.label}`);
+        const err = this.pass(job, prompt);
+        if (err) this.close(job, 'fallo', [], err);
+      });
+    }
     project.sessionJobs = (project.sessionJobs ?? 0) + 1;
     project.status = 'trabajando'; project.lastTask = task.slice(0, 500); project.updatedAt = new Date().toISOString(); project.jobs++; project.unseen = false; project.model = model.label;
     this.save(project);
     this.log.log(`taller: encargo en "${project.slug}" con ${model.label}${project.sessionId ? ' (retoma sesión)' : ''}: ${task.slice(0, 120)}`);
     this.emit(true);
-    return `Encargo iniciado en el proyecto "${project.name}"${project.jobs > 1 ? ' (continúa lo anterior)' : ' (proyecto nuevo)'} con el modelo ${model.label}. Claude Code está trabajando en segundo plano y puede tardar varios minutos. ` +
+    return `Encargo iniciado en el proyecto "${project.name}"${project.jobs > 1 ? ' (continúa lo anterior)' : ' (proyecto nuevo)'}${auto ? ' (el modelo lo elige el sistema según el encargo)' : ` con el modelo ${model.label}`}.${run.sel.suggested && run.sel.by !== 'selector' ? ` OJO: ${run.sel.reason}` : ''} Claude Code está trabajando en segundo plano y puede tardar varios minutos. ` +
       'Dile a Javier que ya empezó y que le avisarás cuando termine; mientras tanto puede seguir hablando contigo.';
   }
 
@@ -546,7 +573,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (hk.blocked) this.usage.add('taller_ganchos_bloqueos', hk.blocked); if (hk.fixed) this.usage.add('taller_ganchos_avisos', hk.fixed);
       this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
       void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
-        [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
+        [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), run.sel?.pattern ?? 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
           (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed || hk.capped ? JSON.stringify(hk) : ''])
         .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
@@ -600,6 +627,32 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (r.ok) { p.github = r.published; this.save(p); this.log.log(`taller: "${slug}" publicado en ${r.published.repo} (${r.published.branch}, ${r.published.commit.slice(0, 7)})`); }
     else this.log.warn(`taller: no se publicó "${slug}": ${r.error}`);
     return r;
+  }
+
+  /**
+   * Pregunta a la capa de decisiones la forma de trabajo y el tamaño del encargo (tipo `patron_taller`) y, si Javier dijo
+   * "elige tú" el modelo, tambien `modelo_taller`, todo en UNA peticion. `keep` = el patron ya venia fijado (Javier o el
+   * proyecto): solo se toma el tamaño. Nunca lanza: si nadie responde queda lo que ya habia (un solo agente, tamaño normal).
+   */
+  private async choose(run: Run, keep: Selection | undefined, auto: boolean) {
+    try {
+      const sets: Record<string, any> = this.cfg.tallerSelector ? { patron_taller: PATTERN_QUESTIONS } : {};
+      if (auto) sets.modelo_taller = QUESTIONS.modelo_taller;
+      const d: Record<string, any> = await this.decisions!.decideMany({ encargo: run.task.slice(0, 2000), proyecto_ya_existe: run.project.jobs > 1 }, sets, { subject: run.project.slug });
+      if (d.patron_taller) run.sel = fromAnswers(d.patron_taller.answers, await d.patron_taller.id, keep);
+      if (d.modelo_taller) {
+        const a = d.modelo_taller.answers.nivel; run.decision = await d.modelo_taller.id;
+        const levels = this.cfg.tallerAutoModels, key = levels[Math.max(0, Math.min(levels.length - 1, Math.round(a.value)))], m = a.by === 'defecto' ? undefined : MODELS.find((x) => x.key === key);
+        if (m) run.model = m;
+      }
+    } catch (e) { this.log.warn(`taller: el selector no respondió: ${(e as Error).message}`); }
+  }
+  /** Patron fijo de un proyecto (panel): '' lo quita y vuelve a decidir el selector. Devuelve el que quedo, o null si no existe o no es un patron. */
+  setPattern(slug: string, value: unknown): { pattern: Pattern | '' } | null {
+    const p = this.projects.find((x) => x.slug === slug); if (!p) return null;
+    if (value === '' || value === null || value === undefined) { delete p.pattern; this.save(p); return { pattern: '' }; }
+    const key = patternKey(value); if (!key) return null;
+    p.pattern = key; this.save(p); return { pattern: key };
   }
 
   private tracker(job: Job) { return (p: ChildProcess, alive: boolean) => { job.readers ??= new Set(); if (alive) job.readers.add(p); else job.readers.delete(p); }; }
@@ -683,14 +736,16 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
-    void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',
-      [this.cfg.businessId, project.slug, project.run.at, run.model.label, run.pass, stop, stop === 'verificado' ? 1 : 0, seconds, run.turns, run.usd, results.filter((g) => !g.ok).map((g) => g.id).join(','), run.task.slice(0, 2000), review?.verdict ?? ''])
+    void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)',
+      [this.cfg.businessId, project.slug, project.run.at, run.model.label, run.pass, stop, stop === 'verificado' ? 1 : 0, seconds, run.turns, run.usd, results.filter((g) => !g.ok).map((g) => g.id).join(','), run.task.slice(0, 2000), review?.verdict ?? '',
+        run.sel?.pattern ?? (job.audit ? 'auditor' : 'agente_unico'), run.sel?.by ?? '', run.sel?.reason ?? '', run.sel?.suggested ?? '', run.sel?.forced ? 1 : 0, run.sel?.size ?? 1, job.steps])
       .catch((e) => this.log.error(`No se pudo guardar el ciclo del encargo: ${(e as Error).message}`));
     // Version del proyecto tal como quedo, con el resultado real en el mensaje (sirve para volver atras tambien si quedo mal).
     void this.git.commit(project.slug, `[${stop}] ${run.task.split('\n')[0]}`).catch(() => undefined);
+    if (run.sel?.decision) void this.decisions?.outcome(run.sel.decision, `${PATTERNS[run.sel.pattern].label}${run.sel.suggested ? ` (recomendaba ${run.sel.suggested})` : ''}: ${stop} en ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}, ${job.steps} pasos`);
     if (run.decision) void this.decisions?.outcome(run.decision, `${run.model.label}: ${stop} en ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}`);
     this.log.log(`taller: "${project.slug}" cerró en ${seconds} s, ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}, ${job.steps} pasos: ${stop}${results.length ? ` (${results.map((g) => `${g.id} ${g.ok ? 'pasa' : 'FALLA'}`).join(', ')})` : ''}${review?.verdict ? `; el revisor recomienda ${review.verdict}` : ''}`);
     const done: JobDone = { project, ok: stop === 'verificado' || stop === 'sin_comprobar', summary: project.lastSummary, seconds, site: this.hasSite(project.slug), check: site, stop };

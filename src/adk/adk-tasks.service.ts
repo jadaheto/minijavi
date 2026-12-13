@@ -317,7 +317,7 @@ ${asData(`la tarea ${task.key} en Plane`, `${task.name}\n${detail}`)}`;
     // Si el taller ya habia empezado este agente y no termino (tiempo o fallo), se continua sobre el mismo proyecto.
     const prev = task.slug ? this.workshop!.list().find((x) => x.slug === task.slug) : undefined;
     const again = `Continúa el encargo del AGENTE ADK «${agent}» (tarea ${task.key} de Plane), que quedó a medias. Lee ESTADO.md si existe, AGENTS.md, docs/flujo.md y revisa qué hay hecho en agents/ y tests/ antes de cambiar nada. Termina lo que falta del encargo original: el flujo completo según la ficha, sus pruebas (cobertura mínima 80 %), README y CHANGELOG. Ejecuta todas las comprobaciones y déjalas en verde. Lo que la ficha deja en DUDAS no se inventa: TODO y al informe.`;
-    const out = prev ? this.workshop!.start(prev.name, again, formUrl, false, 'fable', null, { rules, minutes: this.cfg.adkMinutes }) : this.workshop!.start(name, prompt, formUrl, true, 'fable', null, { seed, rules, minutes: this.cfg.adkMinutes });
+    const out = prev ? this.workshop!.start(prev.name, again, formUrl, false, 'fable', null, { rules, minutes: this.cfg.adkMinutes, kind: 'adk' }) : this.workshop!.start(name, prompt, formUrl, true, 'fable', null, { seed, rules, minutes: this.cfg.adkMinutes, kind: 'adk' });
     if (!/^Encargo iniciado/.test(out)) return out;
     const p = prev ?? this.workshop!.list().find((x) => x.name === name) ?? this.workshop!.list().find((x) => x.status === 'trabajando');
     await this.setStatus(task.id, 'en_curso', { slug: p?.slug ?? '' });

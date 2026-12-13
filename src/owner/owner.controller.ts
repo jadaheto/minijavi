@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process';
 import { dirname } from 'node:path';
 import * as QRCode from 'qrcode';
 import { WorkshopService } from '../workshop/workshop.service';
+import { PATTERN_KEYS, PATTERNS } from '../workshop/selector';
 import { UsageService } from '../usage/usage.service';
 import { ImagesService } from '../images/images.service';
 import { DecisionsService } from '../decisions/decisions.service';
@@ -329,11 +330,21 @@ export class OwnerController {
     const projects = await Promise.all(this.workshop.list().map(async (p) => {
       const url = this.workshop.siteUrl(p.slug, origin);
       return {
-        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
+        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', pattern: p.pattern ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
         url, qr: url ? await QRCode.toDataURL(url, { margin: 1, width: 240 }) : '', files: this.workshop.files(p.slug, 60),
       };
     }));
-    return { enabled: this.workshop.enabled, busy: this.workshop.busy() ?? null, progress: this.workshop.progress(), projects, metrics: this.workshop.enabled ? await this.workshop.metrics(30) : null, canPublish: this.workshop.canPublish, backup: this.workshop.backupStatus };
+    return { enabled: this.workshop.enabled, busy: this.workshop.busy() ?? null, progress: this.workshop.progress(), projects, metrics: this.workshop.enabled ? await this.workshop.metrics(30) : null, canPublish: this.workshop.canPublish, backup: this.workshop.backupStatus,
+      patterns: PATTERN_KEYS.map((k) => ({ key: k, label: PATTERNS[k].label, ready: PATTERNS[k].ready, stage: PATTERNS[k].stage })) };
+  }
+
+  /** Patron fijo de un proyecto: sus encargos siguientes van con ese (vacio = lo decide el selector). */
+  @Post('projects/:slug/patron')
+  projectPattern(@Req() req: Request, @Param('slug') slug: string, @Body() body: { patron?: unknown }) {
+    this.require(req);
+    const r = this.workshop.setPattern(slug, body?.patron ?? '');
+    if (!r) throw new HttpException({ error: 'proyecto o patrón desconocido' }, 400);
+    return { ok: true, ...r };
   }
 
   /** Borra el proyecto con su codigo y su sitio publicado. No se puede deshacer. */

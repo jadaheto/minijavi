@@ -1,3 +1,4 @@
+import { PATTERN_QUESTIONS } from '../workshop/selector';
 import { KindDef, Questions } from './decisions.types';
 
 /**
@@ -20,6 +21,9 @@ export const KINDS = {
   // Taller (T3): que modelo de Claude Code necesita un encargo cuando Javier dice "elige tu". Es raro (una vez por encargo)
   // y no va en el camino de la voz. Con Jev arranca en sombra: se registra y se compara, y el encargo usa el modelo por defecto.
   modelo_taller: { label: 'Modelo para un encargo del taller', threshold: 0.4, shadow: true, budgetMs: 4000 },
+  // Taller (etapa B): forma de trabajo y tamaño de un encargo. Activo desde el primer dia (decision de Javier): en esta etapa
+  // solo informa, porque el unico patron que se ejecuta es el agente unico; el tamaño si decide cuantos pasos se le dan.
+  patron_taller: { label: 'Forma de trabajo de un encargo del taller', threshold: 0.4, shadow: false, budgetMs: 4000 },
 } satisfies Record<string, KindDef>;
 export type Kind = keyof typeof KINDS;
 
@@ -52,4 +56,5 @@ export const QUESTIONS = {
         'Normal: una página o un sitio sencillo, un script o un cambio con varios pasos claros',
         'Exigente: una aplicación con lógica, varias partes que deben encajar, depurar algo difícil o un trabajo largo donde equivocarse sale caro'] },
   },
+  patron_taller: PATTERN_QUESTIONS,
 } satisfies Record<Kind, Questions>;

@@ -952,6 +952,68 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'pequeño → Haiku, exigente → Opus; caído o en sombra → el de por defecto; el resultado queda anotado en la decisión';
   });
 
+  await check('Taller, selector de patrón: empieza siempre con un solo agente, anota quién eligió y por qué, no escala solo y no hace esperar a la voz', async () => {
+    const { patternKey, preselect, settle, selectionNote, PATTERNS, PATTERN_KEYS, defaultSelection } = await import('../workshop/selector');
+    must(patternKey('Agente único') === 'agente_unico' && patternKey('tubería') === 'tuberia' && patternKey('en paralelo') === 'paralelo' && patternKey('evaluador-optimizador') === 'evaluador' && patternKey('orquestador') === 'orquestador' && patternKey('constructor') === undefined && patternKey('') === undefined && patternKey('__proto__') === undefined, 'los nombres de patrón se reconocen y lo demás no');
+    must(PATTERN_KEYS.filter((k) => PATTERNS[k].ready).join() === 'agente_unico', 'en esta etapa solo se ejecuta el agente único');
+    const notYet = settle('paralelo', 'selector', 'Motivo.', 2);
+    must(notYet.pattern === 'agente_unico' && notYet.suggested === 'paralelo' && /todavía no está disponible/.test(notYet.reason) && /iría mejor con el patrón Paralelo/.test(selectionNote(notYet)) && selectionNote(defaultSelection()) === '', 'un patrón que aún no existe queda como recomendado y se trabaja con un solo agente');
+    const asked = preselect('Haz una página', { forced: 'orquestador', project: 'tuberia' })!, fixed = preselect('Haz una página', { project: 'agente_unico' })!;
+    must(asked.sel.by === 'javier' && asked.sel.forced && asked.sel.suggested === 'orquestador' && !asked.sized && fixed.sel.by === 'proyecto' && fixed.sel.forced && fixed.sel.pattern === 'agente_unico', 'lo que pide Javier manda sobre el patrón del proyecto, y ambos sobre el selector');
+    must(preselect('Encargo de BOCETOS (todavía no es el trabajo final).')!.sized && preselect('x', { kind: 'adk' })!.sel.size === 2 && preselect('Haz una página') === undefined && preselect('Haz una página', { forced: 'inventado' }) === undefined, 'bocetos y ADK tienen forma fija; lo demás se le pregunta al selector');
+
+    const mk = (d: any, cfg: any = wcfg) => new WorkshopService(cfg, usage, P.db, d);
+    const ans = (forma: string, tamano: number, nivel?: number) => ({ answers: { forma: { value: forma, confidence: null }, tamano: { value: tamano, confidence: null }, ...(nivel === undefined ? {} : { nivel: { value: nivel, confidence: null } }) } });
+    const go = async (w: any, slug: string, model?: string, opts: any = {}) => {
+      writeFileSync(join(fakeDir, `plan-${slug}.json`), JSON.stringify([{ write: { 'sitio/index.html': '<title>x</title>' } }]));
+      const fin = new Promise<any>((r) => w.onDone(r)), t0 = Date.now(), text = w.start(slug, 'Página de prueba del selector', 'http://localhost/formulario', true, model, undefined, opts), ms = Date.now() - t0;
+      const d = await Promise.race([fin, wait(60_000).then(() => { throw new Error('el encargo no terminó'); })]); await wait(150);
+      return { text, ms, d, run: d.project.run, row: (await P.db.query<any>('SELECT * FROM job_runs WHERE slug = $1 ORDER BY id DESC', [slug]))[0] };
+    };
+    // 1) El selector recomienda otra forma: se trabaja con un solo agente, queda anotado y la llamada vuelve sin esperarlo.
+    const slow = fake('deepseek', { ...ans('paralelo', 2), delay: 400 }); P.decisions.useProviders(slow);
+    const a = await go(mk(P.decisions), 'sel-recomienda');
+    must(a.ms < 200 && /Encargo iniciado/.test(a.text), `arrancar no espera al selector: ${a.ms} ms`);
+    must(a.run.pattern.key === 'agente_unico' && a.run.pattern.suggested === 'paralelo' && a.run.pattern.by === 'selector' && !a.run.pattern.forced && a.run.pattern.size === 2 && a.run.stop === 'verificado', `no quedó anotado lo que recomendó: ${JSON.stringify(a.run.pattern)}`);
+    must(a.row.pattern === 'agente_unico' && a.row.suggested === 'paralelo' && a.row.pattern_by === 'selector' && a.row.size === 2 && a.row.forced === 0 && /partes independientes/.test(a.row.pattern_reason), `la fila del encargo no lleva el patrón: ${JSON.stringify(a.row)}`);
+    must((await P.db.query<any>('SELECT pattern FROM job_passes WHERE slug = $1', ['sel-recomienda'])).every((r) => r.pattern === 'agente_unico' || r.pattern === 'revisor'), 'las pasadas llevan el patrón con el que se ejecutó');
+    const dec = (await P.db.query<any>(`SELECT outcome FROM decisions WHERE kind = 'patron_taller' ORDER BY id DESC`))[0];
+    must(/Agente único \(recomendaba paralelo\): verificado/.test(dec?.outcome ?? '') && !P.decisions.inShadow('patron_taller') && !withJev.decisions.inShadow('patron_taller'), `la decisión queda con cómo le fue y no nace en sombra: ${dec?.outcome}`);
+    // 2) Javier fuerza la forma: manda sobre el selector, que solo aporta el tamaño. Una sola petición también con el modelo "auto".
+    const both = fake('deepseek', ans('evaluador', 0, 0)); P.decisions.useProviders(both);
+    const b = await go(mk(P.decisions), 'sel-forzado', 'auto', { pattern: 'Agente único' });
+    must(b.run.pattern.by === 'javier' && b.run.pattern.forced && b.run.pattern.key === 'agente_unico' && !b.run.pattern.suggested && b.run.pattern.size === 0 && b.row.forced === 1, `lo que pide Javier manda: ${JSON.stringify(b.run.pattern)}`);
+    must(both.calls === 1 && both.asked[0].sort().join() === 'modelo_taller__nivel,patron_taller__forma,patron_taller__tamano' && b.d.project.model === 'Haiku 5.5' && b.row.model === 'Haiku 5.5' && /lo elige el sistema/.test(b.text), `modelo y patrón van en una sola petición: ${both.asked} → ${b.d.project.model}`);
+    const c = await go(mk(P.decisions), 'sel-pide-otro', undefined, { pattern: 'tubería' });
+    must(c.run.pattern.suggested === 'tuberia' && c.run.pattern.by === 'javier' && /OJO: .*todavía no está disponible/.test(c.text) && /Se pidió el patrón Tubería/.test(selectionNote({ pattern: c.run.pattern.key, suggested: c.run.pattern.suggested, forced: true, by: 'javier' })), 'pedir un patrón que aún no existe se dice al arrancar y al terminar');
+    // 3) Patrón fijo del proyecto (panel).
+    const wp = mk(P.decisions); await go(wp, 'sel-proyecto');
+    must(wp.setPattern('sel-proyecto', 'agente único')?.pattern === 'agente_unico' && wp.setPattern('sel-proyecto', 'inventado') === null && wp.setPattern('no-existe', 'paralelo') === null, 'el patrón del proyecto solo acepta los de la lista');
+    const e = await go(wp, 'sel-proyecto');
+    must(e.run.pattern.by === 'proyecto' && e.run.pattern.forced && wp.setPattern('sel-proyecto', '')?.pattern === '' && (await go(wp, 'sel-proyecto')).run.pattern.by === 'selector', 'el patrón fijo se usa hasta que se quita');
+    // 4) Nadie decide: un solo agente, tamaño normal, y el encargo corre igual.
+    P.decisions.useProviders(fake('deepseek', { fail: true }));
+    const f = await go(mk(P.decisions), 'sel-caido'), g = await go(mk(undefined), 'sel-sin-capa');
+    must(f.run.pattern.by === 'defecto' && f.run.pattern.size === 1 && f.run.stop === 'verificado' && g.run.pattern.by === 'defecto' && g.row.pattern === 'agente_unico', `sin respuesta va por defecto: ${JSON.stringify([f.run.pattern, g.run.pattern])}`);
+    // 5) Apagado: no se pregunta nada.
+    const off = fake('deepseek', ans('paralelo', 2)); P.decisions.useProviders(off);
+    const h = await go(mk(P.decisions, Object.assign(Object.create(Object.getPrototypeOf(wcfg)), wcfg, { tallerSelector: false })), 'sel-apagado', undefined, { pattern: 'paralelo' });
+    must(off.calls === 0 && h.run.pattern.by === 'defecto' && !h.run.pattern.suggested, 'con TALLER_SELECTOR=0 no se consulta ni se fuerza nada');
+    // 6) Cancelar mientras el selector piensa: no llega a correr ninguna pasada.
+    P.decisions.useProviders(fake('deepseek', { ...ans('agente_unico', 1), delay: 1500 }));
+    const wc = mk(P.decisions), finC = new Promise<any>((r) => wc.onDone(r));
+    writeFileSync(join(fakeDir, 'plan-sel-cancela.json'), JSON.stringify([{ write: { 'sitio/index.html': '<title>x</title>' } }]));
+    wc.start('sel-cancela', 'Página de prueba del selector', 'http://localhost/formulario', true);
+    must(wc.state().pattern === 'Agente único' && /eligiendo/.test(wc.state().activity ?? '') && /antes de empezar/.test(wc.cancel()), 'mientras elige se ve en el estado y se puede cancelar');
+    const dc = await finC; await wait(1800);
+    must(dc.stop === 'cancelado' && !wc.busy() && (await P.db.query('SELECT id FROM job_passes WHERE slug = $1', ['sel-cancela'])).length === 0, 'cancelado antes de empezar: no corre ninguna pasada después');
+    P.decisions.useProviders(fake('deepseek', { answers: { nivel: { value: 0, confidence: null } } })); // como lo dejó la comprobación anterior: las que siguen no deben heredar un proveedor lento
+    // La herramienta y el panel.
+    const src = readFileSync(resolve(__dirname, '../../src/tools/tools.service.ts'), 'utf8'), ctl = readFileSync(resolve(__dirname, '../../src/owner/owner.controller.ts'), 'utf8');
+    must(/patron: \{ type: 'string', enum: PATTERN_KEYS/.test(src) && /\{ pattern: args\.patron \}/.test(src) && /@Post\('projects\/:slug\/patron'\)/.test(ctl) && /kind: 'adk'/.test(readFileSync(resolve(__dirname, '../../src/adk/adk-tasks.service.ts'), 'utf8')), 'forzar por voz, patrón por proyecto en el panel y ADK con su forma fija');
+    return `arrancar tardó ${a.ms} ms con un selector de 400 ms; recomendado, forzado, por proyecto, por defecto, apagado y cancelado quedan bien anotados`;
+  });
+
   await check('Taller: la auditoría usa tres lectores de solo lectura en paralelo y no cambia nada', async () => {
     const { parseAudit } = await import('../workshop/audit');
     const { treeHash } = await import('../workshop/gates');

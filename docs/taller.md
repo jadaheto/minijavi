@@ -5,6 +5,41 @@ ampliando con cada etapa de la mejora por patrones de agentes.
 
 Guías relacionadas: [la franja de trabajo](franja-de-trabajo.md) · [chat y Telegram](chat-y-telegram.md).
 
+## Forma de trabajo: el selector de patrón
+
+Antes de cada encargo el taller elige **cómo** hacerlo. La regla es empezar siempre por lo más simple —un solo agente— y
+subir solo cuando haga falta, dejando escrito el motivo.
+
+| Patrón | Para qué | Estado |
+|---|---|---|
+| Agente único | Un agente lo hace de principio a fin | **Disponible** |
+| Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | Etapa C |
+| Paralelo | Partes independientes que se hacen a la vez | Etapa D |
+| Orquestador | Trabajo grande que no se sabe en cuántas partes se divide | Etapa D |
+| Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
+
+**Hoy todo se ejecuta con agente único.** Si el selector cree que otro patrón serviría mejor, lo deja anotado como
+*recomendado* y el avatar te lo dice al terminar; no cambia de patrón por su cuenta.
+
+Quién decide, en este orden:
+
+1. **Tú, en el encargo.** "Hazlo con agente único" (por voz, por escrito o por Telegram). Queda marcado como *forzado*.
+2. **El patrón fijo del proyecto.** Panel → Taller → en el proyecto, «Forma de trabajo». Vale para sus encargos
+   siguientes hasta que lo devuelvas a «La elige el selector».
+3. **Reglas fijas.** Los bocetos y los agentes ADK ya tienen su forma.
+4. **El selector.** La capa de decisiones responde dos preguntas: qué forma y de qué tamaño es el encargo (pequeño,
+   normal o exigente). Si nadie responde, va un solo agente de tamaño normal.
+
+Si pides un patrón que todavía no existe, el taller te lo dice al arrancar, trabaja con un solo agente y lo deja anotado.
+
+El selector pregunta **en segundo plano**: el avatar te contesta "ya empezó" sin esperarlo y la primera pasada arranca
+cuando el selector responde (menos de un segundo con Jev; tiene hasta 4 s). Si le dijiste "elige tú el modelo", esa
+pregunta viaja en la misma consulta.
+
+Dónde se ve: en el panel, bajo el resultado de cada proyecto ("Forma de trabajo: Agente único · lo eligió el selector ·
+tamaño pequeño. Motivo…"), en el registro de ejecuciones (columna Patrón) y en panel → Decisiones (tipo «Forma de trabajo
+de un encargo del taller», con cómo le fue a cada uno). `TALLER_SELECTOR=0` lo apaga.
+
 ## Registro de ejecuciones
 
 Cada pasada de Claude Code deja una fila con lo necesario para entender qué pasó y repetir una falla.
@@ -120,6 +155,7 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
+| `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
 | `TALLER_MAX_WEB` (15) | Consultas a la web por encargo (`-1` = sin tope) |

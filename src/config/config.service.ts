@@ -240,6 +240,8 @@ export class ConfigService {
   readonly tallerMaxWeb: number;
   /** Ganchos del taller (bloqueo antes de cada herramienta y comprobación tras cada edición). */
   readonly tallerHooks: boolean;
+  /** Selector de patron del taller (etapa B): 0 = todo encargo va como agente unico sin preguntar. */
+  readonly tallerSelector: boolean;
   /** Días que se conserva el prompt exacto de cada pasada del taller (0 = no se guarda). */
   readonly tallerPromptDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
@@ -505,6 +507,7 @@ export class ConfigService {
     this.tallerMaxAgents = Math.min(50, int('TALLER_MAX_SUBAGENTES', 3, -1));
     this.tallerMaxWeb = Math.min(200, int('TALLER_MAX_WEB', 15, -1));
     this.tallerHooks = (process.env.TALLER_GANCHOS ?? '1').trim() !== '0';
+    this.tallerSelector = (process.env.TALLER_SELECTOR ?? '1').trim() !== '0';
     this.tallerPromptDays = Math.min(365, int('TALLER_PROMPT_DIAS', 30, 0));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');

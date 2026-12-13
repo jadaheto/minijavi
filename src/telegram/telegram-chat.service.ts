@@ -15,6 +15,7 @@ import { readFileSync } from 'fs';
 import { GalleryState, ImagesService } from '../images/images.service';
 import { MapsService } from '../maps/maps.service';
 import { deniedText, JobDone, WorkshopService } from '../workshop/workshop.service';
+import { selectionNote } from '../workshop/selector';
 import { STOP_TEXT } from '../workshop/gates';
 import { CONNECTION_RULES, DATA_RULES, GOOGLE_READS, REMOTE_MUSIC_RULES } from '../session/session.gateway';
 import { IdeasService } from '../ideas/ideas.service';
@@ -134,7 +135,8 @@ const TG_FILE_MAX = 20 * 1024 * 1024;
 export function doneText(d: JobDone, publicUrl: string): string {
   const p = d.project, gates = p.run?.gates ?? [], bad = gates.filter((g) => !g.ok).map((g) => g.label), ok = gates.filter((g) => g.ok).map((g) => g.label);
   const how = d.stop === 'verificado' ? `verificado${ok.length ? ` (pasan: ${ok.join(', ')})` : ''}` : `${STOP_TEXT[d.stop] ?? d.stop}${bad.length ? `. Fallan: ${bad.join(', ')}` : ''}`;
-  const review = (p.run?.review?.verdict ? ` El revisor recomienda ${p.run.review.verdict}.` : '') + (deniedText(p.run?.denied) ? `\n${deniedText(p.run?.denied)}` : '');
+  const review = (p.run?.review?.verdict ? ` El revisor recomienda ${p.run.review.verdict}.` : '') + (deniedText(p.run?.denied) ? `\n${deniedText(p.run?.denied)}` : '')
+    + (p.run?.pattern?.suggested ? `\n${selectionNote({ pattern: p.run.pattern.key, suggested: p.run.pattern.suggested, forced: p.run.pattern.forced, by: p.run.pattern.by })}` : '');
   return `🛠 El taller terminó «${String(p.name).replace(/\s+/g, ' ').slice(0, 80)}» en ${Math.max(1, Math.round(d.seconds / 60))} min: ${how}.${review}${d.site && publicUrl ? `\n${publicUrl}/p/${p.slug}/` : ''}\nEl detalle está en el panel, en «Taller».`;
 }
 export const TG_RULES = `

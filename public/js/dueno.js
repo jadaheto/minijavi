@@ -973,7 +973,25 @@ function runBox(p) {
     : el('small', { textContent: `Revisor independiente: no hubo revisión (${rv.error})` });
   const bkp = r.backup ? el('small', { style: 'color:var(--warn)', textContent: `Lo terminó el modelo de respaldo (${r.backup.model}) porque ${r.backup.reason}.` }) : null;
   const den = r.denied?.length ? el('details', {}, el('summary', { textContent: `El taller negó ${r.denied.reduce((n, x) => n + x.n, 0)} acciones y siguió sin ellas` }), el('pre', { textContent: r.denied.map((x) => `${x.tool}${x.n > 1 ? ` ×${x.n}` : ''}: ${x.why}`).join('\n') })) : null;
-  return el('div', {}, head, bkp, den, ...gates, review);
+  const QUIEN = { regla: 'una regla fija', selector: 'el selector', javier: 'tú, en el encargo', proyecto: 'el patrón fijo del proyecto', defecto: 'nadie (por defecto)' };
+  const pt = r.pattern, pat = !pt ? null : el('small', { textContent: `Forma de trabajo: ${PATRONES[pt.key] || pt.key}${pt.forced ? ' (forzado)' : ''} · lo eligió ${QUIEN[pt.by] || pt.by} · tamaño ${['pequeño', 'normal', 'exigente'][pt.size] || pt.size}. ${pt.reason}` });
+  return el('div', {}, head, pat, bkp, den, ...gates, review);
+}
+const PATRONES = {};
+
+/** Patrón fijo del proyecto: sus encargos siguientes van con ese; "lo elige el selector" lo quita. */
+function patternBox(p, patterns, working) {
+  if (!patterns || !patterns.length) return null;
+  const sel = el('select', { ariaLabel: `Forma de trabajo de ${p.name}`, disabled: working },
+    el('option', { value: '', textContent: 'La elige el selector' }), ...patterns.map((x) => el('option', { value: x.key, textContent: `${x.label}${x.ready ? '' : ` (etapa ${x.stage}, aún no)`}`, selected: p.pattern === x.key })));
+  const msg = el('small', { textContent: '' });
+  sel.addEventListener('change', async () => {
+    const r = await api(`projects/${p.slug}/patron`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patron: sel.value }) });
+    const chosen = patterns.find((x) => x.key === sel.value);
+    msg.style.color = r && r.ok ? 'var(--ok)' : 'var(--warn)';
+    msg.textContent = !(r && r.ok) ? 'No se pudo guardar.' : !chosen ? 'Guardado: lo decide el selector en cada encargo.' : chosen.ready ? `Guardado: los encargos siguientes van con ${chosen.label}.` : `Guardado, pero ${chosen.label} aún no existe: mientras tanto se trabaja con un solo agente y queda anotado.`;
+  });
+  return el('label', { className: 'row' }, el('small', { textContent: 'Forma de trabajo' }), sel, msg);
 }
 
 /** Publicar en GitHub: es un clic del dueño (con confirmación) y solo a un repositorio privado que ya exista. */
@@ -1018,7 +1036,8 @@ function showMetrics(m) {
 
 let projectTimer = null;
 async function loadProjects() {
-  const { enabled, busy, progress, projects, metrics, canPublish, backup } = await json('projects');
+  const { enabled, busy, progress, projects, metrics, canPublish, backup, patterns } = await json('projects');
+  for (const x of patterns || []) PATRONES[x.key] = x.label;
   const bk = $('project-backup');
   if (bk && backup) bk.textContent = backup.available
     ? `Respaldo si la suscripción de Claude no puede: ${backup.model} (se cobra por uso; hoy ${backup.usedToday} de ${backup.dailyMax || 'sin tope'}).`
@@ -1044,7 +1063,7 @@ async function loadProjects() {
     const links = el('div', { className: 'row' }, p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: 'Abrir sitio' }) : null, el('a', { href: `./owner/projects/${p.slug}/descargar`, textContent: 'Descargar código' }), del);
     const files = el('details', {}, el('summary', { textContent: `Archivos (${p.files.length})` }), el('pre', { textContent: p.files.join('\n') }));
     return el('li', {}, el('div', { className: 'row' }, el('strong', { textContent: p.name }), el('span', { className: 'tag', textContent: p.status })),
-      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, audit, hist, pub, links,
+      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, patternBox(p, patterns, busy === p.slug), audit, hist, pub, links,
       p.qr ? el('img', { src: p.qr, alt: `Código QR de ${p.name}`, width: 160, height: 160 }) : null, files);
   }));
   const { jobs, passes = [], promptDays = 0, hooks = '' } = await json('jobs');

@@ -212,6 +212,11 @@ export class DbService implements OnModuleDestroy {
     // Hilo de Telegram: qué herramientas se usaron en cada respuesta (nombres y argumentos; nunca sus resultados).
     if (pg) await this.raw(`ALTER TABLE job_passes ADD COLUMN IF NOT EXISTS hooks TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['job_passes'])).some((c) => c.name === 'hooks')) await this.raw(`ALTER TABLE job_passes ADD COLUMN hooks TEXT NOT NULL DEFAULT ''`);
+    // Taller, etapa B: con que patron se hizo cada encargo, quien lo eligio y por que.
+    for (const [col, type] of [['pattern', `TEXT NOT NULL DEFAULT ''`], ['pattern_by', `TEXT NOT NULL DEFAULT ''`], ['pattern_reason', `TEXT NOT NULL DEFAULT ''`], ['suggested', `TEXT NOT NULL DEFAULT ''`], ['forced', 'INTEGER NOT NULL DEFAULT 0'], ['size', 'INTEGER NOT NULL DEFAULT 1'], ['steps', 'INTEGER NOT NULL DEFAULT 0']]) {
+      if (pg) await this.raw(`ALTER TABLE job_runs ADD COLUMN IF NOT EXISTS ${col} ${type}`);
+      else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['job_runs'])).some((x) => x.name === col)) await this.raw(`ALTER TABLE job_runs ADD COLUMN ${col} ${type}`);
+    }
     if (pg) await this.raw(`ALTER TABLE tg_messages ADD COLUMN IF NOT EXISTS tools TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['tg_messages'])).some((c) => c.name === 'tools')) await this.raw(`ALTER TABLE tg_messages ADD COLUMN tools TEXT NOT NULL DEFAULT ''`);
     if (pg) await this.raw(`ALTER TABLE visits ADD COLUMN IF NOT EXISTS lead_ids TEXT NOT NULL DEFAULT ''`);

@@ -11,6 +11,7 @@ import { ConfigService } from '../config/config.service';
 import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { PLANE_PREFIX, PlaneMcpService } from '../mcp/plane-mcp.service';
 import { MODELS, WorkshopService } from '../workshop/workshop.service';
+import { PATTERN_KEYS, PATTERNS } from '../workshop/selector';
 import { MusicService, MusicState } from '../music/music.service';
 import { NewsService } from '../news/news.service';
 import { ColombiaNewsService } from '../news/colombia.service';
@@ -1503,6 +1504,7 @@ export class ToolsService {
             encargo: { type: 'string', description: 'Qué debe hacer, con TODOS los detalles que dio Javier (producto, público, textos, colores, qué acción debe hacer el visitante). Claude Code no oye la conversación: solo lee esto.' },
             nuevo: { type: 'boolean', description: 'true si es un proyecto nuevo; false u omitido si continúa uno existente.' },
             directo: { type: 'boolean', description: 'Solo para un proyecto NUEVO: true si Javier pidió expresamente hacerlo de una vez, sin ver propuestas antes, o si el encargo no tiene nada que se vea (un script, un cálculo, una automatización). Si no, omítelo: primero van los bocetos.' },
+            patron: { type: 'string', enum: PATTERN_KEYS, description: `SOLO si Javier pide expresamente una forma de trabajo para este encargo (${PATTERN_KEYS.map((k) => PATTERNS[k].label.toLowerCase()).join(', ')}). Si no la nombra, omítelo: la elige el sistema, que empieza siempre por la más simple.` },
             modelo: { type: 'string', enum: [...MODELS.map((m) => m.key), 'auto'], description: `Modelo de Claude Code que eligió Javier: ${MODELS.map((m) => `${m.key} = ${m.label}`).join(', ')}. "auto" = que el sistema elija según el encargo (si Javier dice "elige tú" o "el que convenga"). Omítelo para usar el de por defecto (${workshop.defaultModel.label}).` },
           },
           required: ['proyecto', 'encargo'],
@@ -1516,9 +1518,8 @@ export class ToolsService {
             return 'NO se inició el encargo. Es un proyecto nuevo y antes de construirlo Javier debe ver 3 propuestas y elegir una: llama AHORA a bocetos con el mismo nombre de proyecto, todas sus ideas y el tipo (sitio, juego o aplicacion), y dile que en unos minutos le muestras tres opciones. ' +
               'Solo si Javier dijo que lo hagas directo, sin opciones, o si el encargo no tiene nada visual (un script, un cálculo), repite programar con directo: true.';
           // "auto": la capa de decisiones juzga el encargo y el codigo lo traduce a un modelo; si no decide, va el de por defecto.
-          const pick = args.modelo === 'auto' ? await workshop.pickModel(String(args.encargo ?? ''), String(args.proyecto ?? '')) : undefined;
-          return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, pick ? pick.model : args.modelo ? String(args.modelo) : undefined, pick?.decision)
-            + (pick && !pick.auto ? ' (No hubo una elección automática esta vez; se usó el modelo de por defecto.)' : '');
+          // (desde la etapa B la pregunta va en segundo plano, junto con el selector de patrón: esta llamada no espera.)
+          return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { pattern: args.patron });
         },
       },
       auditar_proyecto: {

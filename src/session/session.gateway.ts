@@ -24,6 +24,7 @@ import { CardsService } from '../cards/cards.service';
 import { DeepSeekService, LlmEvent } from '../llm/deepseek.service';
 import { KnowledgeService } from '../knowledge/knowledge.service';
 import { deniedText, MODELS, WorkshopService } from '../workshop/workshop.service';
+import { selectionNote } from '../workshop/selector';
 import { STOP_TEXT } from '../workshop/gates';
 import { MusicService, MusicState } from '../music/music.service';
 import { MemoryService, VisitorMemory } from '../memory/memory.service';
@@ -493,7 +494,8 @@ export class SessionGateway implements OnGatewayConnection {
     const r = p.run, bad = r ? r.gates.filter((g) => !g.ok) : [];
     const passes = r && r.passes > 1 ? ` tras ${r.passes} pasadas` : '';
     const deniedNote = deniedText(r?.denied) ? `${deniedText(r?.denied)} Cuéntaselo a Javier en una frase, sin tecnicismos. ` : '';
-    const viaBackup = deniedNote + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
+    const patternNote = selectionNote(r?.pattern ? { pattern: r.pattern.key, suggested: r.pattern.suggested, forced: r.pattern.forced, by: r.pattern.by } : undefined);
+    const viaBackup = deniedNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
       : r.stop === 'sin_comprobar'
