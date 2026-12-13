@@ -5,6 +5,7 @@ import { startMic } from './mic.js';
 import { connect } from './socket.js';
 import { createBackdrop, emojiBurst, floatEmoji } from './fx.js';
 import { createMusic, imageColor } from './music.js';
+import { createWorkStrip } from './work.js';
 import { createTeslaPanel } from './tesla.js';
 import { createNewsPanel } from './news.js';
 import { createMarketsPanel } from './markets.js';
@@ -192,15 +193,11 @@ function runActivities(now) {
   if (activity === 'dormir' && now >= startleAt) { startleAt = now + 14000 + Math.random() * 12000; avatar.react('sorpresa'); } // se despierta sobresaltado y vuelve a dormirse
   if (activity === 'leer' && now >= startleAt) { startleAt = now + 8000 + Math.random() * 8000; avatar.react(Math.random() < 0.5 ? 'pensativo' : 'alegria'); }
 }
+const workStrip = createWorkStrip($('work'), { onCancel: () => socket?.send({ type: 'work_cancel' }) });
 function setWork(msg) {
   work = msg && msg.active ? msg : null;
   avatar.setWork(!!work, work?.code);
-  $('work').hidden = !work;
-  if (work) {
-    const min = Math.floor((work.seconds || 0) / 60), sec = String((work.seconds || 0) % 60).padStart(2, '0');
-    const agents = work.agentsTotal ? ` · ${work.agentsTotal} ${work.agentsTotal === 1 ? 'agente' : 'agentes'}` : '';
-    $('work-text').textContent = `${work.project} · ${work.model} · ${min}:${sec} · ${work.steps} pasos${agents} · ${work.activity}`;
-  }
+  workStrip.work(msg);
   if (state !== 'speaking') backdrop.show(restScene());
 }
 const backdrop = createBackdrop($('backdrop'));
@@ -409,6 +406,8 @@ function onMessage(msg) {
       break; }
     case 'work': // progreso del taller de programacion
       setWork(msg); break;
+    case 'paint': // se esta generando una imagen: el avatar pintando en la franja
+      workStrip.paint(msg); break;
     case 'suspend': // entra o sale del modo suspension
       setSuspended(msg.on, msg.notice); break;
     case 'interrupt': // el usuario hablo encima: se corta el audio y la boca vuelve a reposo
@@ -421,7 +420,7 @@ function shutdown(message) {
   live = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
-  setWork(null); music.stop(); tesla.hide(); news.hide(); markets.hide(); dataPanel.hide(); stopSpeech(); hideCard(); hideGallery(); setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); backdrop.show(null); }
+  setWork(null); workStrip.hide(); music.stop(); tesla.hide(); news.hide(); markets.hide(); dataPanel.hide(); stopSpeech(); hideCard(); hideGallery(); setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); backdrop.show(null); }
   setSub('sub-user', ''); setSub('sub-avatar', '');
   $('mic').hidden = true; $('owner').hidden = true; $('demo').hidden = true; $('gate').hidden = false;
   $('gate').classList.toggle('standby', armed);
@@ -598,7 +597,7 @@ window.addEventListener('pointerdown', () => { if (live && suspended) socket?.se
 // Con imagenes en pantalla el avatar esta pequeño en la esquina: tocarlo las quita y lo devuelve a su tamaño.
 $('stage').addEventListener('click', () => { if (gallery) { hideGallery(); socket?.send({ type: 'gallery', hide: true }); } });
 window.__avatarDebug = {
-  react: (n) => { avatar.react(n); emojiBurst($('fx'), n); }, scene: (n) => backdrop.show(n), card: showCard, know: (m) => demoDoc.knowledge(m), knowDoc: (m) => demoDoc.update(m), gallery: showGallery, work: setWork, music: onMusic, tesla: (d) => tesla.show(d), news: (d) => news.show(d), markets: showMarkets, panel: (d) => dataPanel.show(d), message: onMessage,
+  react: (n) => { avatar.react(n); emojiBurst($('fx'), n); }, scene: (n) => backdrop.show(n), card: showCard, know: (m) => demoDoc.knowledge(m), knowDoc: (m) => demoDoc.update(m), gallery: showGallery, work: setWork, paint: (m) => workStrip.paint(m), music: onMusic, tesla: (d) => tesla.show(d), news: (d) => news.show(d), markets: showMarkets, panel: (d) => dataPanel.show(d), message: onMessage,
   standby: () => { armed = true; shutdown(''); }, suspend: setSuspended, activity: (n) => { setActivity(n); actUntil = performance.now() + 600000; },
   get weights() { return { ...lips.weights }; }, get state() { return state; }, get time() { return player ? player.time() : -1; }, morphNames: avatar.morphNames, missing,
 };

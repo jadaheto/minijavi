@@ -742,6 +742,41 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'sitio con enlace roto → corregido en la pasada 2; npm test y lint reales; sin gates no se afirma nada';
   });
 
+  await check('Franja de trabajo: el taller dice en qué momento va (planear, programar, corregir, revisar) y cómo cerró; la página lo dibuja y solo el dueño cancela', async () => {
+    const { workPhase } = await import('../workshop/workshop.service');
+    must(workPhase({ pass: 1 }) === 'planear' && workPhase({ pass: 1, wrote: true }) === 'programar' && workPhase({ pass: 2, wrote: true }) === 'corregir' && workPhase({ pass: 2, checking: true }) === 'revisar' && workPhase({ pass: 1, checking: true, audit: true }) === 'auditar', 'el momento sale del estado del encargo');
+    // Un encargo real (Claude Code simulado): sitio con un enlace roto que se corrige en la pasada 2.
+    const seen: any[] = []; ws.onProgress((w) => { seen.push(JSON.parse(JSON.stringify(w))); });
+    const a = await job('franja-sitio', [{ write: { 'sitio/index.html': '<title>Prueba</title><img src="foto.png">' } }, { write: { 'sitio/foto.png': 'x' } }]);
+    const phases = [...new Set(seen.filter((w) => w.active).map((w) => w.phase))], last = seen.filter((w) => !w.active).at(-1);
+    must(a.run.stop === 'verificado' && phases.includes('planear') && phases.includes('revisar') && phases.includes('corregir'), `durante el encargo se avisan sus momentos: ${phases}`);
+    must(seen.some((w) => w.active && w.phase === 'corregir' && w.gates?.length === 1 && w.gates[0].ok === false && Object.keys(w.gates[0]).sort().join() === 'label,ok'), 'al corregir viaja la comprobación que falló (solo su nombre y si pasó, sin la salida)');
+    must(!!last?.done && last.done.ok === true && last.done.tone === 'ok' && last.done.stop === 'verificado' && last.done.passes === 2 && last.done.gates.length === 1 && last.done.gates[0].ok === true && last.done.project === 'franja-sitio' && typeof last.done.text === 'string', `el cierre dice cómo terminó: ${JSON.stringify(last)}`);
+    must(ws.state().active === false && !('done' in ws.state()), 'el cierre viaja una sola vez (quien abre la página después no ve un «terminado» viejo)');
+    const b = await job('franja-nada', [{ write: { 'notas.txt': 'apuntes' } }]); const lastB = seen.filter((w) => !w.active).at(-1);
+    must(b.run.stop === 'sin_comprobar' && lastB.done.tone === 'warn' && lastB.done.ok === true, 'sin nada que comprobar no sale el sello verde');
+
+    // La página: mismas escenas en el dibujo y en el estilo; el título de cada momento.
+    const { pathToFileURL } = await import('node:url'); const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const pub = (f: string) => readFileSync(resolve(__dirname, '../../public', f), 'utf8');
+    const js = pub('js/work.js'), css = pub('css/style.css'), main = pub('js/main.js'), html = pub('index.html');
+    const scenes = [...js.matchAll(/^  (\w+): `/gm)].map((m) => m[1]);
+    must(scenes.join() === 'planear,programar,corregir,revisar,listo,fallos,pintar' && scenes.every((e) => css.includes(`.ws[data-e="${e}"] svg[data-e="${e}"]`)), `cada escena tiene su dibujo y su estilo: ${scenes}`);
+    must(existsSync(resolve(__dirname, '../../public/bolsillo/mini/base.png')) && /bolsillo\/mini\/base\.png/.test(js) && !/innerHTML/.test(js) && /prefers-reduced-motion: reduce\) \{ \.ws \*/.test(css), 'usa la cara 2D del avatar, no arma HTML con datos y respeta el movimiento reducido');
+    must(/<div id="work" hidden><\/div>/.test(html) && !/work-text|work-dot/.test(html + main + css) && /case 'paint'/.test(main) && /type: 'work_cancel'/.test(main), 'la franja reemplaza la barra de texto');
+    // El módulo usa document solo al crear la franja: workView se puede probar sin navegador.
+    const { workView } = await load(pathToFileURL(resolve(__dirname, '../../public/js/work.js')).href);
+    const v = (st: any) => { const x = workView({ work: null, done: null, paint: null, ...st }); return `${x.scene}|${x.title}|${x.step}`; };
+    must(v({ work: { phase: 'planear' } }) === 'planear|Planeando|0' && v({ work: { phase: 'programar' } }) === 'programar|Programando|1' && v({ work: { phase: 'corregir', pass: 2, passes: 4 } }) === 'corregir|Corrigiendo · pasada 2 de 4|1' && v({ work: { phase: 'revisar' } }) === 'revisar|Revisando|2' && v({ work: { phase: 'auditar' } }) === 'revisar|Auditando|2' && v({ work: {} }) === 'programar|Programando|1', 'cada momento tiene su escena y su título');
+    must(v({ done: { tone: 'ok', ok: true, stop: 'verificado' } }) === 'listo|Terminado|4' && v({ done: { tone: 'warn', ok: true, stop: 'sin_comprobar' } }) === 'listo|Terminado, sin comprobar|4' && v({ done: { tone: 'warn', ok: false, stop: 'pasadas' } }) === 'fallos|Terminó con fallos|2' && v({ done: { tone: 'bad', ok: false, stop: 'tiempo' } }) === 'fallos|Se detuvo|2' && v({ done: { tone: 'warn', ok: false, stop: 'cancelado' } }) === 'fallos|Cancelado|2' && v({ done: { tone: 'warn', ok: false, stop: 'bloqueado' } }) === 'fallos|Necesita tu decisión|2', 'el cierre: verde solo si se verificó');
+    must(v({ paint: { text: 'x' }, work: { phase: 'programar' } }) === 'pintar|Creando una imagen|-1', 'mientras se genera una imagen, el pintor');
+    // Cancelar desde la franja: solo sesiones del dueño en la página; la imagen avisa al empezar y al terminar.
+    const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), tools = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8');
+    must(/msg\?\.type === 'work_cancel'\) \{ if \(s\.owner && !s\.gadget && this\.workshop\.busy\(\)\) \{ this\.workshop\.cancel\(\); \} return; \}/.test(gw), 'cancelar desde la franja exige sesión de dueño');
+    must(/type: 'paint', on: true/.test(tools) && /type: 'paint', on: false, ok: true/.test(tools) && /type: 'paint', on: false, ok: false/.test(tools) && /m\?\.type === 'paint'/.test(gw), 'la generación de una imagen avisa a la página al empezar y al terminar (bien o mal)');
+    return `momentos avisados en un encargo real simulado: ${phases.join(', ')}; el cierre viaja una vez con su resultado; siete escenas con su estilo; cancelar solo el dueño`;
+  });
+
   await check('Taller: el ciclo se detiene por límites en código (sin progreso, máximo de pasadas, bloqueo) y nunca afirma que pasó', async () => {
     const a = await job('para-igual', [{ write: TEST_FAIL, say: 'Todo quedó funcionando y probado.' }, { say: 'Ya lo arreglé.' }]);
     must(a.run.stop === 'sin_progreso' && a.run.passes === 2 && !a.d.ok, `sin cambios debía parar en la pasada 2: ${a.run.stop}, ${a.run.passes}`);
@@ -4495,7 +4530,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       && kl.docs.length === K.list().length && kl.docs.every((d: any) => !('body' in d)) && await st(kctl.act(rq('buena'), '99999', { accion: 'quitar' })) === 404 && await st(kctl.act(rq('buena'), String(kl.docs[0].id), { accion: 'inventada' })) === 400, `rutas del panel y de la subida: ${JSON.stringify(kl).slice(0, 200)}`);
     // La sesión solo deja pasar a la pantalla los dos mensajes de la subida, y el índice entra al prompt.
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), wsrc = readFileSync(join(__dirname, '..', '..', 'src', 'whatsapp', 'wa-chat.service.ts'), 'utf8');
-    must(/show: s\.owner && !s\.callerPhone && !s\.gadget \? \(m\) => \{ if \(s\.ready && \(m\?\.type === 'know_upload' \|\| m\?\.type === 'know_doc'\)\)/.test(gws) && /this\.knowDocs\?\.prompt\(s\.owner\)/.test(gws) && /this\.knowDocs\?\.prompt\(false\)/.test(wsrc), 'la sesión del dueño muestra la tarjeta y el índice va al prompt (el chat de WhatsApp, solo lo público)');
+    must(/show: s\.owner && !s\.callerPhone && !s\.gadget \? \(m\) => \{ if \(s\.ready && \(m\?\.type === 'know_upload' \|\| m\?\.type === 'know_doc' \|\| m\?\.type === 'paint'\)\)/.test(gws) && /this\.knowDocs\?\.prompt\(s\.owner\)/.test(gws) && /this\.knowDocs\?\.prompt\(false\)/.test(wsrc), 'la sesión del dueño muestra la tarjeta y el índice va al prompt (el chat de WhatsApp, solo lo público)');
     const pub = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/data-tab="conocimiento"/.test(pub('dueno.html')) && /conocimiento: loadKnow/.test(pub('js/dueno.js')) && /case 'know_upload'/.test(pub('js/main.js')) && /\/api\/conocimiento\/documento/.test(pub('js/demo-doc.js')) && /qs\.get\('c'\) === '1'/.test(pub('js/subir.js')), 'la página, el celular y el panel tienen su parte');
     await P.db.query('DELETE FROM knowledge_docs');

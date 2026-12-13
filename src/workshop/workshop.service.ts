@@ -16,7 +16,7 @@ import { SiteCheck } from './site-check';
 import { runReview } from './reviewer';
 import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
-import { blockedReason, detectGates, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest } from './gates';
+import { blockedReason, detectGates, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
 
 export interface Project {
   slug: string;
@@ -60,7 +60,7 @@ interface Run {
 }
 interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
-  model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean;
+  model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean; wrote?: boolean; audit?: boolean; gates?: { label: string; ok: boolean }[];
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
 const GATE_ORDER = ['sitio', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
@@ -76,7 +76,19 @@ export interface WorkState {
   active: boolean; project?: string; model?: string; activity?: string; spoken?: string;
   steps?: number; agents?: number; agentsTotal?: number; seconds?: number; code?: string[];
   pass?: number; passes?: number; checking?: boolean;
+  /** En qué momento va, para la franja animada de la página. */
+  phase?: WorkPhase;
+  /** Las comprobaciones de la última pasada (solo nombre y si pasó). */
+  gates?: { label: string; ok: boolean }[];
+  /** Solo en el aviso de cierre: cómo terminó. */
+  done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string };
 }
+export type WorkPhase = 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
+/** El momento del encargo: revisar mientras corre una comprobación o el revisor; corregir desde la segunda pasada; planear hasta que escribe el primer archivo. */
+export function workPhase(j: { audit?: boolean; checking?: boolean; wrote?: boolean; pass: number }): WorkPhase {
+  return j.audit ? 'auditar' : j.checking ? 'revisar' : j.pass > 1 ? 'corregir' : j.wrote ? 'programar' : 'planear';
+}
+const WRITES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 export interface JobDone { project: Project; ok: boolean; summary: string; seconds: number; site: boolean; check?: SiteCheck; stop: StopReason; }
 
 /** Nombre de carpeta seguro: minusculas, digitos y guiones. */
@@ -117,6 +129,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   private job?: Job;
   private progressListeners: ((w: WorkState) => void)[] = [];
   private lastEmit = 0; private emitTimer?: NodeJS.Timeout;
+  /** Cómo cerró el encargo: viaja solo en el aviso de cierre. */
+  private finished?: WorkState['done'];
   private listeners: ((d: JobDone) => void)[] = [];
 
   private auditListeners: ((p: Project) => void)[] = [];
@@ -167,12 +181,13 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
 
   /** Estado del encargo en curso, para la pantalla (actividad, agentes, lineas de codigo) y para la voz. */
   state(): WorkState {
-    const j = this.job; if (!j) return { active: false };
+    const j = this.job; if (!j) return { active: false, ...(this.finished ? { done: this.finished } : {}) };
     const p = this.projects.find((x) => x.slug === j.slug);
     return {
       active: true, project: p?.name ?? j.slug, model: MODELS.find((m) => m.id === j.model)?.label ?? j.model, activity: j.activity, spoken: j.spoken,
       steps: j.steps, agents: j.agents.size, agentsTotal: j.agentsTotal, seconds: Math.round((Date.now() - j.t0) / 1000), code: j.code.slice(-14),
       pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking,
+      phase: workPhase({ audit: j.audit, checking: j.checking, wrote: j.wrote, pass: j.run.pass }), gates: j.gates,
     };
   }
   /** Avisa el progreso como mucho una vez por segundo. */
@@ -348,7 +363,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
           for (const b of ev.message?.content ?? []) {
             if (b.type === 'text' && b.text?.trim()) lastText = b.text.trim();
             if (b.type === 'tool_use') {
-              job.steps++;
+              job.steps++; if (WRITES.has(String(b.name))) job.wrote = true;
               const d = describe(b.name, b.input); job.activity = d.screen; job.spoken = d.spoken;
               if (b.name === 'Agent' || b.name === 'Task') { job.agents.add(b.id); job.agentsTotal++; }
               // Lineas reales de lo que esta escribiendo o ejecutando: se ven reflejadas en las gafas del avatar.
@@ -439,7 +454,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       results.push(await runGate(g, dir, { npmBin: this.cfg.npmBin, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, onProc: (p) => { job.proc = p; },
         seconds: Math.max(5, Math.min(this.cfg.tallerGateSeconds, Math.round((run.deadline - Date.now()) / 1000))) }));
     }
-    job.checking = false; job.proc = undefined;
+    job.checking = false; job.proc = undefined; job.gates = results.map((g) => ({ label: g.label, ok: g.ok }));
     if (this.job !== job) return; // el servidor se esta apagando
     if (!stop) {
       for (const id of run.seen) if (!gates.some((g) => g.id === id)) results.push(missingGate(id));
@@ -534,7 +549,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!this.files(project.slug, 1).length) return `El proyecto "${project.name}" no tiene archivos que auditar.`;
     const model = this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel) : this.defaultModel, t0 = Date.now();
     const run: Run = { project, task: 'Auditoría del proyecto', formUrl, model, t0, deadline: t0 + this.cfg.tallerAuditSeconds * 1000, pass: 1, maxPasses: 1, stale: 0, seen: new Set(), usd: 0, turns: 0 };
-    const job: Job = { slug: project.slug, t0, activity: 'auditoría: tres revisores leyendo el proyecto', spoken: 'tiene tres revisores leyendo el proyecto', steps: 0, model: model.id, agents: new Set(), agentsTotal: 3, code: [], run, checking: true };
+    const job: Job = { slug: project.slug, t0, activity: 'auditoría: tres revisores leyendo el proyecto', spoken: 'tiene tres revisores leyendo el proyecto', steps: 0, model: model.id, agents: new Set(), agentsTotal: 3, code: [], run, checking: true, audit: true };
     this.job = job; this.emit(true);
     this.log.log(`taller: auditoría de "${project.slug}" con ${model.label}`);
     void runAudit(dir, formUrl, { claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerAuditSeconds, model: model.id, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job })
@@ -574,7 +589,10 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   /** Cierra el encargo: guarda el resultado real del ciclo y avisa una sola vez. */
   private close(job: Job, stop: StopReason, results: GateResult[], summary: string, review?: RunInfo['review']) {
     const run = job.run, project = run.project;
-    clearTimeout(job.timer); this.job = undefined; this.emit(true);
+    clearTimeout(job.timer); this.job = undefined;
+    { const ok = stop === 'verificado' || stop === 'sin_comprobar';
+      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict };
+      this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
     if (run.backup) { this.backup?.revoke(run.backup.token); project.sessionId = undefined; project.sessionJobs = 0; }
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;

@@ -454,7 +454,10 @@ export class ToolsService {
         const no = images.reserveGeneration(count);
         if (no) return `No se generó: ${no}.`;
         const notify = ctx.notify, shots = (names: string[], provider: string) => names.map((name, i) => ({ thumb: `/imagenes/${name}`, full: `/imagenes/${name}`, label: `${i + 1}. ${prompt.slice(0, 110)}`, credit: `Generada con IA (${provider})` }));
+        ctx.show?.({ type: 'paint', on: true, text: prompt.slice(0, 90) }); // la franja de la página: el avatar pintando
+        const show = ctx.show;
         void images.generateSet(prompt, String(args.formato ?? 'horizontal'), count, base)
+          .finally(() => undefined).then((r) => { show?.({ type: 'paint', on: false, ok: true }); return r; }, (e) => { show?.({ type: 'paint', on: false, ok: false }); throw e; })
           .then(({ names, provider, fallback, edited }) => notify({ images: shots(names, provider),
             text: tgOne ? `(Aviso del sistema: la imagen que pidió Javier ya está lista y el servidor se la manda al chat junto con tu mensaje. Quedó guardada en su panel, pestaña Imágenes.${fallback ? ` OJO: OpenAI no pudo (${fallback}) y la hizo el respaldo, ${provider}; menciónalo.` : ''}${base && !edited ? ' OJO: el respaldo no puede editar una imagen: la volvió a crear desde la descripción con los cambios; díselo.' : ''} Dile en una frase que ahí va y pregúntale si le quiere hacer algún cambio (eso es generar_imagen con cambiar: 1).)` : `(Aviso del sistema: ya están en pantalla, numeradas, ${names.length} ${base ? 'versiones con los cambios que pidió Javier' : 'versiones de la imagen que pidió Javier'}. Quedaron guardadas en su panel, pestaña Imágenes.` +
               `${fallback ? ` OJO: OpenAI no pudo (${fallback}) y las hizo el respaldo, ${provider}; menciónalo.` : ''}${base && !edited ? ' OJO: el respaldo no puede editar una imagen: las volvió a crear desde la descripción con los cambios, así que pueden verse distintas a la original; díselo.' : ''}` +
