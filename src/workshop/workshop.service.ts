@@ -1,6 +1,6 @@
 import { emitNotice } from '../notices/bus';
 import { designRules } from './design-check';
-import { Pipeline, pipelineFor, PIPELINES, PipeStep } from './pipelines';
+import { AUDIT_FILE, auditFile, Pipeline, pipelineFor, PIPELINES, PipeStep, PLAN_FILE, planChanges } from './pipelines';
 import { defaultSelection, fromAnswers, Pattern, PATTERN_QUESTIONS, patternKey, PATTERNS, preselect, Selection } from './selector';
 import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { DecisionsService } from '../decisions/decisions.service';
@@ -113,7 +113,7 @@ export interface WorkState {
   /** Solo en el aviso de cierre: cómo terminó. */
   done?: { project: string; ok: boolean; tone: 'ok' | 'warn' | 'bad'; stop: StopReason; text: string; seconds: number; passes: number; gates: { label: string; ok: boolean }[]; review?: string; /** cuántas acciones negó el taller */ denied?: number;
     /** La lista de pasos tal como quedó; con `wait`, el encargo espera el «sí, sigue» de Javier (límite de pasos). */
-    stages?: WorkStage[]; wait?: boolean; steps?: number; stepLimit?: number; pattern?: string };
+    stages?: WorkStage[]; wait?: boolean; /** qué decirle para seguir */ ask?: string; steps?: number; stepLimit?: number; pattern?: string };
 }
 export type WorkPhase = 'elegir' | 'investigar' | 'planear' | 'programar' | 'corregir' | 'revisar' | 'auditar';
 /** Un paso de la lista que dibuja la franja. `state`: hecho · ahora · pendiente · espera (se detuvo a la espera de Javier) · mal (ahí falló). */
@@ -130,9 +130,9 @@ export function workStages(o: { selector?: boolean; review?: boolean; audit?: bo
   const list: [string, string][] = o.audit ? [['auditar', 'Auditar'], ['listo', 'Listo']]
     : [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ...work, ['comprobar', 'Comprobar'], ...(o.review ? [['revisor', 'Revisor']] as [string, string][] : []), ['listo', 'Listo']];
   if (o.end && (o.end.stop === 'verificado' || o.end.stop === 'sin_comprobar')) return list.map(([id, label]) => ({ id, label, state: 'hecho' }));
-  const cur = o.end ? (o.end.at ?? (o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'cancelado' || o.end.stop === 'tiempo' || o.end.stop === 'fallo' || o.end.stop === 'compuerta' ? 'programar' : 'comprobar')) : o.at ?? list[0][0];
+  const cur = o.end ? (o.end.at ?? (o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'cancelado' || o.end.stop === 'tiempo' || o.end.stop === 'fallo' || o.end.stop === 'compuerta' || o.end.stop === 'aprobacion' ? 'programar' : 'comprobar')) : o.at ?? list[0][0];
   const i = Math.max(0, list.findIndex(([id]) => id === cur));
-  const mark: WorkStage['state'] = !o.end ? 'ahora' : o.end.stop === 'pasos' || o.end.stop === 'bloqueado' ? 'espera' : 'mal';
+  const mark: WorkStage['state'] = !o.end ? 'ahora' : o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'aprobacion' ? 'espera' : 'mal';
   return list.map(([id, label], k) => ({ id, label, state: k < i ? 'hecho' : k === i ? mark : 'pendiente' }));
 }
 /** En qué paso de la lista va un encargo en curso. */
@@ -394,7 +394,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -442,7 +442,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     run.sel = pre?.sel ?? defaultSelection();
     const ask = !!this.decisions && (auto || (this.cfg.tallerSelector && !pre?.sized));
     if (!ask) {
-      const err = this.pass(job, this.firstPrompt(run, prompt, opts.pipeAt));
+      const err = this.launch(job, this.firstPrompt(run, prompt, opts.pipeAt, opts.pipeKey));
       if (err) { this.job = undefined; return err; }
     } else {
       job.choosing = true; job.activity = 'eligiendo la forma de trabajo'; job.spoken = 'está eligiendo cómo hacerlo';
@@ -450,7 +450,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         if (this.job !== job || job.cancelled) return;
         job.choosing = false; job.model = run.model.id; project.model = run.model.label;
         this.log.log(`taller: "${project.slug}" va con ${PATTERNS[run.sel!.pattern].label} (${run.sel!.by}; tamaño ${run.sel!.size})${run.sel!.suggested ? `; recomendado ${run.sel!.suggested}` : ''} y ${run.model.label}`);
-        const err = this.pass(job, this.firstPrompt(run, prompt, opts.pipeAt));
+        const err = this.launch(job, this.firstPrompt(run, prompt, opts.pipeAt, opts.pipeKey));
         if (err) this.close(job, 'fallo', [], err); else this.emit(true); // la franja pasa de «Elegir forma» al primer paso real
       });
     }
@@ -663,26 +663,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
 
     // TUBERIA, paso previo: no hay ciclo de correccion; el servidor comprueba su compuerta y pasa al paso siguiente, o reintenta una vez y para.
     if (r.pre && run.pipe) {
-      const step = run.pipe.def.steps[run.pipe.i];
       if (!stop && limited) stop = 'pasos';
       if (stop) { this.close(job, stop, [], summary); return; }
-      const gate = step.exit ? step.exit(dir) : { ok: true, why: '' };
-      run.pipe.done.push({ id: step.id, label: step.label, ok: gate.ok, why: gate.why.slice(0, 200), seconds });
-      if (!gate.ok) {
-        this.log.warn(`taller: "${project.slug}": el paso «${step.label}» no pasó su compuerta (${gate.why})${run.pipe.retried ? '; la tubería se detiene' : '; se reintenta una vez'}`);
-        if (run.pipe.retried) { this.close(job, 'compuerta', [], `La tubería se detuvo en el paso «${step.label}»: ${gate.why}. ${summary}`); return; }
-        run.pipe.retried = true; job.activity = `${step.label.toLowerCase()}: segundo intento`; job.spoken = `está repitiendo el paso de ${step.label.toLowerCase()}, porque no dejó lo que debía`;
-        const err = this.pass(job, step.prompt(run.task, gate.why));
-        if (err) { this.close(job, 'fallo', [], err); return; }
-        this.emit(true); return;
-      }
-      run.pipe.i++; run.pipe.retried = false; job.wrote = false;
-      const next = run.pipe.def.steps[run.pipe.i];
-      this.log.log(`taller: "${project.slug}": «${step.label}» pasó su compuerta (${gate.why}); sigue «${next.label}»`);
-      job.activity = `${next.label.toLowerCase()}: empezando`; job.spoken = next.spoken;
-      const err = this.pass(job, next.prompt(next.final ? run.basePrompt ?? run.task : run.task));
-      if (err) { this.close(job, 'fallo', [], err); return; }
-      this.save(project); this.emit(true); return;
+      this.afterStep(job, seconds, summary); return;
     }
     // Limite de pasos: no se corrige ni se sigue solo, aunque las comprobaciones pasen (el trabajo puede estar a medias). Javier decide.
     if (!stop && limited) stop = 'pasos';
@@ -760,6 +743,64 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   }
   /** ¿Puede usar subagentes? En agente único no (salvo los agentes ADK); `TALLER_MAX_SUBAGENTES=0` los apaga para todos. */
   private subagents(run: Run): boolean { return this.cfg.tallerMaxAgents !== 0 && run.kind === 'adk'; }
+  /** Lanza el paso que toca: una tanda de Claude Code, o un paso que ejecuta el servidor (la auditoría de tres lectores). */
+  private launch(job: Job, prompt: string): string | undefined {
+    return this.pipeStepOf(job.run)?.server === 'audit' ? this.auditStep(job) : this.pass(job, prompt);
+  }
+  /**
+   * Paso «Auditar» de una tubería: los tres lectores de solo lectura (los mismos de `auditar_proyecto`). El SERVIDOR escribe
+   * sus hallazgos validados en AUDITORIA.md, en la raíz del proyecto, para que el paso siguiente los lea como datos.
+   */
+  private auditStep(job: Job): string | undefined {
+    const run = job.run, project = run.project, dir = this.dir(project.slug), t0 = Date.now();
+    run.pass++; run.maxPasses++; job.checking = false; job.passSteps = 0; run.stepLimit = 0;
+    job.activity = 'auditoría: tres revisores leyendo el proyecto'; job.spoken = 'tiene tres revisores leyendo el proyecto antes de proponer cambios';
+    const model = this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel) : run.model, left = Math.round((run.deadline - Date.now()) / 1000);
+    if (left < 30) return 'No queda tiempo del encargo para la auditoría.';
+    void runAudit(dir, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'auditor', ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: Math.min(this.cfg.tallerAuditSeconds, left), model: model.id, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job })
+      .then(({ audit, usd }) => {
+        if (this.job !== job) return;
+        this.usage.add('claude_usd', usd); run.usd += usd;
+        if (job.cancelled) { this.close(job, 'cancelado', [], 'El encargo se canceló durante la auditoría.'); return; }
+        project.audit = { at: new Date(t0).toISOString(), model: model.label, ...audit, unseen: false }; // se cuenta con el plan, no como auditoría suelta
+        const file = join(dir, AUDIT_FILE);
+        try { rmSync(file, { force: true }); if (audit.summaries.length || audit.findings.length) writeFileSync(file, auditFile(audit), { mode: 0o644 }); } catch (e) { this.log.warn(`taller: no se pudo escribir ${AUDIT_FILE} en "${project.slug}": ${(e as Error).message}`); }
+        this.afterStep(job, Math.round((Date.now() - t0) / 1000), `Auditoría: ${audit.findings.length} hallazgos.`);
+      })
+      .catch((e) => { if (this.job === job) this.close(job, 'fallo', [], `La auditoría falló: ${(e as Error).message}`); });
+    return undefined;
+  }
+  /**
+   * Un paso PREVIO de la tubería terminó: el servidor comprueba su compuerta. Si pasa, sigue el paso siguiente (o la
+   * tubería se detiene a esperar el «sí» de Javier, si el paso lo pide); si no, un reintento con el motivo y, si vuelve a
+   * fallar, la tubería se detiene sin seguir.
+   */
+  private afterStep(job: Job, seconds: number, summary: string): void {
+    const run = job.run, project = run.project, dir = this.dir(project.slug), pipe = run.pipe!, step = pipe.def.steps[pipe.i];
+    const gate = step.exit ? step.exit(dir) : { ok: true, why: '' };
+    pipe.done.push({ id: step.id, label: step.label, ok: gate.ok, why: gate.why.slice(0, 200), seconds });
+    if (!gate.ok) {
+      this.log.warn(`taller: "${project.slug}": el paso «${step.label}» no pasó su compuerta (${gate.why})${pipe.retried ? '; la tubería se detiene' : '; se reintenta una vez'}`);
+      if (pipe.retried) { this.close(job, 'compuerta', [], `La tubería se detuvo en el paso «${step.label}»: ${gate.why}. ${summary}`); return; }
+      pipe.retried = true; job.activity = `${step.label.toLowerCase()}: segundo intento`; job.spoken = `está repitiendo el paso de ${step.label.toLowerCase()}, porque no dejó lo que debía`;
+      const err = this.launch(job, step.prompt(run.task, gate.why));
+      if (err) { this.close(job, 'fallo', [], err); return; }
+      this.emit(true); return;
+    }
+    pipe.i++; pipe.retried = false; job.wrote = false;
+    const next = pipe.def.steps[pipe.i];
+    if (step.pauseAfter) {
+      // PAUSA: nada del proyecto ha cambiado. El plan se le cuenta a Javier y el paso siguiente solo corre con su «sí».
+      let plan = ''; try { plan = readFileSync(join(dir, PLAN_FILE), 'utf8').slice(0, 3500); } catch { /* la compuerta ya comprobó que existe */ }
+      this.log.log(`taller: "${project.slug}": «${step.label}» pasó su compuerta (${gate.why}); la tubería espera la aprobación de Javier antes de «${next.label}»`);
+      this.close(job, 'aprobacion', [], `PLAN PROPUESTO (${gate.why}; todavía NO se ha cambiado nada del proyecto):\n${plan}`); return;
+    }
+    this.log.log(`taller: "${project.slug}": «${step.label}» pasó su compuerta (${gate.why}); sigue «${next.label}»`);
+    job.activity = `${next.label.toLowerCase()}: empezando`; job.spoken = next.spoken;
+    const err = this.launch(job, next.prompt(next.final ? run.basePrompt ?? run.task : run.task));
+    if (err) { this.close(job, 'fallo', [], err); return; }
+    this.save(project); this.emit(true);
+  }
   /** El paso de la tubería que toca (si el encargo va por tubería). */
   private pipeStepOf(run: Run): PipeStep | undefined { return run.pipe?.def.steps[run.pipe.i]; }
   /** El paso PREVIO en curso (no el último): tiene su propia sesión, sus herramientas y su compuerta. */
@@ -770,10 +811,13 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * Con qué arranca el encargo: si la forma elegida es «tubería», el primer paso de la tubería (o el paso en que quedó,
    * al seguir uno que se detuvo); si no, el encargo tal cual. Con las tuberías apagadas se trabaja con un solo agente y queda anotado.
    */
-  private firstPrompt(run: Run, prompt: string, at?: number): string {
+  private firstPrompt(run: Run, prompt: string, at?: number, key?: string): string {
     if (run.sel?.pattern !== 'tuberia') return prompt;
     if (!this.cfg.tallerPipelines) { run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'tuberia', reason: `${run.sel.reason} Las tuberías están apagadas (TALLER_TUBERIAS=0): se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
-    const def = pipelineFor(run.task), i = Math.max(0, Math.min(def.steps.length - 1, Math.round(Number(at) || 0)));
+    const def = key && PIPELINES[key] ? PIPELINES[key] : pipelineFor(run.task, this.files(run.project.slug, 1).length > 0, run.sel.pipe);
+    // «Auditar → plan → aplicar» sobre un proyecto vacío no tiene qué auditar: un solo agente, y queda dicho.
+    if (!def) { run.sel = { ...run.sel, pattern: 'agente_unico', reason: `${run.sel.reason} El proyecto aún no tiene archivos que revisar: se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
+    const i = Math.max(0, Math.min(def.steps.length - 1, Math.round(Number(at) || 0)));
     run.pipe = { def, i, retried: false, done: [] };
     const step = def.steps[i];
     return step.prompt(step.final ? prompt : run.task);
@@ -783,13 +827,19 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasos. Solo si el último cierre del proyecto fue por ese límite.
    */
   resume(projectName: string, formUrl: string): string {
-    const p = this.find(projectName) ?? (projectName.trim() ? undefined : this.projects.filter((x) => x.run?.stop === 'pasos').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]);
+    const p = this.find(projectName) ?? (projectName.trim() ? undefined : this.projects.filter((x) => x.run?.stop === 'pasos' || x.run?.stop === 'aprobacion').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]);
     if (!p) return `No existe un proyecto parecido a "${projectName}". Proyectos: ${this.projects.map((x) => x.name).join(', ') || 'ninguno'}.`;
-    if (p.run?.stop !== 'pasos') return `NO se inició nada: el último encargo del proyecto "${p.name}" no se detuvo por el límite de pasos (${p.run ? STOP_TEXT[p.run.stop] : 'no tiene encargos'}). Para un trabajo nuevo usa programar con el encargo.`;
-    const pt = p.run.pattern, sel: Selection | undefined = pt ? { pattern: pt.key, suggested: pt.suggested, reason: pt.reason, by: pt.by, forced: pt.forced, size: pt.size } : undefined;
-    const original = (p.lastTask ?? '').replace(/^\(Continuación[^)]*\)\s*/, '').slice(0, 1500), kind = p.rules ? 'adk' as const : undefined; // solo los agentes ADK llevan reglas propias
+    if (p.run?.stop !== 'pasos' && p.run?.stop !== 'aprobacion') return `NO se inició nada: el último encargo del proyecto "${p.name}" no quedó esperando a Javier (ni por el límite de pasos ni por un plan sin aprobar): ${p.run ? STOP_TEXT[p.run.stop] : 'no tiene encargos'}. Para un trabajo nuevo usa programar con el encargo.`;
+    const pt = p.run.pattern, sel: Selection | undefined = pt ? { pattern: pt.key, suggested: pt.suggested, reason: pt.reason, by: pt.by, forced: pt.forced, size: pt.size, ...(p.run.pipe ? { pipe: p.run.pipe.key } : {}) } : undefined;
+    const original = (p.lastTask ?? '').replace(/^\((Continuación|Plan aprobado)[^)]*\)\s*(Tienes un cupo NUEVO de pasos\. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta\. El encargo era:\s*)?/, '').slice(0, 1500), kind = p.rules ? 'adk' as const : undefined; // solo los agentes ADK llevan reglas propias
     const pipeAt = pt?.key === 'tuberia' && p.run.pipe && PIPELINES[p.run.pipe.key] ? p.run.pipe.at : undefined;
-    return this.start(p.name, `(Continuación autorizada por Javier: el encargo se detuvo por el límite de pasos y él dijo que sigas.) Tienes un cupo NUEVO de pasos. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta. El encargo era: ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt });
+    const pipeKey = pipeAt !== undefined ? p.run.pipe!.key : undefined;
+    if (p.run.stop === 'aprobacion') {
+      if (pipeAt === undefined) return `NO se inició nada: no se encontró la tubería del plan del proyecto "${p.name}".`;
+      if (!existsSync(join(this.dir(p.slug), PLAN_FILE))) return `NO se inició nada: el plan (${PLAN_FILE}) ya no está en el proyecto "${p.name}". Pide el encargo de nuevo.`;
+      return this.start(p.name, `(Plan aprobado por Javier.) ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt, pipeKey });
+    }
+    return this.start(p.name, `(Continuación autorizada por Javier: el encargo se detuvo por el límite de pasos y él dijo que sigas.) Tienes un cupo NUEVO de pasos. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta. El encargo era: ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt, pipeKey });
   }
 
   /** Patron fijo de un proyecto (panel): '' lo quita y vuelve a decidir el selector. Devuelve el que quedo, o null si no existe o no es un patron. */
@@ -885,9 +935,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const run = job.run, project = run.project;
     clearTimeout(job.timer); this.job = undefined;
     { const ok = stop === 'verificado' || stop === 'sin_comprobar';
-      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
+      this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: stop === 'aprobacion' ? 'dejó un plan de cambios y espera tu aprobación' : STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
         stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, ...this.pipeView(run), end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : this.preStep(run) ? { at: this.preStep(run)!.id } : {}) } }),
-        ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
+        ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : stop === 'aprobacion' ? { wait: true, ask: 'di «sí, aplícalo» o dime qué cambiar del plan' } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
       this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
     if (run.backup) { this.backup?.revoke(run.backup.token); project.sessionId = undefined; project.sessionJobs = 0; }

@@ -8,7 +8,7 @@ import { Questions } from '../decisions/decisions.types';
  */
 export const PATTERNS = {
   agente_unico: { label: 'Agente único', ready: true, stage: 'B', why: 'un solo agente lo puede hacer de principio a fin' },
-  tuberia: { label: 'Tubería', ready: true, stage: 'C', why: 'primero hay que investigar y con eso construir (pasos fijos en orden)' },
+  tuberia: { label: 'Tubería', ready: true, stage: 'C', why: 'necesita un paso previo antes de construir: investigar, o revisar el proyecto y proponer un plan' },
   paralelo: { label: 'Paralelo', ready: false, stage: 'D', why: 'tiene partes independientes que se pueden hacer a la vez' },
   orquestador: { label: 'Orquestador', ready: false, stage: 'D', why: 'es un trabajo grande que no se sabe de antemano en cuántas partes se divide' },
   evaluador: { label: 'Evaluador-optimizador', ready: false, stage: 'E', why: 'hay un criterio medible contra el que vale la pena iterar' },
@@ -29,6 +29,8 @@ export interface Selection {
   forced: boolean;
   /** 0 pequeño · 1 normal · 2 exigente. */
   size: number;
+  /** Con patrón «tubería»: cuál nombró el selector (investigar | auditar). Sin dato, se decide por el encargo. */
+  pipe?: string;
   decision?: number | null;
 }
 
@@ -73,12 +75,13 @@ export function preselect(task: string, o: { forced?: unknown; project?: unknown
 export const defaultSelection = (): Selection => settle('agente_unico', 'defecto', 'Nadie eligió: se empieza con un solo agente.', 1);
 
 /** La elección a partir de lo que respondió la capa de decisiones (`forma` y `tamano` de `patron_taller`). */
-export function fromAnswers(a: { forma?: { value: unknown; by: string }; tamano?: { value: unknown; by: string } }, decision: number | null, keep?: Selection): Selection {
+export function fromAnswers(a: { forma?: { value: unknown; by: string }; tamano?: { value: unknown; by: string }; tuberia?: { value: unknown; by: string } }, decision: number | null, keep?: Selection): Selection {
   const sz = a.tamano && a.tamano.by !== 'defecto' ? a.tamano.value : 1;
-  if (keep) return { ...keep, size: size(sz), decision }; // el patrón ya venía fijado (Javier o el proyecto): solo se toma el tamaño
+  const pipe = a.tuberia && a.tuberia.by !== 'defecto' && typeof a.tuberia.value === 'string' ? { pipe: a.tuberia.value } : {};
+  if (keep) return { ...keep, size: size(sz), decision, ...(keep.pattern === 'tuberia' ? pipe : {}) }; // el patrón ya venía fijado (Javier o el proyecto): solo se toma el tamaño
   if (!a.forma || a.forma.by === 'defecto') return { ...defaultSelection(), size: size(sz), decision };
   const want = patternKey(a.forma.value) ?? 'agente_unico';
-  return settle(want, 'selector', `El selector vio que ${PATTERNS[want].why}.`, sz, false, decision);
+  return { ...settle(want, 'selector', `El selector vio que ${PATTERNS[want].why}.`, sz, false, decision), ...(want === 'tuberia' ? pipe : {}) };
 }
 
 /** En una frase para Javier (aviso hablado, Telegram): solo cuando hay algo que contar. */
@@ -95,10 +98,15 @@ export const PATTERN_QUESTIONS = {
   forma: { type: 'choice', ask: '¿Cuál es la forma MÁS SIMPLE de trabajo que sirve para este encargo de programación? En la duda, un solo agente.', fallback: 'agente_unico',
     options: {
       agente_unico: 'Un solo agente lo hace de principio a fin: un cambio, una página, un sitio sencillo, un script, una aplicación pequeña',
-      tuberia: 'Primero hay que INVESTIGAR en internet (competidores, datos reales, ejemplos, documentación) y con lo encontrado construir o redactar. Solo si el encargo pide expresamente averiguar algo fuera del proyecto',
+      tuberia: 'Hace falta un paso previo antes de construir: INVESTIGAR en internet (solo si el encargo pide expresamente averiguar algo fuera del proyecto), o REVISAR A FONDO un proyecto que ya existe y proponer un plan antes de un cambio grande (rediseñarlo, reorganizarlo, migrarlo, corregir varios problemas a la vez)',
       paralelo: 'Varias partes independientes que no comparten archivos y se pueden hacer a la vez: variantes de lo mismo, o revisar lo mismo desde varios ángulos',
       orquestador: 'Un trabajo grande de investigación o lectura que no se sabe de antemano en cuántas partes se divide',
       evaluador: 'Existe un criterio medible y se pide iterar hasta cumplirlo: mejorar un texto contra una rúbrica, optimizar hasta pasar una medida',
+    } },
+  tuberia: { type: 'choice', ask: 'Si este encargo necesitara un paso previo antes de construir, ¿cuál sería?', fallback: 'investigar',
+    options: {
+      investigar: 'Averiguar algo en internet: datos reales, competidores, ejemplos, documentación de una herramienta',
+      auditar: 'Revisar a fondo un proyecto que YA existe y proponer un plan de cambios para que el dueño lo apruebe: rediseñar, reorganizar, migrar o corregir varios problemas',
     } },
   tamano: { type: 'score', ask: '¿Qué tan grande es este encargo de programación para quien lo va a hacer? En la duda entre dos niveles, el mayor.', fallback: 1,
     levels: ['Pequeño: un cambio puntual de texto, color o estilo, o un archivo corto, sin lógica que pensar',

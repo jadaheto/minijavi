@@ -62,7 +62,7 @@ export function workView(st) {
   if (st.paint) return { scene: 'pintar', title: 'Creando una imagen', step: -1 };
   if (st.done) {
     const d = st.done;
-    if (d.wait) return { scene: 'esperar', title: 'Esperando tu decisión', step: 1, tone: 'warn' };
+    if (d.wait) return { scene: 'esperar', title: d.stop === 'aprobacion' ? 'Plan listo: espera tu «sí»' : 'Esperando tu decisión', step: 1, tone: 'warn' };
     return d.tone === 'ok' ? { scene: 'listo', title: 'Terminado', step: 4 }
       : { scene: d.ok ? 'listo' : 'fallos', tone: d.tone, title: d.ok ? 'Terminado, sin comprobar' : d.stop === 'cancelado' ? 'Cancelado' : d.stop === 'bloqueado' ? 'Necesita tu decisión' : d.stop === 'compuerta' ? 'Se detuvo en un paso' : d.stop === 'tiempo' || d.stop === 'fallo' ? 'Se detuvo' : 'Terminó con fallos', step: d.ok ? 4 : 2 };
   }
@@ -122,7 +122,7 @@ export function createWorkStrip(root, { onCancel } = {}) {
     title.textContent = v.title;
     const w = st.work, d = st.done;
     if (st.paint) { detail.textContent = st.paint.text || ''; meta.textContent = 'tarda unos segundos'; }
-    else if (d) { detail.textContent = d.wait ? `${d.project} · di «sí, sigue» o déjalo así` : `${d.project} · ${d.text}`; meta.textContent = `${clock(d.seconds)} · ${d.passes} ${d.passes === 1 ? 'pasada' : 'pasadas'}`; }
+    else if (d) { detail.textContent = d.wait ? `${d.project} · ${d.ask ? String(d.ask).slice(0, 70) : 'di «sí, sigue» o déjalo así'}` : `${d.project} · ${d.text}`; meta.textContent = `${clock(d.seconds)} · ${d.passes} ${d.passes === 1 ? 'pasada' : 'pasadas'}`; }
     else { detail.textContent = `${w.project || ''} · ${w.activity || ''}`; meta.textContent = `${w.model || ''} · ${clock(w.seconds)}${w.stepLimit ? ` · paso ${Math.min(w.passSteps ?? 0, w.stepLimit)} de ${w.stepLimit}` : ''}${w.agentsTotal ? ` · ${w.agentsTotal} ${w.agentsTotal === 1 ? 'agente' : 'agentes'}` : ''}`; }
     // La lista de pasos la manda el servidor (cada patrón trae la suya); sin ella, los cuatro puntos de siempre.
     const stages = st.paint ? null : stageList(d ? d.stages : w?.stages);
@@ -145,7 +145,8 @@ export function createWorkStrip(root, { onCancel } = {}) {
     if (d) {
       more.append(row('Resultado', d.text), row('Tiempo', clock(d.seconds)), row('Pasadas', String(d.passes)));
       if (d.pattern) more.append(row('Forma', String(d.pattern).slice(0, 40)));
-      if (d.wait) more.append(row('Pasos', `${d.steps ?? 0} de ${d.stepLimit || '—'}`), row('Para seguir', 'dile «sí, sigue» al avatar o por Telegram'));
+      if (d.wait && d.stop === 'aprobacion') more.append(row('Para aplicarlo', 'dile «sí, aplícalo» al avatar o por Telegram; el plan está en el panel'));
+      else if (d.wait) more.append(row('Pasos', `${d.steps ?? 0} de ${d.stepLimit || '—'}`), row('Para seguir', 'dile «sí, sigue» al avatar o por Telegram'));
       if (stages) more.append(el('div', 'ws-sub', 'Pasos del encargo'), stagesBox(stages));
       if (d.denied) more.append(row('Negado', `${d.denied} ${d.denied === 1 ? 'acción' : 'acciones'} (el detalle está en el panel)`));
       if (d.review) more.append(row('Revisor', d.review === 'aprobar' ? 'recomienda aprobar' : d.review === 'rechazar' ? 'recomienda corregir' : String(d.review).slice(0, 40)));

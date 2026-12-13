@@ -956,7 +956,7 @@ async function loadImages() {
   }));
 }
 
-const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
+const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', aprobacion: 'Plan listo: espera tu aprobación (no ha cambiado nada)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
   sin_progreso: 'Se detuvo: la última pasada no cambió nada', tiempo: 'Se detuvo: se acabó el tiempo', bloqueado: 'Se detuvo: necesita una decisión tuya', cancelado: 'Cancelado', fallo: 'Claude Code no pudo terminar' };
 /** Resultado del ciclo del último encargo: por qué se detuvo y qué dijo cada comprobación del servidor (salida literal). */
 function runBox(p) {

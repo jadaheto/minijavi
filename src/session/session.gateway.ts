@@ -499,6 +499,8 @@ export class SessionGateway implements OnGatewayConnection {
     const viaBackup = deniedNote + pipeNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
+      : r.stop === 'aprobacion'
+        ? `El taller REVISÓ el proyecto (tres lectores) y escribió un PLAN de cambios; todavía NO ha cambiado nada. Cuéntale a Javier el plan en tres o cuatro frases (cuántos cambios, los más importantes y qué no se toca) y pregúntale si lo aplicas. Si dice que sí, llama programar con este proyecto y seguir: true. Si quiere otra cosa, que te diga qué cambiar y lo mandas como un encargo nuevo. No lo apliques por tu cuenta. `
       : r.stop === 'pasos'
         ? `El encargo se DETUVO porque llegó al límite de ${r.stepLimit || 'los'} pasos (usó ${r.steps ?? '?'}); NO está terminado.${r.gates.length ? ` Comprobaciones tal como quedó: ${r.gates.map((g) => `${g.label} ${g.ok ? 'pasa' : 'FALLA'}`).join(', ')}.` : ''} Cuéntale a Javier en una o dos frases qué alcanzó a hacer y qué falta, y pregúntale si sigues. Si dice que sí, llama programar con este proyecto y seguir: true. No sigas por tu cuenta. `
       : r.stop === 'sin_comprobar'

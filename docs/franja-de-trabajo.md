@@ -76,3 +76,6 @@ chat o respóndelo por Telegram; si no dices nada, el encargo queda detenido don
 Con una **tubería** la lista cambia: *Elegir forma → Investigar → Construir → Comprobar → Revisor → Listo*. Mientras
 investiga, la franja muestra la lupa con el título «Investigando». Si un paso no deja lo que debía ni en el segundo
 intento, la barrita de ese paso queda en rojo y el título dice «Se detuvo en un paso».
+
+Con la tubería de revisión la lista es *Auditar → Plan → Aplicar → Comprobar → Revisor → Listo*. Al terminar el plan la
+franja queda en ámbar con el título «Plan listo: espera tu «sí»» y la barrita de «Aplicar» en espera.

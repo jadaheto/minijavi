@@ -13,7 +13,7 @@ subir solo cuando haga falta, dejando escrito el motivo.
 | Patrón | Para qué | Estado |
 |---|---|---|
 | Agente único | Un agente lo hace de principio a fin | **Disponible** |
-| Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir) |
+| Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir · auditar → plan → aplicar) |
 | Paralelo | Partes independientes que se hacen a la vez | Etapa D |
 | Orquestador | Trabajo grande que no se sabe en cuántas partes se divide | Etapa D |
 | Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
@@ -73,6 +73,32 @@ vale dentro de la tubería, y «sí, sigue» retoma en el paso donde quedó.
 Medido el 2026-12-13 con Haiku ("investiga cafés de especialidad colombianos y haz una página comparativa"): investigó
 en 63 s (4 búsquedas, 2 páginas, 8 fuentes), construyó en 55 s, cerró verificado; lo que la investigación no confirmó
 quedó marcado en la página como "por completar". La comparación contra un solo agente se hace al cierre de la etapa C.
+
+### «Auditar → plan → aplicar»
+
+Para un **cambio grande sobre un proyecto que ya existe**: rediseñar, reorganizar, migrar o corregir varios problemas a la
+vez. La elige el selector, o tú con "hazlo con tubería" (si el encargo dice "rediseña", "reorganiza", "migra"… va esta; si
+dice "investiga", la otra).
+
+| | Paso 1: Auditar | Paso 2: Plan | **Pausa** | Paso 3: Aplicar |
+|---|---|---|---|---|
+| Quién | Tres lectores de solo lectura, en paralelo (los de «auditar proyecto») | Una tanda de Claude Code | Tú | Una tanda de Claude Code |
+| Qué deja | `AUDITORIA.md`, escrito por el **servidor** con los hallazgos validados | `docs/plan.md` | Tu «sí» | Los cambios del plan |
+| Qué puede tocar | Nada | **Solo** `docs/plan.md` | — | El proyecto |
+| Web | No | No | — | No |
+
+- **Compuerta de «Auditar»:** al menos un lector entregó resultado.
+- **Compuerta de «Plan»:** el archivo existe, tiene una sección «Cambios» con entre 1 y 15 cambios numerados y una sección
+  «No se toca», y no trae texto con forma de órdenes para una IA.
+- **La pausa es obligatoria.** Tras el plan el encargo se detiene: **no ha cambiado nada del proyecto**. El avatar te cuenta
+  el plan (por Telegram llega el número de cambios; el plan completo está en el panel) y pregunta si lo aplica. Con tu
+  «sí, aplícalo» corre el paso 3, que aplica **solo** lo que dice el plan. Si no dices nada, queda ahí.
+- Si quieres otro plan, dile qué cambiar y lo manda como encargo nuevo.
+- Sobre un proyecto vacío no hay qué auditar: se trabaja con un solo agente y queda anotado.
+
+Medido el 2026-12-13 con Haiku (una página de ferretería con defectos puestos a propósito): los tres lectores tardaron
+13 s y dejaron 16 hallazgos; el plan, 30 s y 10 cambios; el sitio no cambió hasta el «sí»; aplicar tomó 31 s y cerró
+verificado. Costo equivalente total: unos 0,03 USD.
 
 `TALLER_TUBERIAS=0` las apaga: aunque se pida tubería, se trabaja con un solo agente y queda anotado.
 
