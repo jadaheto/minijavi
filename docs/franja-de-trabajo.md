@@ -72,3 +72,7 @@ Qué se ve:
 **Esperando tu decisión.** Si el encargo llega a su límite de pasos, la franja cambia de escena (el avatar levanta la
 mano y pregunta «¿Sigo?»), queda en ámbar y se mantiene un minuto y medio. Dile «sí, sigue» al avatar, escríbelo en el
 chat o respóndelo por Telegram; si no dices nada, el encargo queda detenido donde iba.
+
+Con una **tubería** la lista cambia: *Elegir forma → Investigar → Construir → Comprobar → Revisor → Listo*. Mientras
+investiga, la franja muestra la lupa con el título «Investigando». Si un paso no deja lo que debía ni en el segundo
+intento, la barrita de ese paso queda en rojo y el título dice «Se detuvo en un paso».

@@ -956,7 +956,7 @@ async function loadImages() {
   }));
 }
 
-const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
+const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
   sin_progreso: 'Se detuvo: la última pasada no cambió nada', tiempo: 'Se detuvo: se acabó el tiempo', bloqueado: 'Se detuvo: necesita una decisión tuya', cancelado: 'Cancelado', fallo: 'Claude Code no pudo terminar' };
 /** Resultado del ciclo del último encargo: por qué se detuvo y qué dijo cada comprobación del servidor (salida literal). */
 function runBox(p) {
@@ -975,7 +975,8 @@ function runBox(p) {
   const den = r.denied?.length ? el('details', {}, el('summary', { textContent: `El taller negó ${r.denied.reduce((n, x) => n + x.n, 0)} acciones y siguió sin ellas` }), el('pre', { textContent: r.denied.map((x) => `${x.tool}${x.n > 1 ? ` ×${x.n}` : ''}: ${x.why}`).join('\n') })) : null;
   const QUIEN = { regla: 'una regla fija', selector: 'el selector', javier: 'tú, en el encargo', proyecto: 'el patrón fijo del proyecto', defecto: 'nadie (por defecto)' };
   const pt = r.pattern, pat = !pt ? null : el('small', { textContent: `Forma de trabajo: ${PATRONES[pt.key] || pt.key}${pt.forced ? ' (forzado)' : ''} · lo eligió ${QUIEN[pt.by] || pt.by} · tamaño ${['pequeño', 'normal', 'exigente'][pt.size] || pt.size}${r.steps ? ` · ${r.steps} pasos${r.stepLimit ? ` (límite ${r.stepLimit} por pasada)` : ''}` : ''}. ${pt.reason}` });
-  return el('div', {}, head, pat, bkp, den, ...gates, review);
+  const pp = r.pipe, pipe = !pp ? null : el('small', { textContent: `Tubería «${pp.label}»: ${pp.steps.map((x) => `${x.ok ? '✓' : '✗'} ${x.label} (${x.why || 'sin detalle'}; ${x.seconds} s)`).join(' → ') || 'no terminó ningún paso previo'}.` });
+  return el('div', {}, head, pat, pipe, bkp, den, ...gates, review);
 }
 const PATRONES = {};
 
@@ -1089,7 +1090,7 @@ async function loadProjects() {
   const toolsOf = (p) => { try { return Object.entries(JSON.parse(p.tools || '{}')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(', '); } catch { return ''; } };
   const promptBtn = (p) => { const b = el('button', { className: 'small', type: 'button', textContent: 'Ver' }); b.onclick = async () => { b.disabled = true; try { const r = await json(`jobs/pasada/${p.id}`); const pre = el('pre', { className: 'prompt', textContent: r.prompt || 'Ya se borró.' }); b.replaceWith(pre); } catch { b.textContent = 'No se pudo'; } }; return b; };
   $('passes-table').replaceChildren(row(['Fecha', 'Proyecto', 'Patrón', 'Modelo', 'Duración', 'Pasos', 'Turnos', 'Tokens (entrada / salida / caché)', 'USD equiv.', 'Resultado', 'Herramientas', 'Ganchos', 'Prompt'], 'th'), ...(passes.length ? passes.map((p) => row([
-    fecha(p.at), `${p.slug}${Number(p.pass) > 1 ? ` (pasada ${p.pass})` : ''}`, PATRON[p.pattern] || p.pattern, p.model + (Number(p.backup) ? ' (respaldo)' : ''), dur(Number(p.seconds)), n(p.steps), n(p.turns),
+    fecha(p.at), `${p.slug}${Number(p.pass) > 1 ? ` (pasada ${p.pass})` : ''}`, (PATRON[p.pattern] || p.pattern) + (p.stage ? ` · ${p.stage}` : ''), p.model + (Number(p.backup) ? ' (respaldo)' : ''), dur(Number(p.seconds)), n(p.steps), n(p.turns),
     `${kilo(Number(p.tokens_in))} / ${kilo(Number(p.tokens_out))} / ${kilo(Number(p.tokens_cache))}`, Number(p.usd).toFixed(2), Number(p.ok) ? 'Terminó' : `No terminó (${p.result})`, toolsOf(p) || '—', hooksOf(p), Number(p.has_prompt) ? promptBtn(p) : '—'], 'td')) : [row(['Aún no hay ejecuciones registradas (se guardan desde esta versión).'], 'td')]));
   $('passes-note').textContent = `${promptDays ? `El prompt de cada pasada se guarda ${promptDays} días.` : 'El prompt de cada pasada no se guarda (TALLER_PROMPT_DIAS=0).'} Ganchos del taller: ${hooks || 'sin dato'}.`;
   $('jobs-table').replaceChildren(row(['Fecha', 'Proyecto', 'Modelo', 'Duración', 'Pasos', 'USD equiv.', 'Resultado', 'Revisión'], 'th'), ...(jobs.length ? jobs.map((j) => row([

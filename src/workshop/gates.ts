@@ -18,7 +18,7 @@ import { runDesign } from './design-check';
  *  - No hay rubrica (era el autor poniendose nota).
  */
 
-export type StopReason = 'verificado' | 'sin_comprobar' | 'pasadas' | 'sin_progreso' | 'tiempo' | 'bloqueado' | 'pasos' | 'cancelado' | 'fallo';
+export type StopReason = 'verificado' | 'sin_comprobar' | 'pasadas' | 'sin_progreso' | 'tiempo' | 'bloqueado' | 'pasos' | 'compuerta' | 'cancelado' | 'fallo';
 
 /** Por que se detuvo el ciclo, en palabras para el panel y para el aviso. */
 export const STOP_TEXT: Record<StopReason, string> = {
@@ -29,6 +29,7 @@ export const STOP_TEXT: Record<StopReason, string> = {
   tiempo: 'se acabó el tiempo del encargo',
   bloqueado: 'Claude Code dijo que necesita una decisión de Javier para seguir',
   pasos: 'llegó al límite de pasos del encargo y quedó a la espera de que Javier diga si sigue',
+  compuerta: 'un paso de la tubería no dejó lo que debía, ni en el segundo intento, y no se siguió al paso siguiente',
   cancelado: 'el encargo se canceló',
   fallo: 'Claude Code no pudo terminar la pasada',
 };

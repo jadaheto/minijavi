@@ -13,12 +13,12 @@ subir solo cuando haga falta, dejando escrito el motivo.
 | Patrón | Para qué | Estado |
 |---|---|---|
 | Agente único | Un agente lo hace de principio a fin | **Disponible** |
-| Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | Etapa C |
+| Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir) |
 | Paralelo | Partes independientes que se hacen a la vez | Etapa D |
 | Orquestador | Trabajo grande que no se sabe en cuántas partes se divide | Etapa D |
 | Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
 
-**Hoy todo se ejecuta con agente único.** Si el selector cree que otro patrón serviría mejor, lo deja anotado como
+**Hoy se ejecutan el agente único y la tubería.** Si el selector cree que otro patrón (paralelo, orquestador, evaluador) serviría mejor, lo deja anotado como
 *recomendado* y el avatar te lo dice al terminar; no cambia de patrón por su cuenta.
 
 Quién decide, en este orden:
@@ -39,6 +39,42 @@ pregunta viaja en la misma consulta.
 Dónde se ve: en el panel, bajo el resultado de cada proyecto ("Forma de trabajo: Agente único · lo eligió el selector ·
 tamaño pequeño. Motivo…"), en el registro de ejecuciones (columna Patrón) y en panel → Decisiones (tipo «Forma de trabajo
 de un encargo del taller», con cómo le fue a cada uno). `TALLER_SELECTOR=0` lo apaga.
+
+## Tuberías: pasos fijos con una compuerta entre uno y otro
+
+Una tubería es una lista de pasos **escrita en código** (`src/workshop/pipelines.ts`), no algo que el modelo decide sobre
+la marcha. Cada paso es una tanda de Claude Code con su encargo, sus herramientas y su cupo de pasos. Al terminar un paso,
+el **servidor** comprueba una compuerta: si no dejó lo que debía, la tubería no avanza.
+
+### «Investigar → construir»
+
+Es la que elige el selector cuando el encargo pide averiguar algo fuera del proyecto ("investiga…", "averigua cuánto
+cobran…", "busca la documentación de…") y con eso construir. También la puedes pedir: "hazlo con tubería".
+
+| | Paso 1: Investigar | Paso 2: Construir |
+|---|---|---|
+| Qué hace | Busca en la web y escribe `docs/investigacion.md` | Lee ese archivo y construye |
+| Web | Sí (con el cupo de consultas del encargo) | **No** |
+| Qué puede escribir | **Solo** `docs/investigacion.md` | El proyecto |
+| Comandos (Bash) | No | Sí |
+| Memoria | Sesión propia: no ve la conversación del proyecto | La sesión del proyecto, como siempre |
+| Cupo de pasos | 20 | El del tamaño del encargo |
+
+**La compuerta de «Investigar»** exige que el archivo exista, tenga contenido (entre 300 y 60 mil caracteres), una
+sección «Fuentes» con al menos dos direcciones https, y que no traiga texto con forma de órdenes para una IA. Si falla,
+el paso se repite **una vez** con el motivo; si vuelve a fallar, la tubería se detiene y no se construye nada.
+
+Por qué así: lo que se lee en internet es dato. Quien navega no puede tocar el código ni ejecutar nada, y quien
+construye no navega: recibe un archivo marcado como material de terceros, no la conversación de quien lo reunió.
+
+El último paso pasa por lo de siempre: comprobaciones del proyecto, correcciones y revisor. El límite de pasos también
+vale dentro de la tubería, y «sí, sigue» retoma en el paso donde quedó.
+
+Medido el 2026-12-13 con Haiku ("investiga cafés de especialidad colombianos y haz una página comparativa"): investigó
+en 63 s (4 búsquedas, 2 páginas, 8 fuentes), construyó en 55 s, cerró verificado; lo que la investigación no confirmó
+quedó marcado en la página como "por completar". La comparación contra un solo agente se hace al cierre de la etapa C.
+
+`TALLER_TUBERIAS=0` las apaga: aunque se pida tubería, se trabaja con un solo agente y queda anotado.
 
 ## Límite de pasos
 
@@ -198,6 +234,7 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
 | `TALLER_PASOS` (8,25,60) | Pasos por tanda según el tamaño: pequeño, normal, exigente. `0` = sin límite para ese tamaño; un solo número vale para los tres |
 | `TALLER_PASOS_ADK` (400) | Pasos por tanda de los encargos de agentes ADK. `0` = sin límite |
+| `TALLER_TUBERIAS` (1) | `0` = sin tuberías: lo que iría por tubería va con un solo agente |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |

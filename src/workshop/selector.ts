@@ -8,7 +8,7 @@ import { Questions } from '../decisions/decisions.types';
  */
 export const PATTERNS = {
   agente_unico: { label: 'Agente único', ready: true, stage: 'B', why: 'un solo agente lo puede hacer de principio a fin' },
-  tuberia: { label: 'Tubería', ready: false, stage: 'C', why: 'son pasos fijos en orden, donde la salida de uno es la entrada del siguiente' },
+  tuberia: { label: 'Tubería', ready: true, stage: 'C', why: 'primero hay que investigar y con eso construir (pasos fijos en orden)' },
   paralelo: { label: 'Paralelo', ready: false, stage: 'D', why: 'tiene partes independientes que se pueden hacer a la vez' },
   orquestador: { label: 'Orquestador', ready: false, stage: 'D', why: 'es un trabajo grande que no se sabe de antemano en cuántas partes se divide' },
   evaluador: { label: 'Evaluador-optimizador', ready: false, stage: 'E', why: 'hay un criterio medible contra el que vale la pena iterar' },
@@ -95,7 +95,7 @@ export const PATTERN_QUESTIONS = {
   forma: { type: 'choice', ask: '¿Cuál es la forma MÁS SIMPLE de trabajo que sirve para este encargo de programación? En la duda, un solo agente.', fallback: 'agente_unico',
     options: {
       agente_unico: 'Un solo agente lo hace de principio a fin: un cambio, una página, un sitio sencillo, un script, una aplicación pequeña',
-      tuberia: 'Pasos fijos en orden donde la salida de uno es la entrada del siguiente: investigar y luego redactar, extraer datos y luego armar un informe',
+      tuberia: 'Primero hay que INVESTIGAR en internet (competidores, datos reales, ejemplos, documentación) y con lo encontrado construir o redactar. Solo si el encargo pide expresamente averiguar algo fuera del proyecto',
       paralelo: 'Varias partes independientes que no comparten archivos y se pueden hacer a la vez: variantes de lo mismo, o revisar lo mismo desde varios ángulos',
       orquestador: 'Un trabajo grande de investigación o lectura que no se sabe de antemano en cuántas partes se divide',
       evaluador: 'Existe un criterio medible y se pide iterar hasta cumplirlo: mejorar un texto contra una rúbrica, optimizar hasta pasar una medida',

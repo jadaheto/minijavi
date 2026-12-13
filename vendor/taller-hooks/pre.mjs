@@ -39,8 +39,16 @@ const stepsSoFar = () => { const f = process.env.TALLER_HOOK_LOG; if (!f) return
 const usedSoFar = (kind) => { const f = process.env.TALLER_HOOK_LOG; if (!f) return 0; try { return readFileSync(f, 'utf8').split('\n').filter((l) => l.includes(`"k":"uso"`) && l.includes(`"why":"${kind}"`)).length; } catch { return 0; } };
 
 /** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpetas que el taller puede LEER fuera del proyecto (librerías y guías), separadas como en PATH. */
-export function judge(ev, libs = '') {
+export function judge(ev, libs = '', only = '') {
   const tool = String(ev?.tool_name ?? ''), input = ev?.tool_input ?? {}, cwd = real(String(ev?.cwd || process.cwd()));
+  // Paso de una tubería que solo puede escribir UN archivo (por ejemplo, el que investiga): ni comandos, ni subagentes, ni otro archivo.
+  if (only) {
+    if (tool === 'Bash' || tool === 'Agent' || tool === 'Task' || tool === 'NotebookEdit') return `En este paso de la tubería no se usa ${tool}: solo se investiga y se escribe ${only}.`;
+    if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit') {
+      const raw = String(input.file_path ?? ''), p = raw ? real(isAbsolute(raw) ? raw : resolve(cwd, raw)) : '';
+      if (p !== real(resolve(cwd, only))) return `En este paso de la tubería el único archivo que puedes escribir es ${only}. Lo demás lo hace el paso siguiente.`;
+    }
+  }
   const text = JSON.stringify(input);
   if (SECRETS.some((re) => re.test(text))) return 'Lo que ibas a enviar contiene algo con forma de clave o token. No se escribe ni se ejecuta. Si el proyecto necesita una clave, déjala como variable de entorno con un valor de ejemplo vacío en .env.example y dilo en el informe.';
   // Rutas: nada fuera de la carpeta del proyecto (salvo leer las librerías del taller).
@@ -69,7 +77,7 @@ export function judge(ev, libs = '') {
 
 const main = () => {
   let ev; try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); } // sin evento legible no se bloquea nada (lo cubren las comprobaciones del final)
-  const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || [resolve(here, '..', '..', 'public', 'vendor'), resolve(here, '..', 'taller-guias')].join(delimiter));
+  const here = dirname(fileURLToPath(import.meta.url)); let why = judge(ev, process.env.TALLER_LIBS || [resolve(here, '..', '..', 'public', 'vendor'), resolve(here, '..', 'taller-guias')].join(delimiter), process.env.TALLER_SOLO_ESCRIBE || '');
   const kind = SPEND[ev.tool_name];
   if (!why && kind) { why = overCap(ev.tool_name, usedSoFar(kind), kind === 'agentes' ? process.env.TALLER_QUEDAN_AGENTES : process.env.TALLER_QUEDAN_WEB); if (why) { note('tope', ev.tool_name, why); process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2); } if (!overSteps(stepsSoFar(), process.env.TALLER_PASOS)) note('uso', ev.tool_name, kind); }
   if (!why) {

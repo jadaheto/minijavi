@@ -64,13 +64,14 @@ export function workView(st) {
     const d = st.done;
     if (d.wait) return { scene: 'esperar', title: 'Esperando tu decisión', step: 1, tone: 'warn' };
     return d.tone === 'ok' ? { scene: 'listo', title: 'Terminado', step: 4 }
-      : { scene: d.ok ? 'listo' : 'fallos', tone: d.tone, title: d.ok ? 'Terminado, sin comprobar' : d.stop === 'cancelado' ? 'Cancelado' : d.stop === 'bloqueado' ? 'Necesita tu decisión' : d.stop === 'tiempo' || d.stop === 'fallo' ? 'Se detuvo' : 'Terminó con fallos', step: d.ok ? 4 : 2 };
+      : { scene: d.ok ? 'listo' : 'fallos', tone: d.tone, title: d.ok ? 'Terminado, sin comprobar' : d.stop === 'cancelado' ? 'Cancelado' : d.stop === 'bloqueado' ? 'Necesita tu decisión' : d.stop === 'compuerta' ? 'Se detuvo en un paso' : d.stop === 'tiempo' || d.stop === 'fallo' ? 'Se detuvo' : 'Terminó con fallos', step: d.ok ? 4 : 2 };
   }
   const w = st.work, p = w?.phase;
   if (p === 'corregir') return { scene: 'corregir', title: `Corrigiendo · pasada ${w.pass ?? 2}${w.passes ? ` de ${w.passes}` : ''}`, step: 1, tone: 'warn' };
   if (p === 'revisar') return { scene: 'revisar', title: 'Revisando', step: 2 };
   if (p === 'auditar') return { scene: 'revisar', title: 'Auditando', step: 2 };
   if (p === 'elegir') return { scene: 'planear', title: 'Eligiendo cómo hacerlo', step: 0 };
+  if (p === 'investigar') return { scene: 'revisar', title: 'Investigando', step: 0 };
   if (p === 'planear') return { scene: 'planear', title: 'Planeando', step: 0 };
   return { scene: 'programar', title: 'Programando', step: 1 };
 }

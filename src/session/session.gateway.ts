@@ -495,7 +495,8 @@ export class SessionGateway implements OnGatewayConnection {
     const passes = r && r.passes > 1 ? ` tras ${r.passes} pasadas` : '';
     const deniedNote = deniedText(r?.denied) ? `${deniedText(r?.denied)} Cuéntaselo a Javier en una frase, sin tecnicismos. ` : '';
     const patternNote = selectionNote(r?.pattern ? { pattern: r.pattern.key, suggested: r.pattern.suggested, forced: r.pattern.forced, by: r.pattern.by } : undefined);
-    const viaBackup = deniedNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
+    const pipeNote = r?.pipe?.steps.length ? `Este encargo se hizo por pasos (tubería «${r.pipe.label}»): ${r.pipe.steps.map((x) => `${x.label} ${x.ok ? 'pasó su comprobación' : 'NO pasó su comprobación'}`).join(', ')}. Menciónalo en una frase. ` : '';
+    const viaBackup = deniedNote + pipeNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
       : r.stop === 'pasos'
