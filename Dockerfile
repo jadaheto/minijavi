@@ -20,6 +20,8 @@ COPY --from=build /app/public ./public
 COPY prompts ./prompts
 COPY content ./content
 COPY vendor ./vendor
+# Ganchos del taller: ajustes administrados de Claude Code (de root; el usuario del taller no puede cambiarlos ni agregar otros).
+RUN mkdir -p /etc/claude-code && cp /app/vendor/taller-hooks/managed-settings.json /etc/claude-code/managed-settings.json && chmod 644 /etc/claude-code/managed-settings.json
 COPY package.json ./
 # Lista de dispositivos del dueño. Montar un volumen en /app/data para que sobreviva a los despliegues.
 RUN mkdir -p /app/data && chown node:node /app/data

@@ -1,0 +1,7 @@
+{
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "node \"/app/vendor/taller-hooks/pre.mjs\"", "timeout": 10 }] }],
+    "PostToolUse": [{ "matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": "node \"/app/vendor/taller-hooks/post.mjs\"", "timeout": 40 }] }]
+  }
+}

@@ -14,7 +14,7 @@ Se ve en **Panel → Taller → Registro de ejecuciones**:
 | Columna | Qué es |
 |---|---|
 | Fecha, Proyecto | Cuándo y en qué proyecto. "(pasada 2)" es una corrección tras fallar una comprobación |
-| Patrón | La forma de trabajo. Hoy siempre "Agente único" |
+| Patrón | La forma de trabajo. Hoy "Agente único"; el revisor y la auditoría dejan su propia fila |
 | Modelo | El que trabajó; "(respaldo)" si lo terminó el modelo de respaldo |
 | Duración, Pasos, Turnos | Pasos = herramientas que usó; turnos = los que informa Claude Code |
 | Tokens (entrada / salida / caché) | Entrada nueva, salida, y lo leído de caché (suele ser la mayor parte y cuesta menos) |
@@ -29,8 +29,47 @@ Se ve en **Panel → Taller → Registro de ejecuciones**:
 
 El "Historial de encargos" de abajo sigue igual; el registro nuevo empieza desde esta versión.
 
+## Ganchos: lo que se revisa en cada paso
+
+Claude Code corre dos guiones del servidor en cada encargo (y también dentro de sus subagentes, del revisor y de la
+auditoría). Cuando uno bloquea, el modelo recibe un mensaje que dice qué hacer en su lugar.
+
+**Antes de cada herramienta** se bloquea:
+
+| Qué | Qué le dice al modelo |
+|---|---|
+| Algo con forma de clave o token, en un archivo o en un comando | Que la deje como variable de entorno con un ejemplo vacío en `.env.example` |
+| Leer o escribir fuera de la carpeta del proyecto (también por un enlace) | Que trabaje dentro del proyecto. Lo único que puede leer fuera son las librerías del taller |
+| Tocar la carpeta `.claude` del proyecto | Que los ajustes de Claude Code los pone el servidor |
+| `curl`, `wget`, `ssh`, `scp`, `nc` y parecidos, aunque vayan dentro de otro comando | Que use WebFetch para leer una página y `npm install` para dependencias |
+| `git push`, agregar un remoto, `npm publish` | Que la publicación la haces tú desde el panel |
+| Instalar algo global, `sudo` | Que instale dentro del proyecto |
+| Archivos del servidor (`/app/data`, variables de otros procesos) | Que trabaje dentro del proyecto |
+
+`npm install` dentro del proyecto, las pruebas, `git commit` y leer páginas con WebFetch corren sin pedir nada.
+
+**Después de cada edición** se comprueba el archivo recién guardado, sin cambiarlo:
+
+- Siempre: sintaxis de JSON, JavaScript y Python.
+- Solo si el proyecto ya trae la herramienta instalada y configurada: formato (Prettier o ruff), lint (ESLint o ruff) y
+  tipos (TypeScript).
+
+Si algo falla, el modelo recibe el error y lo corrige en el paso siguiente, en vez de enterarse al final.
+
+**Dónde se ve:** en el Registro de ejecuciones, columna **Ganchos** ("2 bloqueos · 1 aviso"); al pasar el cursor sale
+el detalle. Arriba de la tabla dice cómo están puestos: `administrados` en producción, `por línea de comandos` en
+desarrollo, o `apagados`.
+
+**El taller no puede quitarlos.** En la imagen van en `/etc/claude-code/managed-settings.json`, que es de root, con la
+opción que deja correr solo esos ganchos: uno que el propio Claude Code escriba en el proyecto no corre.
+
+**Límite que debes conocer:** el bloqueo de descargas mira el texto del comando. Un programa escrito por el modelo
+puede abrir la red por su cuenta (por ejemplo, con Python). Lo que de verdad aísla al taller es que corre con otro
+usuario, sin las claves del avatar y sin acceso a tus datos.
+
 ## Variables
 
 | Variable | Para qué |
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
+| `TALLER_GANCHOS` (1) | `0` apaga los ganchos |

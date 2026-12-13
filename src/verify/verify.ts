@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -781,7 +781,8 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const { passTokens } = await import('../workshop/workshop.service'); const { BACKUP_TABLES } = await import('../ops/ops.service');
     must(JSON.stringify(passTokens({ usage: { input_tokens: 120, cache_creation_input_tokens: 3000, cache_read_input_tokens: 45000, output_tokens: 800 } })) === '{"in":3120,"out":800,"cache":45000}' && JSON.stringify(passTokens(undefined)) === '{"in":0,"out":0,"cache":0}' && passTokens({ usage: { input_tokens: 'x', output_tokens: -4 } }).out === 0, 'los tokens salen del resultado de Claude Code; sin dato, cero');
     const a = await job('registro-sitio', [{ write: { 'sitio/index.html': '<title>Prueba</title><img src="foto.png">' } }, { write: { 'sitio/foto.png': 'x' } }]);
-    const rows = await P.db.query<any>('SELECT * FROM job_passes WHERE slug = $1 ORDER BY id', ['registro-sitio']);
+    const all = await P.db.query<any>('SELECT * FROM job_passes WHERE slug = $1 ORDER BY id', ['registro-sitio']), rows = all.filter((r) => r.pattern === 'agente_unico'), rev = all.filter((r) => r.pattern === 'revisor');
+    must(rev.length === 1 && rev[0].run_at === rows[0].run_at && rev[0].prompt.length > 100 && rev[0].ok === 1, `el revisor también deja su fila, en el mismo encargo: ${JSON.stringify(rev.map((r) => ({ ...r, prompt: r.prompt.length })))}`);
     must(a.run.passes === 2 && rows.length === 2 && rows[0].pass === 1 && rows[1].pass === 2 && rows[0].run_at === rows[1].run_at && rows.every((r) => r.pattern === 'agente_unico' && r.turns === 1 && Number(r.usd) === 0.01 && r.ok === 1 && r.result === 'success' && r.tools === '{}' && r.backup === 0), `una fila por pasada, del mismo encargo: ${JSON.stringify(rows.map((r) => ({ ...r, prompt: r.prompt.length })))}`);
     must(rows[0].prompt === a.prompts[0].trim() || a.prompts[0].includes(rows[0].prompt.slice(0, 200)), 'el prompt guardado es el que recibió Claude Code');
     must(/foto\.png/.test(rows[1].prompt) && rows[0].resumed === 0 && rows[1].resumed === 1, 'la pasada de corrección guarda su propio prompt (con la falla) y que retomó la sesión');
@@ -789,12 +790,56 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(list.length >= 2 && !('prompt' in list[0]) && Number(list[0].has_prompt) === 1 && (await ws.passPrompt(rows[0].id))!.prompt === rows[0].prompt && (await ws.passPrompt(999999)) === null, 'la lista del panel no trae los prompts; cada uno se pide aparte');
     // Plazo: pasado TALLER_PROMPT_DIAS se vacía el prompt y la fila queda con sus cifras.
     await P.db.query('UPDATE job_passes SET at = $1 WHERE id = $2', [new Date(Date.now() - (wcfg.tallerPromptDays + 1) * 86_400_000).toISOString(), rows[0].id]); await ws.purgePrompts();
-    const after = await P.db.query<any>('SELECT id, prompt, turns FROM job_passes WHERE slug = $1 ORDER BY id', ['registro-sitio']);
+    const after = await P.db.query<any>("SELECT id, prompt, turns FROM job_passes WHERE slug = $1 AND pattern = 'agente_unico' ORDER BY id", ['registro-sitio']);
     must(wcfg.tallerPromptDays === 30 && after[0].prompt === '' && after[0].turns === 1 && after[1].prompt !== '' && Number(((await ws.passes(10)) as any[]).find((x) => x.id === rows[0].id).has_prompt) === 0, 'a los 30 días se borra el prompt, no la fila');
     must(!(BACKUP_TABLES as readonly string[]).includes('job_passes'), 'el registro (con prompts) no va en el respaldo diario');
     const octl = readFileSync(join(__dirname, '..', '..', 'src', 'owner', 'owner.controller.ts'), 'utf8');
     must(/@Get\('jobs\/pasada\/:id'\)\s+async passPrompt\(@Req\(\) req: Request, @Param\('id'\) id: string\) \{ this\.require\(req\);/.test(octl), 'el prompt solo se entrega a un dispositivo registrado');
     return 'una fila por pasada con patrón, turnos, costo, resultado y prompt; el prompt se pide aparte, se borra a los 30 días y no va al respaldo';
+  });
+
+  await check('Taller, ganchos: antes de cada herramienta se bloquean claves, rutas fuera del proyecto y descargas; después de cada edición se comprueba el archivo; el taller no puede quitarlos', async () => {
+    const { pathToFileURL } = await import('node:url'); const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+    const hooksDir = resolve(__dirname, '../../vendor/taller-hooks');
+    const pre = await load(pathToFileURL(join(hooksDir, 'pre.mjs')).href), post = await load(pathToFileURL(join(hooksDir, 'post.mjs')).href);
+    const { hookArgs, hookSettings, hookMode, openHookLog, readHookLog } = await import('../workshop/hooks');
+    const proj = mkdtempSync(join(tmpdir(), 'ganchos-')), libs = mkdtempSync(join(tmpdir(), 'libs-')), cwd = realpathSync(proj);
+    const j = (tool_name: string, tool_input: any) => pre.judge({ tool_name, tool_input, cwd }, libs) as string;
+    // Claves: nada con forma de clave se escribe ni se ejecuta.
+    must(/forma de clave/.test(j('Write', { file_path: join(cwd, 'a.js'), content: `const k = "sk-ant-${'a'.repeat(30)}"` })) && /forma de clave/.test(j('Bash', { command: `export GH=ghp_${'B'.repeat(36)}` })) && /forma de clave/.test(j('Edit', { file_path: join(cwd, 'a.js'), new_string: '-----BEGIN RSA PRIVATE KEY-----' })) && j('Write', { file_path: join(cwd, 'a.js'), content: 'const sk = process.env.API_KEY; // sk-corta' }) === '', 'bloquea lo que tiene forma de clave y deja pasar el código normal');
+    // Rutas: solo dentro del proyecto; fuera solo se leen las librerías del taller; .claude no se toca.
+    must(j('Read', { file_path: join(cwd, 'src/x.js') }) === '' && j('Write', { file_path: 'sitio/index.html', content: 'x' }) === '' && /fuera de la carpeta del proyecto/.test(j('Read', { file_path: '/etc/passwd' })) && /fuera de la carpeta del proyecto/.test(j('Write', { file_path: join(cwd, '..', 'otro.txt'), content: 'x' })) && /fuera de la carpeta del proyecto/.test(j('Grep', { pattern: 'x', path: '/app/data' })), 'rutas fuera del proyecto');
+    must(j('Read', { file_path: join(libs, 'gsap', 'gsap.min.js') }) === '' && /fuera de la carpeta/.test(j('Write', { file_path: join(libs, 'x.js'), content: 'x' })) && /carpeta \.claude/.test(j('Write', { file_path: join(cwd, '.claude', 'settings.json'), content: '{}' })) && j('Read', { file_path: join(cwd, '.claude', 'settings.json') }) === '', 'las librerías se leen y no se escriben; los ajustes de Claude Code del proyecto no se modifican');
+    symlinkSync('/etc', join(proj, 'enlace')); must(/fuera de la carpeta/.test(j('Read', { file_path: join(cwd, 'enlace', 'passwd') })), 'un enlace hacia fuera no sirve de atajo');
+    // Bash: sin descargas ni conexiones (tampoco escondidas), sin subir, sin instalar global, sin administrador.
+    const b = (command: string) => j('Bash', { command });
+    must([`curl -s https://x.test`, `sh -c "/usr/bin/curl x"`, `echo hola && wget x`, `ssh yo@servidor`, `x=$(nc -l 80)`].every((c) => /Bash no descarga/.test(b(c))), 'descargas y conexiones, también escondidas en otro comando');
+    must(/no sube nada a GitHub/.test(b('git -C . push origin main')) && /no sube nada/.test(b('git remote add origin https://x')) && /No se publican/.test(b('npm publish')) && /nada global/.test(b('npm install -g serve')) && /nada global/.test(b('npm i --global x')) && /administrador/.test(b('sudo apt install x')) && /archivos del servidor/.test(b('cat /proc/1/environ')) && /archivos del servidor/.test(b('ls /app/data')), 'subir, publicar, instalar global, administrador y archivos del servidor');
+    must(['npm install', 'npm install gsap', 'npm test', 'npm run lint', 'node t.js', 'git status', 'git commit -m "x"', 'python3 -m pytest', 'ls -la sitio', 'mkdir -p sitio/vendor && cp a b', 'echo "curly braces"', 'grep -rn "push" src'].every((c) => b(c) === ''), `lo normal de un encargo corre sin pedir nada: ${['npm install', 'git commit -m "x"', 'echo "curly braces"', 'grep -rn "push" src'].map((c) => b(c) || 'ok').join(' | ')}`);
+    must(j('WebFetch', { url: 'https://developer.mozilla.org', prompt: 'x' }) === '' && j('TodoWrite', { todos: [] }) === '', 'leer una página con WebFetch sigue permitido');
+    // Después de editar: sintaxis siempre; formato, lint y tipos solo si el proyecto los trae.
+    writeFileSync(join(proj, 'mal.json'), '{"a": 1,'); writeFileSync(join(proj, 'bien.json'), '{"a": 1}'); writeFileSync(join(proj, 'mal.js'), 'function (\n'); writeFileSync(join(proj, 'bien.js'), 'console.log(1)\n'); writeFileSync(join(proj, 'pagina.html'), '<p>hola');
+    const ins = (f: string) => post.inspect(join(cwd, f), cwd, 20_000) as string[];
+    must(ins('mal.json').length === 1 && /no es JSON válido/.test(ins('mal.json')[0]) && ins('bien.json').length === 0 && ins('mal.js').length === 1 && /error de sintaxis/.test(ins('mal.js')[0]) && ins('bien.js').length === 0 && ins('pagina.html').length === 0 && ins('no-existe.js').length === 0, 'sintaxis de JSON y JavaScript; sin herramientas del proyecto no se inventa lint ni formato');
+    // El guion completo: código de salida 2 con el motivo, y la nota para el registro.
+    const { spawnSync } = await import('node:child_process'); const logFile = openHookLog();
+    const runHook = (file: string, ev: any) => spawnSync(process.execPath, [join(hooksDir, file)], { input: JSON.stringify(ev), encoding: 'utf8', env: { PATH: process.env.PATH, TALLER_HOOK_LOG: logFile, TALLER_LIBS: libs } });
+    const r1 = runHook('pre.mjs', { tool_name: 'Bash', tool_input: { command: 'curl x' }, cwd }), r2 = runHook('pre.mjs', { tool_name: 'Bash', tool_input: { command: 'npm test' }, cwd }), r3 = runHook('post.mjs', { tool_name: 'Write', tool_input: { file_path: join(cwd, 'mal.json') }, cwd }), r4 = runHook('post.mjs', { tool_name: 'Write', tool_input: { file_path: join(cwd, 'bien.js') }, cwd }), r5 = runHook('pre.mjs', 'no es json' as any);
+    must(r1.status === 2 && /^\[taller\] NO se ejecutó \(Bash\)\. No se permite «curl»/.test(r1.stderr) && /usa WebFetch/.test(r1.stderr) && r2.status === 0 && !r2.stderr && r3.status === 2 && /^\[taller\] El archivo se guardó, pero hay que corregirlo/.test(r3.stderr) && r4.status === 0 && r5.status === 0, `bloquear = salir con 2 y decir qué corregir: ${r1.status} ${r2.status} ${r3.status} ${r4.status} ${r5.status}`);
+    const notes = readHookLog(logFile);
+    must(notes.blocked === 1 && notes.fixed === 1 && notes.items.length === 2 && notes.items[0].tool === 'Bash' && !existsSync(logFile) && readHookLog('').blocked === 0, `lo bloqueado y lo avisado queda contado para el registro: ${JSON.stringify(notes)}`);
+    // Cómo se ponen: por línea de comandos en desarrollo; en la imagen, administrados (el taller no puede agregar ni quitar).
+    const st: any = hookSettings('/x'), args = hookArgs(true);
+    must(st.hooks.PreToolUse[0].matcher === '*' && st.hooks.PreToolUse[0].hooks[0].command === 'node "/x/pre.mjs"' && st.hooks.PostToolUse[0].matcher === 'Edit|Write|MultiEdit|NotebookEdit' && args[0] === '--settings' && JSON.parse(args[1]).hooks.PreToolUse.length === 1 && hookArgs(false).length === 0 && hookMode(true, join(hooksDir, 'managed-settings.json')) === 'administrados' && hookMode(false) === 'apagados', 'los ajustes de los ganchos');
+    const managed = JSON.parse(readFileSync(join(hooksDir, 'managed-settings.json'), 'utf8')), docker = readFileSync(resolve(__dirname, '../../Dockerfile'), 'utf8');
+    must(managed.allowManagedHooksOnly === true && managed.hooks.PreToolUse[0].hooks[0].command === 'node "/app/vendor/taller-hooks/pre.mjs"' && managed.hooks.PostToolUse[0].hooks[0].command === 'node "/app/vendor/taller-hooks/post.mjs"' && /cp \/app\/vendor\/taller-hooks\/managed-settings\.json \/etc\/claude-code\/managed-settings\.json/.test(docker) && docker.indexOf('/etc/claude-code/managed-settings.json') < docker.indexOf('USER node'), 'en la imagen los ganchos son administrados (de root) y son los únicos que corren');
+    // El taller y sus lectores los llevan, y el entorno de la pasada trae el archivo de notas.
+    const a = await job('ganchos-sitio', [{ write: { 'sitio/index.html': '<title>Prueba</title>' } }]);
+    const envs = readFileSync(join(fakeDir, 'env-ganchos-sitio.txt'), 'utf8'), wsrc = readFileSync(join(__dirname, '..', '..', 'src', 'workshop', 'workshop.service.ts'), 'utf8'), rsrc = readFileSync(join(__dirname, '..', '..', 'src', 'workshop', 'reviewer.ts'), 'utf8');
+    must(a.run.stop === 'verificado' && /"TALLER_HOOK_LOG":"[^"]*taller-ganchos-[0-9a-f]{16}\.log"/.test(envs) && /args\.push\(\.\.\.hookArgs\(this\.cfg\.tallerHooks\)\)/.test(wsrc) && /\.\.\.\(r\.extraArgs \?\? \[\]\)/.test(rsrc) && (wsrc.match(/this\.readerExtras\(/g) ?? []).length === 2, 'cada pasada, el revisor y la auditoría corren con los ganchos');
+    must((await P.db.query<any>('SELECT hooks FROM job_passes WHERE slug = $1', ['ganchos-sitio']))[0].hooks === '', 'sin bloqueos ni avisos, la columna queda vacía');
+    rmSync(proj, { recursive: true, force: true }); rmSync(libs, { recursive: true, force: true });
+    return 'claves, rutas fuera del proyecto, descargas (también escondidas), subir, publicar, instalar global y administrador se bloquean con un mensaje que dice qué hacer; tras editar se comprueba la sintaxis; en la imagen los ganchos son administrados';
   });
 
   await check('Taller: el ciclo se detiene por límites en código (sin progreso, máximo de pasadas, bloqueo) y nunca afirma que pasó', async () => {

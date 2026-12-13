@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Gancho del taller ANTES de cada herramienta (PreToolUse de Claude Code). Lee el JSON del evento por la entrada y, si
+// hay que bloquear, sale con código 2 y el motivo por la salida de error: eso es lo que ve el modelo, así que cada
+// mensaje dice qué corregir. No es una barrera de seguridad completa (un programa puede abrir la red por su cuenta):
+// es una regla que enseña. El aislamiento de verdad es el usuario `taller` y el entorno sin claves.
+import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const TAG = '[taller]';
+/** Anota lo que pasó en el archivo de la pasada (solo una cuenta para el registro del servidor). */
+export function note(k, tool, why) { const f = process.env.TALLER_HOOK_LOG; if (!f) return; try { appendFileSync(f, JSON.stringify({ k, tool, why: String(why).slice(0, 200) }) + '\n'); } catch { /* sin registro no pasa nada */ } }
+const SECRETS = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /ghp_[A-Za-z0-9]{30,}/, /github_pat_[A-Za-z0-9_]{40,}/, /gh[ousr]_[A-Za-z0-9]{30,}/, /sk-ant-[A-Za-z0-9_-]{20,}/, /sk-[A-Za-z0-9]{32,}/,
+  /AKIA[0-9A-Z]{16}/, /xox[baprs]-[A-Za-z0-9-]{10,}/, /AIza[0-9A-Za-z_-]{35}/, /EAA[A-Za-z0-9]{60,}/, /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/];
+const NET = ['curl', 'wget', 'nc', 'ncat', 'netcat', 'telnet', 'ssh', 'scp', 'sftp', 'ftp', 'rsync'];
+// Ruta real aunque el archivo todavía no exista: se resuelve la carpeta más cercana que sí existe (así un enlace no sirve de atajo).
+const real = (p) => { let cur = resolve(p), rest = ''; for (let i = 0; i < 64; i++) { try { return rest ? join(realpathSync(cur), rest) : realpathSync(cur); } catch { const up = dirname(cur); if (up === cur) break; rest = rest ? join(basename(cur), rest) : basename(cur); cur = up; } } return resolve(p); };
+const inside = (root, p) => p === root || p.startsWith(root + sep);
+
+/** Decide sobre una llamada. Devuelve el motivo del bloqueo o '' si puede correr. `libs` = carpeta de librerías que el taller puede leer. */
+export function judge(ev, libs = '') {
+  const tool = String(ev?.tool_name ?? ''), input = ev?.tool_input ?? {}, cwd = real(String(ev?.cwd || process.cwd()));
+  const text = JSON.stringify(input);
+  if (SECRETS.some((re) => re.test(text))) return 'Lo que ibas a enviar contiene algo con forma de clave o token. No se escribe ni se ejecuta. Si el proyecto necesita una clave, déjala como variable de entorno con un valor de ejemplo vacío en .env.example y dilo en el informe.';
+  // Rutas: nada fuera de la carpeta del proyecto (salvo leer las librerías del taller).
+  const paths = [input.file_path, input.path, input.notebook_path].filter((p) => typeof p === 'string' && p);
+  for (const raw of paths) {
+    const p = real(isAbsolute(raw) ? raw : resolve(cwd, raw));
+    const reading = tool === 'Read' || tool === 'Glob' || tool === 'Grep';
+    if (inside(cwd, p) || (reading && libs && inside(real(libs), p))) {
+      if (!reading && /(^|\/)\.claude(\/|$)/.test(p.slice(cwd.length))) return 'La carpeta .claude del proyecto no se modifica: los ajustes de Claude Code los pone el servidor.';
+      continue;
+    }
+    return `La ruta ${raw} está fuera de la carpeta del proyecto. Trabaja solo dentro de ${cwd}; ${reading ? 'lo único que puedes leer fuera son las librerías del taller' : 'no escribas fuera'}.`;
+  }
+  if (tool === 'Bash') {
+    const cmd = String(input.command ?? ''), words = cmd.split(/[\s;|&()`'"<>$={}]+/).filter(Boolean).map((w) => w.split('/').pop());
+    const net = words.find((w) => NET.includes(w));
+    if (net) return `No se permite «${net}» en el taller: Bash no descarga ni se conecta a otros equipos. Para leer una página usa WebFetch; para dependencias usa npm install dentro del proyecto.`;
+    if (/\bgit\b[^;|&]*\b(push|remote\s+(add|set-url))\b/.test(cmd)) return 'El taller no sube nada a GitHub: la publicación la hace Javier desde el panel. Deja los cambios en la carpeta y dilo en el informe.';
+    if (/\bnpm\b[^;|&]*\bpublish\b/.test(cmd)) return 'No se publican paquetes desde el taller.';
+    if (/\b(npm|pnpm|yarn)\b[^;|&]*(\s-g\b|\s--global\b|\bglobal\s+add\b)/.test(cmd) || /\bpip3?\b[^;|&]*\binstall\b[^;|&]*\s--user\b/.test(cmd)) return 'No se instala nada global: instala las dependencias dentro del proyecto (npm install sin -g).';
+    if (/(^|[\s;|&(])(sudo|su|doas)(\s|$)/.test(cmd)) return 'No hay permisos de administrador en el taller. Resuélvelo dentro del proyecto o dilo en el informe.';
+    if (/\/proc\/\d+\/environ|\/proc\/self\/environ|\/etc\/claude-code|\/app\/data\b|\/app\/\.env|(^|[\s"'=])~?\/?\.claude\/settings/.test(cmd)) return 'Ese comando toca archivos del servidor que no son del proyecto. Trabaja solo dentro de la carpeta del proyecto.';
+  }
+  return '';
+}
+
+const main = () => {
+  let ev; try { ev = JSON.parse(readFileSync(0, 'utf8')); } catch { process.exit(0); } // sin evento legible no se bloquea nada (lo cubren las comprobaciones del final)
+  const here = dirname(fileURLToPath(import.meta.url)), why = judge(ev, process.env.TALLER_LIBS || resolve(here, '..', '..', 'public', 'vendor'));
+  if (!why) process.exit(0);
+  note('bloqueo', ev.tool_name, why);
+  process.stderr.write(`${TAG} NO se ejecutó (${ev.tool_name}). ${why}\n`); process.exit(2);
+};
+if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) main();

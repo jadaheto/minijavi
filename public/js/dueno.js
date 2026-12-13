@@ -1046,17 +1046,18 @@ async function loadProjects() {
       el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, audit, hist, pub, links,
       p.qr ? el('img', { src: p.qr, alt: `Código QR de ${p.name}`, width: 160, height: 160 }) : null, files);
   }));
-  const { jobs, passes = [], promptDays = 0 } = await json('jobs');
+  const { jobs, passes = [], promptDays = 0, hooks = '' } = await json('jobs');
   const row = (cells, tag) => el('tr', {}, ...cells.map((c) => el(tag, c instanceof Node ? {} : { textContent: c }, ...(c instanceof Node ? [c] : []))));
   const dur = (s) => (s < 90 ? `${s} s` : `${min(s)} min`), kilo = (t) => (t >= 1000 ? `${(t / 1000).toFixed(t >= 10000 ? 0 : 1)} mil` : String(t));
-  const PATRON = { agente_unico: 'Agente único' };
+  const PATRON = { agente_unico: 'Agente único', revisor: 'Revisor', auditor: 'Auditor' };
+  const hooksOf = (p) => { try { const h = JSON.parse(p.hooks || '{}'); const t = [h.blocked ? `${h.blocked} ${h.blocked === 1 ? 'bloqueo' : 'bloqueos'}` : '', h.fixed ? `${h.fixed} ${h.fixed === 1 ? 'aviso' : 'avisos'}` : ''].filter(Boolean).join(' · '); if (!t) return '—'; const s = el('span', { textContent: t }); s.title = (h.items || []).map((i) => `${i.k} (${i.tool}): ${i.why}`).join('\n'); return s; } catch { return '—'; } };
   // Registro de ejecuciones: una fila por pasada, con lo necesario para repetir una falla.
   const toolsOf = (p) => { try { return Object.entries(JSON.parse(p.tools || '{}')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(', '); } catch { return ''; } };
   const promptBtn = (p) => { const b = el('button', { className: 'small', type: 'button', textContent: 'Ver' }); b.onclick = async () => { b.disabled = true; try { const r = await json(`jobs/pasada/${p.id}`); const pre = el('pre', { className: 'prompt', textContent: r.prompt || 'Ya se borró.' }); b.replaceWith(pre); } catch { b.textContent = 'No se pudo'; } }; return b; };
-  $('passes-table').replaceChildren(row(['Fecha', 'Proyecto', 'Patrón', 'Modelo', 'Duración', 'Pasos', 'Turnos', 'Tokens (entrada / salida / caché)', 'USD equiv.', 'Resultado', 'Herramientas', 'Prompt'], 'th'), ...(passes.length ? passes.map((p) => row([
+  $('passes-table').replaceChildren(row(['Fecha', 'Proyecto', 'Patrón', 'Modelo', 'Duración', 'Pasos', 'Turnos', 'Tokens (entrada / salida / caché)', 'USD equiv.', 'Resultado', 'Herramientas', 'Ganchos', 'Prompt'], 'th'), ...(passes.length ? passes.map((p) => row([
     fecha(p.at), `${p.slug}${Number(p.pass) > 1 ? ` (pasada ${p.pass})` : ''}`, PATRON[p.pattern] || p.pattern, p.model + (Number(p.backup) ? ' (respaldo)' : ''), dur(Number(p.seconds)), n(p.steps), n(p.turns),
-    `${kilo(Number(p.tokens_in))} / ${kilo(Number(p.tokens_out))} / ${kilo(Number(p.tokens_cache))}`, Number(p.usd).toFixed(2), Number(p.ok) ? 'Terminó' : `No terminó (${p.result})`, toolsOf(p) || '—', Number(p.has_prompt) ? promptBtn(p) : '—'], 'td')) : [row(['Aún no hay ejecuciones registradas (se guardan desde esta versión).'], 'td')]));
-  $('passes-note').textContent = promptDays ? `El prompt de cada pasada se guarda ${promptDays} días.` : 'El prompt de cada pasada no se guarda (TALLER_PROMPT_DIAS=0).';
+    `${kilo(Number(p.tokens_in))} / ${kilo(Number(p.tokens_out))} / ${kilo(Number(p.tokens_cache))}`, Number(p.usd).toFixed(2), Number(p.ok) ? 'Terminó' : `No terminó (${p.result})`, toolsOf(p) || '—', hooksOf(p), Number(p.has_prompt) ? promptBtn(p) : '—'], 'td')) : [row(['Aún no hay ejecuciones registradas (se guardan desde esta versión).'], 'td')]));
+  $('passes-note').textContent = `${promptDays ? `El prompt de cada pasada se guarda ${promptDays} días.` : 'El prompt de cada pasada no se guarda (TALLER_PROMPT_DIAS=0).'} Ganchos del taller: ${hooks || 'sin dato'}.`;
   $('jobs-table').replaceChildren(row(['Fecha', 'Proyecto', 'Modelo', 'Duración', 'Pasos', 'USD equiv.', 'Resultado', 'Revisión'], 'th'), ...(jobs.length ? jobs.map((j) => row([
     fecha(j.at), j.slug + (Number(j.repair) ? ' (corrección)' : ''), j.model, j.seconds < 90 ? `${j.seconds} s` : `${min(j.seconds)} min`, n(j.turns), Number(j.usd).toFixed(2),
     Number(j.ok) ? 'Terminó' : 'No terminó', j.issues === null ? 'Sin sitio' : Number(j.issues) ? `${j.issues} fallos` : 'Sin fallos'], 'td')) : [row(['Aún no hay encargos registrados (se guardan desde esta versión).'], 'td')]));

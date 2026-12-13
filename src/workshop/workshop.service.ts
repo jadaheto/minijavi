@@ -16,6 +16,7 @@ import { SiteCheck } from './site-check';
 import { runReview } from './reviewer';
 import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
+import { hookArgs, hookMode, HOOKS_DIR, openHookLog, readHookLog } from './hooks';
 import { blockedReason, detectGates, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
 
 export interface Project {
@@ -159,7 +160,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     for (const r of await this.db.query<{ data: string }>('SELECT data FROM projects ORDER BY updated_at')) try { this.projects.push(JSON.parse(r.data)); } catch { /* registro dañado */ }
     for (const p of this.projects) if (p.status === 'trabajando') { p.status = 'error'; p.lastSummary = 'El servidor se reinició mientras trabajaba; el encargo quedó a medias y no se reanudó solo.'; p.unseen = true; this.save(p); }
     void this.purgePrompts(); setInterval(() => void this.purgePrompts(), 12 * 3600_000).unref();
-    this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}`);
+    this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}; ganchos ${hookMode(this.cfg.tallerHooks)}`);
   }
 
   /**
@@ -213,8 +214,19 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     void this.db.query('INSERT INTO projects (slug, name, status, updated_at, data) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (slug) DO UPDATE SET name = excluded.name, status = excluded.status, updated_at = excluded.updated_at, data = excluded.data',
       [p.slug, p.name, p.status, p.updatedAt, JSON.stringify(p)]).catch((e) => this.log.error(`No se pudo guardar el proyecto ${p.slug}: ${(e as Error).message}`));
   }
+  /** Lo que llevan los lectores (revisor, auditoría): los mismos ganchos y su fila en el registro de ejecuciones. */
+  private readerExtras(slug: string, runAt: string, pass: number, pattern: 'revisor' | 'auditor', backupModel: string) {
+    return { extraArgs: hookArgs(this.cfg.tallerHooks), log: (x: { seconds: number; turns: number; usage: unknown; usd: number; ok: boolean; result: string; prompt: string }) => {
+      const tk = passTokens({ usage: x.usage });
+      void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
+        [this.cfg.businessId, slug, runAt, pass, new Date(Date.now() - x.seconds * 1000).toISOString(), pattern, backupModel || this.model(this.cfg.tallerReviewModel).label, backupModel ? 1 : 0, x.seconds, 0, x.turns, tk.in, tk.out, tk.cache, backupModel ? 0 : x.usd, x.ok ? 1 : 0, x.result.slice(0, 60), '{}', 0, this.cfg.tallerPromptDays ? x.prompt.slice(0, 60_000) : '', ''])
+        .catch((e) => this.log.error(`No se pudo guardar el registro del ${pattern}: ${(e as Error).message}`));
+    } };
+  }
+  /** Cómo están puestos los ganchos (para el panel y el registro del arranque). */
+  get hooks() { return { mode: hookMode(this.cfg.tallerHooks), dir: HOOKS_DIR }; }
   /** Registro de ejecuciones (una fila por pasada), sin el prompt: para el panel. */
-  passes(limit = 100) { return this.db.query('SELECT id, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, CASE WHEN prompt = \'\' THEN 0 ELSE 1 END AS has_prompt FROM job_passes WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(500, Math.max(1, limit))]); }
+  passes(limit = 100) { return this.db.query('SELECT id, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, hooks, CASE WHEN prompt = \'\' THEN 0 ELSE 1 END AS has_prompt FROM job_passes WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(500, Math.max(1, limit))]); }
   /** El prompt exacto de una pasada (para repetir una falla). Vacío si ya se borró. */
   async passPrompt(id: number) { const r = (await this.db.query<{ prompt: string; slug: string; at: string }>('SELECT prompt, slug, at FROM job_passes WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0]; return r ?? null; }
   /** Los prompts guardados se vacían pasado el plazo (la fila con sus cifras se conserva). */
@@ -341,6 +353,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       // Con el respaldo no hay busqueda web: es una herramienta del servidor de Anthropic.
       '--allowedTools', `Bash,Read,Edit,Write,Glob,Grep,WebFetch,${run.backup ? '' : 'WebSearch,'}TodoWrite,Agent,Task`, '--max-turns', String(this.cfg.tallerMaxTurns),
       '--append-system-prompt', RULES(project.slug, run.formUrl) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
+    args.push(...hookArgs(this.cfg.tallerHooks));
     if (project.sessionId) args.push('--resume', project.sessionId);
     if (model.id && !run.backup) args.push('--model', model.id);
     // Entorno minimo: nada de las claves del avatar llega a Claude Code ni a los comandos que ejecute.
@@ -350,6 +363,10 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       ...(run.backup && this.backup ? this.backup.env(run.backup.token) : { CLAUDE_CODE_OAUTH_TOKEN: this.cfg.claudeToken }),
     };
     let cmd = this.cfg.claudeBin, argv = args;
+    // Los ganchos anotan en este archivo lo que bloquearon o avisaron (solo para el registro).
+    const hookLog = this.cfg.tallerHooks ? openHookLog() : '';
+    if (hookLog) env.TALLER_HOOK_LOG = hookLog;
+    if (this.cfg.adkVenv) env.TALLER_ADK_VENV = this.cfg.adkVenv;
     if (this.cfg.tallerUser) {
       // sudo solo permite ejecutar claude como el usuario del taller (ver Dockerfile); la carpeta del proyecto queda abierta para el.
       argv = ['-n', '-H', '-u', this.cfg.tallerUser, `--preserve-env=${Object.keys(env).join(',')}`, this.cfg.claudeBin, ...args];
@@ -401,7 +418,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const finish = (code: number | null, err?: Error) => {
       if (this.job !== job || closed) return;
       closed = true; clearTimeout(job.timer); job.proc = undefined;
-      void this.afterPass(job, { code, err, result, lastText, stderr, passT0, prompt, tools, steps: passSteps, resumed }).catch((e) => {
+      void this.afterPass(job, { code, err, result, lastText, stderr, passT0, prompt, tools, steps: passSteps, resumed, hookLog }).catch((e) => {
         this.log.error(`taller: fallo al cerrar la pasada de "${project.slug}": ${(e as Error).message}`);
         if (this.job === job) this.close(job, 'fallo', [], `El servidor falló al comprobar el resultado: ${(e as Error).message}`);
       });
@@ -412,7 +429,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   }
 
   /** Termino una pasada: se ejecutan los gates y se decide, en codigo, si hay otra pasada o por que se detiene. */
-  private async afterPass(job: Job, r: { code: number | null; err?: Error; result: any; lastText: string; stderr: string; passT0: number; prompt: string; tools: Record<string, number>; steps: number; resumed: boolean }) {
+  private async afterPass(job: Job, r: { code: number | null; err?: Error; result: any; lastText: string; stderr: string; passT0: number; prompt: string; tools: Record<string, number>; steps: number; resumed: boolean; hookLog: string }) {
     const run = job.run, project = run.project, dir = this.dir(project.slug), { result, lastText } = r;
     const seconds = Math.round((Date.now() - r.passT0) / 1000);
     // Consumo de la pasada. total_cost_usd es el equivalente a precio de API que informa Claude Code; con la suscripcion no se cobra aparte.
@@ -482,11 +499,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const site = results.find((x) => x.kind === 'sitio')?.site;
     const at = new Date().toISOString(), runAt = new Date(run.t0).toISOString();
     // Registro de la ejecucion: suficiente para repetir una falla (que se le pidio, con que herramientas, cuanto gasto y como termino).
-    { const tk = passTokens(result);
+    { const tk = passTokens(result), hk = readHookLog(r.hookLog);
+      if (hk.blocked) this.usage.add('taller_ganchos_bloqueos', hk.blocked); if (hk.fixed) this.usage.add('taller_ganchos_avisos', hk.fixed);
       this.usage.add('claude_tokens_in', tk.in); this.usage.add('claude_tokens_out', tk.out);
-      void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)',
+      void this.db.query('INSERT INTO job_passes (business, slug, run_at, pass, at, pattern, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, prompt, hooks) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
         [this.cfg.businessId, project.slug, runAt, run.pass, new Date(r.passT0).toISOString(), 'agente_unico', run.backup ? run.backup.model : run.model.label, run.backup ? 1 : 0, seconds, r.steps, turns, tk.in, tk.out, tk.cache, usd, ok ? 1 : 0,
-          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : ''])
+          (job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : String(result?.subtype ?? (r.err ? 'no_arranco' : 'sin_resultado'))).slice(0, 60), JSON.stringify(r.tools), r.resumed ? 1 : 0, this.cfg.tallerPromptDays ? r.prompt.slice(0, 60_000) : '', hk.blocked || hk.fixed ? JSON.stringify(hk) : ''])
         .catch((e) => this.log.error(`No se pudo guardar el registro de la pasada: ${(e as Error).message}`)); }
     void this.db.query('INSERT INTO jobs (slug, at, seconds, model, ok, repair, turns, usd, issues, task, summary) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
       [project.slug, new Date(r.passT0).toISOString(), seconds, run.model.label, ok ? 1 : 0, run.pass > 1 ? 1 : 0, turns, usd, site ? site.issues.length : null, (run.pass > 1 ? `(Pasada ${run.pass}, corrección tras las comprobaciones) ` : '') + run.task.slice(0, 2000), summary.slice(0, 4000)])
@@ -514,7 +532,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     let review: RunInfo['review'];
     if (this.cfg.tallerReview && ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso'].includes(stop)) {
       job.checking = true; job.activity = 'revisor independiente: leyendo el resultado'; job.spoken = 'ya terminó, y un revisor independiente está leyendo el resultado'; this.emit(true);
-      const out = await runReview(dir, run.task, results, run.formUrl, { claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
+      const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
         model: this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel).id : run.model.id, env: run.backup && this.backup ? this.backup.env(run.backup.token) : undefined, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job });
       job.checking = false;
       if (this.job !== job) return;
@@ -576,7 +594,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const job: Job = { slug: project.slug, t0, activity: 'auditoría: tres revisores leyendo el proyecto', spoken: 'tiene tres revisores leyendo el proyecto', steps: 0, model: model.id, agents: new Set(), agentsTotal: 3, code: [], run, checking: true, audit: true };
     this.job = job; this.emit(true);
     this.log.log(`taller: auditoría de "${project.slug}" con ${model.label}`);
-    void runAudit(dir, formUrl, { claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerAuditSeconds, model: model.id, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job })
+    void runAudit(dir, formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), 1, 'auditor', ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerAuditSeconds, model: model.id, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job })
       .then(({ audit, usd }) => {
         if (this.job !== job) return;
         this.job = undefined; this.emit(true);

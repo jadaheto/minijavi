@@ -94,6 +94,10 @@ export interface ReviewRunner {
   claudeBin: string; token: string; user: string; model: string; seconds: number; nice: number;
   /** Entorno del respaldo del taller: reemplaza a la credencial de la suscripcion (y el modelo lo pone ese entorno). */
   env?: Record<string, string>;
+  /** Argumentos extra (los ganchos del taller). */
+  extraArgs?: string[];
+  /** Cada ejecución de un lector, para el registro del taller. */
+  log?: (run: { seconds: number; turns: number; usage: unknown; usd: number; ok: boolean; result: string; prompt: string }) => void;
   /** Avisa de cada proceso que arranca (alive) y termina, para poder cancelarlo. Puede haber varios a la vez (auditoria). */
   track?: (proc: ChildProcess, alive: boolean) => void;
   cancelled?: () => boolean;
@@ -102,14 +106,18 @@ export interface ReviewRunner {
 /** Un Claude Code de SOLO LECTURA y con contexto fresco: sin --resume, sin guardar sesion, solo Read, Glob y Grep. */
 function runOnce(dir: string, prompt: string, r: ReviewRunner, seconds: number): Promise<{ text: string; error?: string; usd: number }> {
   return new Promise((done) => {
-    const args = ['-p', prompt, '--output-format', 'json', '--max-turns', '25', '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--no-session-persistence'];
+    const args = ['-p', prompt, '--output-format', 'json', '--max-turns', '25', '--tools', 'Read,Glob,Grep', '--allowedTools', 'Read,Glob,Grep', '--no-session-persistence', ...(r.extraArgs ?? [])];
+    const t0 = Date.now();
     if (r.model && !r.env) args.push('--model', r.model);
     const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', ...(r.env ?? { CLAUDE_CODE_OAUTH_TOKEN: r.token }) };
     let cmd = r.claudeBin, argv = args;
     if (r.user) { argv = ['-n', '-H', '-u', r.user, `--preserve-env=${Object.keys(env).join(',')}`, r.claudeBin, ...args]; cmd = 'sudo'; }
     else env.HOME = process.env.HOME;
     let out = '', err = '', settled = false, timedOut = false, proc: ChildProcess | undefined;
-    const finish = (text: string, error: string | undefined, usd = 0) => { if (settled) return; settled = true; clearTimeout(timer); if (proc) r.track?.(proc, false); done({ text, error, usd }); };
+    let parsedOut: any;
+    const finish = (text: string, error: string | undefined, usd = 0) => { if (settled) return; settled = true; clearTimeout(timer); if (proc) r.track?.(proc, false);
+      try { r.log?.({ seconds: Math.round((Date.now() - t0) / 1000), turns: Number(parsedOut?.num_turns) || 0, usage: parsedOut?.usage, usd, ok: !error, result: error ? (timedOut ? 'tiempo' : String(parsedOut?.subtype ?? 'error')) : 'success', prompt }); } catch { /* el registro no detiene al lector */ }
+      done({ text, error, usd }); };
     let timer: NodeJS.Timeout | undefined;
     try { proc = spawn(cmd, argv, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (e) { finish('', `no se pudo iniciar el revisor: ${(e as Error).message}`); return; }
@@ -123,6 +131,7 @@ function runOnce(dir: string, prompt: string, r: ReviewRunner, seconds: number):
     p.on('close', (code) => {
       if (timedOut) return finish('', `el revisor no terminó en ${seconds} s`);
       let parsed: any; try { parsed = JSON.parse(out); } catch { return finish('', err.replace(/\s+/g, ' ').trim().slice(-300) || `el revisor terminó con código ${code} y sin respuesta`); }
+      parsedOut = parsed;
       const usd = Number(parsed?.total_cost_usd) || 0, text = String(parsed?.result ?? '');
       if (code !== 0 || parsed?.is_error) return finish(text, text.slice(0, 300) || `el revisor terminó con código ${code}`, usd);
       finish(text, undefined, usd);

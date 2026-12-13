@@ -168,7 +168,7 @@ export class OwnerController {
   async removeCaseImage(@Req() req: Request, @Param('id') id: string) { this.require(req); return { ok: await this.portfolio.clearImage(Number(id)) }; }
 
   @Get('jobs')
-  async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays }; }
+  async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays, hooks: this.workshop.hooks.mode }; }
   /** El prompt exacto que recibió Claude Code en una pasada (para repetir una falla). */
   @Get('jobs/pasada/:id')
   async passPrompt(@Req() req: Request, @Param('id') id: string) { this.require(req); const r = await this.workshop.passPrompt(Number(id)); if (!r) throw new NotFoundException(); return r; }

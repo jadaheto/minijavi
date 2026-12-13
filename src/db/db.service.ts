@@ -123,7 +123,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS job_passes (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, pattern TEXT NOT NULL DEFAULT 'agente_unico',
      model TEXT NOT NULL DEFAULT '', backup INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, steps INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0,
      tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, tokens_cache INTEGER NOT NULL DEFAULT 0, usd {{REAL}} NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0,
-     result TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL DEFAULT '', resumed INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL DEFAULT '')`,
+     result TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL DEFAULT '', resumed INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL DEFAULT '', hooks TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS job_passes_run ON job_passes (slug, run_at)`,
   // Documentos de las demos "Crea tu propio asistente" (2026-11-21): la ficha del negocio y el estado. El texto completo
   // vive en Qdrant (scope demo). Se borran al vencer (expires_at); NO van en el respaldo diario (datos de terceros, 7 dias).
@@ -210,6 +210,8 @@ export class DbService implements OnModuleDestroy {
     if (pg) await this.raw(`ALTER TABLE google_created ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['google_created'])).some((c) => c.name === 'theme')) await this.raw(`ALTER TABLE google_created ADD COLUMN theme TEXT NOT NULL DEFAULT ''`);
     // Hilo de Telegram: qué herramientas se usaron en cada respuesta (nombres y argumentos; nunca sus resultados).
+    if (pg) await this.raw(`ALTER TABLE job_passes ADD COLUMN IF NOT EXISTS hooks TEXT NOT NULL DEFAULT ''`);
+    else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['job_passes'])).some((c) => c.name === 'hooks')) await this.raw(`ALTER TABLE job_passes ADD COLUMN hooks TEXT NOT NULL DEFAULT ''`);
     if (pg) await this.raw(`ALTER TABLE tg_messages ADD COLUMN IF NOT EXISTS tools TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['tg_messages'])).some((c) => c.name === 'tools')) await this.raw(`ALTER TABLE tg_messages ADD COLUMN tools TEXT NOT NULL DEFAULT ''`);
     if (pg) await this.raw(`ALTER TABLE visits ADD COLUMN IF NOT EXISTS lead_ids TEXT NOT NULL DEFAULT ''`);
