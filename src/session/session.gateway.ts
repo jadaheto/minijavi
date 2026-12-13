@@ -495,8 +495,9 @@ export class SessionGateway implements OnGatewayConnection {
     const passes = r && r.passes > 1 ? ` tras ${r.passes} pasadas` : '';
     const deniedNote = deniedText(r?.denied) ? `${deniedText(r?.denied)} Cuéntaselo a Javier en una frase, sin tecnicismos. ` : '';
     const patternNote = selectionNote(r?.pattern ? { pattern: r.pattern.key, suggested: r.pattern.suggested, forced: r.pattern.forced, by: r.pattern.by } : undefined);
+    const goalNote = r?.goal ? `Este encargo tenía una META (${r.goal.label}) y se trabajó por rondas: ${r.goal.rounds.length ? `${r.goal.text} en ${r.goal.rounds.length} ${r.goal.rounds.length === 1 ? 'ronda' : 'rondas'}` : 'no se alcanzó a medir'}. ${r.goal.met ? 'La meta SE CUMPLIÓ: dilo.' : r.goal.rounds.length ? 'La meta NO se cumplió: di cuánto faltó, que quedó el último resultado (no se devuelve a una ronda anterior) y pregúntale si lo dejas así o lo intentas de otra forma.' : ''} ` : '';
     const pipeNote = r?.pipe?.steps.length ? `Este encargo se hizo por pasos (tubería «${r.pipe.label}»): ${r.pipe.steps.map((x) => `${x.label} ${x.ok ? 'pasó su comprobación' : 'NO pasó su comprobación'}`).join(', ')}. Menciónalo en una frase. ` : '';
-    const viaBackup = deniedNote + pipeNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
+    const viaBackup = deniedNote + goalNote + pipeNote + (patternNote ? `${patternNote} Díselo a Javier en una frase. ` : '') + (r?.backup ? `OJO: ${r.backup.reason}, así que este encargo lo hizo el modelo de respaldo (${r.backup.model}), que se cobra por uso. Díselo a Javier en una frase. ` : '');
     const review = !r ? '' : viaBackup + (r.stop === 'verificado'
       ? `Comprobaciones del servidor: pasaron todas (${r.gates.map((g) => g.label).join(', ')})${passes}. Puedes decir que quedó verificado. `
       : r.stop === 'eleccion'

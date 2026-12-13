@@ -12,6 +12,7 @@ import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { PLANE_PREFIX, PlaneMcpService } from '../mcp/plane-mcp.service';
 import { MODELS, WorkshopService } from '../workshop/workshop.service';
 import { PATTERN_KEYS, PATTERNS } from '../workshop/selector';
+import { GOAL_KEYS, parseGoal } from '../workshop/goals';
 import { MusicService, MusicState } from '../music/music.service';
 import { NewsService } from '../news/news.service';
 import { ColombiaNewsService } from '../news/colombia.service';
@@ -1507,6 +1508,7 @@ export class ToolsService {
             seguir: { type: 'boolean', description: 'true SOLO para continuar un encargo que quedó esperando a Javier, cuando él diga que sí: uno que se detuvo por el límite de pasos (retoma donde quedó) o uno que dejó un PLAN de cambios por aprobar (lo aplica). En ese caso basta el proyecto; en encargo escribe «seguir».' },
             variantes: { type: 'integer', minimum: 2, maximum: 4, description: 'SOLO si Javier pide VARIAS VERSIONES completas del mismo encargo para comparar y elegir ("hazme tres versiones"): cuántas. Va con patron: "paralelo". Cada versión gasta como un encargo entero; no lo uses si no lo pidió.' },
             elegir: { type: 'integer', minimum: 1, maximum: 4, description: 'SOLO cuando el taller dejó variantes esperando y Javier dice cuál quiere ("me quedo con la dos"): el número. Esa variante pasa a ser el proyecto y las demás se borran. Basta el proyecto; en encargo escribe «elegir».' },
+            meta: { type: 'string', enum: GOAL_KEYS, description: 'SOLO si Javier pide seguir mejorando HASTA cumplir algo comprobable. "revisor" = hasta que el revisor independiente lo apruebe. El taller trabaja por rondas (máximo 3) y mide la meta tras cada una. Cada ronda gasta como una pasada más; no lo uses si no lo pidió.' },
             patron: { type: 'string', enum: PATTERN_KEYS, description: `SOLO si Javier pide expresamente una forma de trabajo para este encargo (${PATTERN_KEYS.map((k) => PATTERNS[k].label.toLowerCase()).join(', ')}). Si no la nombra, omítelo: la elige el sistema, que empieza siempre por la más simple.` },
             modelo: { type: 'string', enum: [...MODELS.map((m) => m.key), 'auto'], description: `Modelo de Claude Code que eligió Javier: ${MODELS.map((m) => `${m.key} = ${m.label}`).join(', ')}. "auto" = que el sistema elija según el encargo (si Javier dice "elige tú" o "el que convenga"). Omítelo para usar el de por defecto (${workshop.defaultModel.label}).` },
           },
@@ -1524,7 +1526,7 @@ export class ToolsService {
               'Solo si Javier dijo que lo hagas directo, sin opciones, o si el encargo no tiene nada visual (un script, un cálculo), repite programar con directo: true.';
           // "auto": la capa de decisiones juzga el encargo y el codigo lo traduce a un modelo; si no decide, va el de por defecto.
           // (desde la etapa B la pregunta va en segundo plano, junto con el selector de patrón: esta llamada no espera.)
-          return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { pattern: args.variantes ? 'paralelo' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined });
+          return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { pattern: args.variantes ? 'paralelo' : args.meta ? 'evaluador' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined, goal: parseGoal(args.meta) });
         },
       },
       auditar_proyecto: {

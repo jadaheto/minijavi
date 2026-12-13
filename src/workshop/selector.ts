@@ -11,7 +11,7 @@ export const PATTERNS = {
   tuberia: { label: 'Tubería', ready: true, stage: 'C', why: 'necesita un paso previo antes de construir: investigar, o revisar el proyecto y proponer un plan' },
   paralelo: { label: 'Paralelo', ready: true, stage: 'D', why: 'pide varias versiones completas del mismo encargo para comparar y elegir una' },
   orquestador: { label: 'Orquestador', ready: true, stage: 'D', why: 'hay que averiguar varias cosas independientes (varios temas o muchos archivos) antes de hacer el trabajo' },
-  evaluador: { label: 'Evaluador-optimizador', ready: false, stage: 'E', why: 'hay un criterio medible contra el que vale la pena iterar' },
+  evaluador: { label: 'Evaluador-optimizador', ready: true, stage: 'E', why: 'pide mejorar el resultado hasta cumplir una meta que se puede comprobar' },
 } as const;
 export type Pattern = keyof typeof PATTERNS;
 export const PATTERN_KEYS = Object.keys(PATTERNS) as Pattern[];
@@ -101,7 +101,7 @@ export const PATTERN_QUESTIONS = {
       tuberia: 'Hace falta un paso previo antes de construir: INVESTIGAR en internet (solo si el encargo pide expresamente averiguar algo fuera del proyecto), o REVISAR A FONDO un proyecto que ya existe y proponer un plan antes de un cambio grande (rediseñarlo, reorganizarlo, migrarlo, corregir varios problemas a la vez)',
       paralelo: 'El encargo pide expresamente VARIAS VERSIONES completas de lo mismo para comparar y elegir una ("hazme tres versiones")',
       orquestador: 'Antes de hacer el trabajo hay que AVERIGUAR varias cosas independientes entre sí (varios temas, varios competidores, muchos archivos que leer), que varias personas podrían investigar a la vez',
-      evaluador: 'Existe un criterio medible y se pide iterar hasta cumplirlo: mejorar un texto contra una rúbrica, optimizar hasta pasar una medida',
+      evaluador: 'El encargo pide expresamente seguir mejorando HASTA cumplir una meta comprobable ("hasta que el revisor lo apruebe", "hasta que no queden problemas de…", "que pese menos de…")',
     } },
   tuberia: { type: 'choice', ask: 'Si este encargo necesitara un paso previo antes de construir, ¿cuál sería?', fallback: 'investigar',
     options: {

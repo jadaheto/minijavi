@@ -1,5 +1,6 @@
 import { emitNotice } from '../notices/bus';
 import { designRules } from './design-check';
+import { DEFAULT_GOAL, Goal, goalNote, GoalRound, GOALS, Measure, nextRound, reviewMeasure, roundPrompt, roundsText } from './goals';
 import { BRANCH_PARALLEL, BRANCH_SLUG, branchNote, branchPrompt, branchSlug, copyTree } from './branches';
 import { AUDIT_FILE, auditFile, ORCHESTRA, Part, partFile, partGate, PARTS_INDEX, partsIndex, pipeByKey, Pipeline, pipelineFor, PIPELINES, PipeStep, PLAN_FILE, planChanges, readParts, setPartsMax, workerPrompt } from './pipelines';
 import { defaultSelection, fromAnswers, Pattern, PATTERN_QUESTIONS, patternKey, PATTERNS, preselect, Selection } from './selector';
@@ -58,6 +59,8 @@ export interface RunInfo {
   denied?: { tool: string; why: string; n: number }[];
   /** Tubería (etapa C): cuál fue, en qué paso quedó y cómo le fue a la compuerta de cada paso previo. */
   pipe?: { key: string; label: string; at: number; steps: { id: string; label: string; ok: boolean; why: string; seconds: number }[] };
+  /** Evaluador-optimizador (etapa E): la meta, el valor medido en cada ronda (menos es mejor) y si se cumplió. */
+  goal?: { kind: string; label: string; target: number; met: boolean; max: number; rounds: GoalRound[]; text: string };
   /** Variantes en paralelo (etapa D): cómo le fue a cada una y cuál eligió Javier. */
   branches?: BranchInfo[]; picked?: number;
   /** Pasos (herramientas) que usó el encargo y, si lo detuvo el límite, cuál era. */
@@ -77,6 +80,7 @@ interface Run {
   sel?: Selection;                              // forma de trabajo elegida (selector de patron)
   pipe?: { def: Pipeline; i: number; retried: boolean; done: { id: string; label: string; ok: boolean; why: string; seconds: number }[] }; // tuberia en curso
   basePrompt?: string;                          // el encargo tal como iria a un solo agente (lo recibe el ultimo paso de la tuberia)
+  goal?: Goal; rounds?: GoalRound[];             // evaluador-optimizador: la meta y lo medido en cada ronda
   wantBranches?: number;                        // cuantas variantes pidio Javier (paralelo)
   branches?: BranchInfo[];                      // resultado de cada variante
   kind?: 'adk';                                 // encargo de agente ADK: conserva los subagentes y tiene su propio limite de pasos
@@ -90,6 +94,7 @@ interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
   model: string; agents: Set<string>; agentsTotal: number; code: string[]; run: Run; checking?: boolean; wrote?: boolean; audit?: boolean; gates?: { label: string; ok: boolean }[];
   reviewing?: boolean;         // el revisor independiente esta leyendo el resultado
+  evaluating?: boolean;        // se esta midiendo la meta del evaluador-optimizador
   passSteps?: number;          // herramientas pedidas en la pasada en curso (para el contador de la franja)
   overSteps?: boolean;         // siguio pidiendo herramientas tras el limite de pasos: el servidor corto la pasada
   branches?: { total: number; done: number }; // variantes en paralelo: cuantas van listas
@@ -136,7 +141,7 @@ export interface WorkStage { id: string; label: string; state: 'hecho' | 'ahora'
  * nuevo (tubería, paralelo, evaluador) pueda mandar sus propios pasos sin tocar la página.
  * `at` = el paso en curso; `end` = cómo cerró (todo hecho, o en qué paso quedó y por qué).
  */
-export function workStages(o: { selector?: boolean; review?: boolean; audit?: boolean; pass?: number; at?: string; end?: { stop: StopReason; at?: string }; pipe?: { id: string; label: string; final?: boolean }[]; fix?: boolean; branches?: { total: number; done: number } }): WorkStage[] {
+export function workStages(o: { selector?: boolean; review?: boolean; audit?: boolean; pass?: number; at?: string; end?: { stop: StopReason; at?: string }; pipe?: { id: string; label: string; final?: boolean }[]; fix?: boolean; branches?: { total: number; done: number }; goal?: { round: number; max: number; own: boolean } }): WorkStage[] {
   if (o.branches) { // variantes en paralelo: se hacen todas, el servidor las comprueba y Javier elige
     const l: [string, string][] = [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ['variantes', `Variantes · ${o.branches.done} de ${o.branches.total}`], ['eleccion', 'Tu elección']];
     const at = o.end ? (o.end.stop === 'eleccion' ? 'eleccion' : 'variantes') : o.at === 'elegir' ? 'elegir' : 'variantes', k0 = Math.max(0, l.findIndex(([id]) => id === at));
@@ -144,18 +149,18 @@ export function workStages(o: { selector?: boolean; review?: boolean; audit?: bo
   }
   // Con tubería, sus pasos reemplazan a «Planear» y «Programar» (el último paso conserva el id `programar`).
   const work: [string, string][] = o.pipe ? o.pipe.map((s) => [s.id, s.final && o.fix ? `Corregir · pasada ${o.pass}` : s.label] as [string, string])
-    : [['planear', 'Planear'], ['programar', (o.pass ?? 1) > 1 ? `Corregir · pasada ${o.pass}` : 'Programar']];
+    : [['planear', 'Planear'], ['programar', o.goal && o.goal.round > 1 ? `Mejorar · ronda ${o.goal.round}` : (o.pass ?? 1) > 1 ? `Corregir · pasada ${o.pass}` : 'Programar']];
   const list: [string, string][] = o.audit ? [['auditar', 'Auditar'], ['listo', 'Listo']]
-    : [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ...work, ['comprobar', 'Comprobar'], ...(o.review ? [['revisor', 'Revisor']] as [string, string][] : []), ['listo', 'Listo']];
+    : [...(o.selector ? [['elegir', 'Elegir forma']] as [string, string][] : []), ...work, ['comprobar', 'Comprobar'], ...(o.goal ? [['evaluar', `Evaluar · ronda ${o.goal.round} de ${o.goal.max}`]] as [string, string][] : []), ...(o.review && !o.goal?.own ? [['revisor', 'Revisor']] as [string, string][] : []), ['listo', 'Listo']];
   if (o.end && (o.end.stop === 'verificado' || o.end.stop === 'sin_comprobar')) return list.map(([id, label]) => ({ id, label, state: 'hecho' }));
-  const cur = o.end ? (o.end.at ?? (o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'cancelado' || o.end.stop === 'tiempo' || o.end.stop === 'fallo' || o.end.stop === 'compuerta' || o.end.stop === 'aprobacion' ? 'programar' : 'comprobar')) : o.at ?? list[0][0];
+  const cur = o.end ? (o.end.at ?? (o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'cancelado' || o.end.stop === 'tiempo' || o.end.stop === 'fallo' || o.end.stop === 'compuerta' || o.end.stop === 'aprobacion' ? 'programar' : o.end.stop === 'rondas' || o.end.stop === 'sin_mejora' ? 'evaluar' : 'comprobar')) : o.at ?? list[0][0];
   const i = Math.max(0, list.findIndex(([id]) => id === cur));
   const mark: WorkStage['state'] = !o.end ? 'ahora' : o.end.stop === 'pasos' || o.end.stop === 'bloqueado' || o.end.stop === 'aprobacion' ? 'espera' : 'mal';
   return list.map(([id, label], k) => ({ id, label, state: k < i ? 'hecho' : k === i ? mark : 'pendiente' }));
 }
 /** En qué paso de la lista va un encargo en curso. */
-export function stageAt(j: { choosing?: boolean; audit?: boolean; reviewing?: boolean; checking?: boolean; wrote?: boolean; pass: number }): string {
-  return j.audit ? 'auditar' : j.choosing ? 'elegir' : j.reviewing ? 'revisor' : j.checking ? 'comprobar' : j.wrote || j.pass > 1 ? 'programar' : 'planear';
+export function stageAt(j: { choosing?: boolean; audit?: boolean; reviewing?: boolean; evaluating?: boolean; checking?: boolean; wrote?: boolean; pass: number }): string {
+  return j.audit ? 'auditar' : j.choosing ? 'elegir' : j.evaluating ? 'evaluar' : j.reviewing ? 'revisor' : j.checking ? 'comprobar' : j.wrote || j.pass > 1 ? 'programar' : 'planear';
 }
 /** El momento del encargo: revisar mientras corre una comprobación o el revisor; corregir desde la segunda pasada; planear hasta que escribe el primer archivo. */
 export function workPhase(j: { audit?: boolean; choosing?: boolean; checking?: boolean; wrote?: boolean; pass: number }): WorkPhase {
@@ -318,7 +323,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       pass: j.run.pass, passes: j.run.maxPasses, checking: !!j.checking, ...(j.run.sel ? { pattern: PATTERNS[j.run.sel.pattern].label } : {}), ...(j.run.stepLimit ? { stepLimit: j.run.stepLimit } : {}),
       phase: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.phase : workPhase({ audit: j.audit, choosing: j.choosing, checking: j.checking, wrote: j.wrote, pass: j.run.pass - (j.run.pipe?.done.length ?? 0) - (j.run.pipe?.retried ? 1 : 0) }), gates: j.gates,
       ...(j.run.stepLimit && !j.branches ? { passSteps: Math.min(j.passSteps ?? 0, j.run.stepLimit) } : {}), ...(j.branches ? { branches: j.branches, phase: 'variantes' as WorkPhase } : {}),
-      stages: workStages({ selector: this.selectorOn(j.run), review: this.reviewOn(j.run), audit: j.audit, branches: j.branches, ...this.pipeView(j.run), at: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.id : j.run.pipe && stageAt({ ...j, pass: j.run.pass }) === 'planear' ? 'programar' : stageAt({ ...j, pass: j.run.pass }) }),
+      stages: workStages({ selector: this.selectorOn(j.run), review: this.reviewOn(j.run), audit: j.audit, branches: j.branches, ...this.goalView(j.run), ...this.pipeView(j.run), at: this.preStep(j.run) && !j.choosing ? this.preStep(j.run)!.id : j.run.pipe && stageAt({ ...j, pass: j.run.pass }) === 'planear' ? 'programar' : stageAt({ ...j, pass: j.run.pass }) }),
     };
   }
   /** Avisa el progreso como mucho una vez por segundo. */
@@ -422,7 +427,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number; goal?: Goal } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -461,7 +466,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches, goal: opts.goal };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
@@ -719,20 +724,68 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       }
     }
     stop ??= 'fallo';
-    // Revisor independiente: solo si Claude Code termino su trabajo. Informa; no cambia por que se detuvo el ciclo.
+    // EVALUADOR-OPTIMIZADOR: el trabajo pasó las comprobaciones; ahora se mide la META. Si no se cumple y quedan rondas, la
+    // medida literal vuelve como encargo de la ronda siguiente (misma conversación). Se detiene al cumplirla, al tope de
+    // rondas o si una ronda no mejoró.
     let review: RunInfo['review'];
-    if (this.cfg.tallerReview && ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso'].includes(stop)) {
-      job.checking = true; job.reviewing = true; job.activity = 'revisor independiente: leyendo el resultado'; job.spoken = 'ya terminó, y un revisor independiente está leyendo el resultado'; this.emit(true);
-      const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
-        model: this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel).id : run.model.id, env: run.backup && this.backup ? this.backup.env(run.backup.token) : undefined, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job });
-      job.checking = false;
+    if (run.goal && (stop === 'verificado' || stop === 'sin_comprobar')) {
+      job.evaluating = true; job.checking = true; job.activity = `evaluando la meta (ronda ${(run.rounds?.length ?? 0) + 1} de ${this.cfg.tallerRounds})`; job.spoken = 'pasó las comprobaciones y ahora se está midiendo la meta'; this.emit(true);
+      const ev = await this.evaluate(job, results);
+      job.evaluating = false; job.checking = false;
       if (this.job !== job) return;
-      const reviewUsd = run.backup ? 0 : out.ok ? out.review.usd : out.usd;
-      this.usage.add('claude_usd', reviewUsd); run.usd += reviewUsd;
-      if (!job.cancelled) review = out.ok ? { verdict: out.review.verdict, checks: out.review.checks, summary: out.review.summary, seconds: out.review.seconds, attempts: out.review.attempts } : { error: out.error.slice(0, 300), seconds: out.seconds, attempts: out.attempts };
-      if (review?.error) this.log.warn(`taller: no hubo revisión de "${project.slug}": ${review.error}`);
+      review = ev.review;
+      if (job.cancelled) stop = 'cancelado';
+      else if (!ev.m) { summary = `${summary}\n(La meta no se pudo medir: ${ev.why}. El trabajo quedó como estaba tras pasar las comprobaciones.)`; }
+      else {
+        const rounds = (run.rounds ??= []); rounds.push({ n: rounds.length + 1, value: ev.m.value, ok: ev.m.ok });
+        const next = nextRound(rounds, this.cfg.tallerRounds);
+        this.log.log(`taller: "${project.slug}": meta «${run.goal.kind}», ronda ${rounds.length}: ${ev.m.value} ${GOALS[run.goal.kind].unit(ev.m.value)} → ${next}`);
+        if (next === 'cumplida') stop = 'verificado';
+        else if (next === 'seguir' && run.deadline - Date.now() > 60_000) {
+          // Cada ronda tiene su propio cupo de pasadas de corrección.
+          run.maxPasses = run.pass + (this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1); run.stale = 0; run.weak = undefined; run.hash = undefined;
+          job.activity = `ronda ${rounds.length + 1}: mejorando contra la meta`; job.spoken = `no cumplió la meta todavía y va por la ronda ${rounds.length + 1}`;
+          project.lastSummary = summary.slice(0, 4000); this.save(project);
+          const err = this.pass(job, roundPrompt(run.goal, ev.m, rounds.length + 1, this.cfg.tallerRounds));
+          if (!err) { this.emit(true); return; }
+          stop = 'fallo'; summary = `${err} ${summary}`;
+        }
+        else stop = next === 'seguir' ? 'tiempo' : next;
+      }
+    }
+    // Revisor independiente: solo si Claude Code termino su trabajo. Informa; no cambia por que se detuvo el ciclo.
+    // (Con la meta «revisor» su opinión ya se pidió al evaluar: no se repite.)
+    if (!review && run.goal?.kind !== 'revisor' && this.cfg.tallerReview && ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso', 'rondas', 'sin_mejora'].includes(stop)) {
+      job.reviewing = true; job.activity = 'revisor independiente: leyendo el resultado'; job.spoken = 'ya terminó, y un revisor independiente está leyendo el resultado'; this.emit(true);
+      review = await this.review(job, results);
+      if (this.job !== job) return;
     }
     this.close(job, stop, results, summary, review);
+  }
+  /** El revisor independiente lee el resultado (contexto fresco, solo lectura). Devuelve su opinión, o por qué no la hubo. */
+  private async review(job: Job, results: GateResult[]): Promise<RunInfo['review']> {
+    const run = job.run, project = run.project, dir = this.dir(project.slug);
+    job.checking = true;
+    const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
+      model: this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel).id : run.model.id, env: run.backup && this.backup ? this.backup.env(run.backup.token) : undefined, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job });
+    job.checking = false;
+    if (this.job !== job) return undefined;
+    const reviewUsd = run.backup ? 0 : out.ok ? out.review.usd : out.usd;
+    this.usage.add('claude_usd', reviewUsd); run.usd += reviewUsd;
+    if (job.cancelled) return undefined;
+    const review: RunInfo['review'] = out.ok ? { verdict: out.review.verdict, checks: out.review.checks, summary: out.review.summary, seconds: out.review.seconds, attempts: out.review.attempts } : { error: out.error.slice(0, 300), seconds: out.seconds, attempts: out.attempts };
+    if (review?.error) this.log.warn(`taller: no hubo revisión de "${project.slug}": ${review.error}`);
+    return review;
+  }
+  /** Mide la meta del encargo. `m` ausente = no se pudo medir (y por qué): el encargo cierra como quedó, sin más rondas. */
+  private async evaluate(job: Job, results: GateResult[]): Promise<{ m?: Measure; why?: string; review?: RunInfo['review'] }> {
+    const goal = job.run.goal!;
+    if (goal.kind === 'revisor') {
+      const review = await this.review(job, results);
+      if (!review || review.error || !review.verdict) return { why: `el revisor no entregó una opinión válida${review?.error ? ` (${review.error.slice(0, 120)})` : ''}`, review };
+      return { m: reviewMeasure(review), review };
+    }
+    return { why: 'meta desconocida' };
   }
 
   /** Estado del respaldo, para el panel. */
@@ -1033,6 +1086,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   /** El paso PREVIO en curso (no el último): tiene su propia sesión, sus herramientas y su compuerta. */
   private preStep(run: Run): PipeStep | undefined { const s = this.pipeStepOf(run); return s && !s.final ? s : undefined; }
   /** Para la lista de pasos de la franja. */
+  /** Para la franja: en qué ronda va un encargo con meta (evaluador-optimizador). */
+  private goalView(run: Run) { return run.goal ? { goal: { round: Math.min(Math.max(1, this.cfg.tallerRounds), this.job ? (run.rounds?.length ?? 0) + 1 : Math.max(1, run.rounds?.length ?? 0)), max: this.cfg.tallerRounds, own: run.goal.kind === 'revisor' } } : {}; }
   private pipeView(run: Run) { const fix = !!run.pipe && run.pass - run.pipe.done.length - (run.pipe.retried ? 1 : 0) > 1; return { pass: run.pipe ? run.pass - run.pipe.done.length : run.pass, ...(run.pipe ? { pipe: run.pipe.def.steps.map((s) => ({ id: s.id, label: s.label, final: s.final })), fix } : {}) }; }
   /**
    * Con qué arranca el encargo: si la forma elegida es «tubería», el primer paso de la tubería (o el paso en que quedó,
@@ -1046,6 +1101,15 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (no) run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'paralelo', reason: `${run.sel.reason} ${no}: se trabaja con un solo agente.`.slice(0, 240) };
       return prompt;
     }
+    if (run.sel?.pattern === 'evaluador') {
+      // Evaluador-optimizador: solo a pedido y con una meta que el servidor pueda comprobar (sin decirla: la del revisor).
+      const no = !this.cfg.tallerRounds ? 'El evaluador-optimizador está apagado (TALLER_RONDAS=0)' : run.kind === 'adk' ? 'Un agente ADK no se hace con evaluador-optimizador'
+        : run.sel.by === 'selector' && this.cfg.tallerOnRequest.includes('evaluador') ? 'El evaluador-optimizador solo corre si Javier lo pide' : '';
+      if (no) { run.goal = undefined; run.sel = { ...run.sel, pattern: 'agente_unico', suggested: 'evaluador', reason: `${run.sel.reason} ${no}: se trabaja con un solo agente.`.slice(0, 240) }; return prompt; }
+      run.goal ??= DEFAULT_GOAL; run.rounds = [];
+      return `${prompt}\n\n${goalNote(run.goal, this.cfg.tallerRounds)}`;
+    }
+    run.goal = undefined; // una meta solo vale con el evaluador-optimizador
     if (run.sel?.pattern === 'orquestador') {
       // Orquestador de SOLO LECTURA, y solo a pedido: reparte investigación o lectura; un único agente final toca el proyecto.
       const no = !this.cfg.tallerMaxParts ? 'El orquestador está apagado (TALLER_MAX_PARTES=0)' : run.kind === 'adk' ? 'Un agente ADK no se hace con orquestador'
@@ -1085,7 +1149,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (!existsSync(join(this.dir(p.slug), PLAN_FILE))) return `NO se inició nada: el plan (${PLAN_FILE}) ya no está en el proyecto "${p.name}". Pide el encargo de nuevo.`;
       return this.start(p.name, `(Plan aprobado por Javier.) ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt, pipeKey });
     }
-    return this.start(p.name, `(Continuación autorizada por Javier: el encargo se detuvo por el límite de pasos y él dijo que sigas.) Tienes un cupo NUEVO de pasos. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta. El encargo era: ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt, pipeKey });
+    return this.start(p.name, `(Continuación autorizada por Javier: el encargo se detuvo por el límite de pasos y él dijo que sigas.) Tienes un cupo NUEVO de pasos. Retoma donde quedaste, sin rehacer lo que ya está hecho, y termina lo que falta. El encargo era: ${original}`, formUrl, false, p.model, undefined, { sel, kind, pipeAt, pipeKey, goal: p.run.goal ? { kind: p.run.goal.kind as Goal['kind'], target: p.run.goal.target } : undefined });
   }
 
   /** Patron fijo de un proyecto (panel): '' lo quita y vuelve a decidir el selector. Devuelve el que quedo, o null si no existe o no es un patron. */
@@ -1196,7 +1260,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     clearTimeout(job.timer); this.job = undefined;
     { const ok = stop === 'verificado' || stop === 'sin_comprobar';
       this.finished = { project: project.name ?? project.slug, ok, tone: stop === 'verificado' ? 'ok' : stop === 'fallo' || stop === 'tiempo' ? 'bad' : 'warn', stop, text: stop === 'aprobacion' ? 'dejó un plan de cambios y espera tu aprobación' : stop === 'eleccion' ? 'las variantes están listas: elige una' : STOP_TEXT[stop], seconds: Math.round((Date.now() - run.t0) / 1000), passes: run.pass, gates: results.map((g) => ({ label: g.label, ok: g.ok })), review: review?.verdict, denied: [...run.denied.values()].reduce((n, d) => n + d.n, 0),
-        stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, ...this.pipeView(run), branches: job.branches, end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : this.preStep(run) ? { at: this.preStep(run)!.id } : {}) } }),
+        stages: workStages({ selector: this.selectorOn(run), review: this.reviewOn(run), audit: job.audit, ...this.pipeView(run), branches: job.branches, ...this.goalView(run), end: { stop, ...(job.choosing ? { at: 'elegir' } : job.audit ? { at: 'auditar' } : this.preStep(run) ? { at: this.preStep(run)!.id } : {}) } }),
         ...(stop === 'pasos' ? { wait: true, steps: run.stepsRan ?? 0, stepLimit: run.stepLimit ?? 0 } : stop === 'aprobacion' ? { wait: true, ask: 'di «sí, aplícalo» o dime qué cambiar del plan' } : stop === 'eleccion' ? { wait: true, ask: 'di cuál variante quieres' } : {}), ...(run.sel ? { pattern: PATTERNS[run.sel.pattern].label } : {}) };
       this.emit(true); this.finished = undefined; }
     // La clave temporal del respaldo deja de valer, y el siguiente encargo vuelve a intentar con la suscripcion en sesion nueva.
@@ -1204,12 +1268,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const seconds = Math.round((Date.now() - run.t0) / 1000), site = results.find((x) => x.kind === 'sitio')?.site;
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
-    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.goal && run.rounds ? { goal: { kind: run.goal.kind, label: GOALS[run.goal.kind].label, target: run.goal.target, met: !!run.rounds.at(-1)?.ok, max: this.cfg.tallerRounds, rounds: run.rounds, text: run.rounds.length ? roundsText(run.goal, run.rounds) : '' } } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
-    void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps, pipe) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)',
+    void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps, pipe, goal, rounds, goal_met) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)',
       [this.cfg.businessId, project.slug, project.run.at, run.model.label, run.pass, stop, stop === 'verificado' ? 1 : 0, seconds, run.turns, run.usd, results.filter((g) => !g.ok).map((g) => g.id).join(','), run.task.slice(0, 2000), review?.verdict ?? '',
-        run.sel?.pattern ?? (job.audit ? 'auditor' : 'agente_unico'), run.sel?.by ?? '', run.sel?.reason ?? '', run.sel?.suggested ?? '', run.sel?.forced ? 1 : 0, run.sel?.size ?? 1, job.steps, run.pipe?.def.key ?? ''])
+        run.sel?.pattern ?? (job.audit ? 'auditor' : 'agente_unico'), run.sel?.by ?? '', run.sel?.reason ?? '', run.sel?.suggested ?? '', run.sel?.forced ? 1 : 0, run.sel?.size ?? 1, job.steps, run.pipe?.def.key ?? '', run.goal?.kind ?? '', run.rounds?.length ?? 0, run.rounds?.at(-1)?.ok ? 1 : 0])
       .catch((e) => this.log.error(`No se pudo guardar el ciclo del encargo: ${(e as Error).message}`));
     // Version del proyecto tal como quedo, con el resultado real en el mensaje (sirve para volver atras tambien si quedo mal).
     void this.git.commit(project.slug, `[${stop}] ${run.task.split('\n')[0]}`).catch(() => undefined);

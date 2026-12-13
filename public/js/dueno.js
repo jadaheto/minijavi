@@ -956,7 +956,7 @@ async function loadImages() {
   }));
 }
 
-const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', aprobacion: 'Plan listo: espera tu aprobación (no ha cambiado nada)', eleccion: 'Variantes listas: falta que elijas una (el proyecto no ha cambiado)', ramas: 'Ninguna variante pasó las comprobaciones (el proyecto no cambió)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
+const STOPS = { verificado: 'Verificado: todas las comprobaciones pasaron', sin_comprobar: 'Terminó sin nada que comprobar (no hay sitio ni pruebas)', pasos: 'Se detuvo: llegó al límite de pasos y espera tu decisión', compuerta: 'Se detuvo: un paso de la tubería no dejó lo que debía', rondas: 'Pasó las comprobaciones, pero se acabaron las rondas sin cumplir la meta', sin_mejora: 'Pasó las comprobaciones, pero la última ronda no mejoró la meta', aprobacion: 'Plan listo: espera tu aprobación (no ha cambiado nada)', eleccion: 'Variantes listas: falta que elijas una (el proyecto no ha cambiado)', ramas: 'Ninguna variante pasó las comprobaciones (el proyecto no cambió)', pasadas: 'Se detuvo: máximo de pasadas y aún hay fallos',
   sin_progreso: 'Se detuvo: la última pasada no cambió nada', tiempo: 'Se detuvo: se acabó el tiempo', bloqueado: 'Se detuvo: necesita una decisión tuya', cancelado: 'Cancelado', fallo: 'Claude Code no pudo terminar' };
 /** Resultado del ciclo del último encargo: por qué se detuvo y qué dijo cada comprobación del servidor (salida literal). */
 function runBox(p) {
@@ -975,8 +975,9 @@ function runBox(p) {
   const den = r.denied?.length ? el('details', {}, el('summary', { textContent: `El taller negó ${r.denied.reduce((n, x) => n + x.n, 0)} acciones y siguió sin ellas` }), el('pre', { textContent: r.denied.map((x) => `${x.tool}${x.n > 1 ? ` ×${x.n}` : ''}: ${x.why}`).join('\n') })) : null;
   const QUIEN = { regla: 'una regla fija', selector: 'el selector', javier: 'tú, en el encargo', proyecto: 'el patrón fijo del proyecto', defecto: 'nadie (por defecto)' };
   const pt = r.pattern, pat = !pt ? null : el('small', { textContent: `Forma de trabajo: ${PATRONES[pt.key] || pt.key}${pt.forced ? ' (forzado)' : ''} · lo eligió ${QUIEN[pt.by] || pt.by} · tamaño ${['pequeño', 'normal', 'exigente'][pt.size] || pt.size}${r.steps ? ` · ${r.steps} pasos${r.stepLimit ? ` (límite ${r.stepLimit} por pasada)` : ''}` : ''}. ${pt.reason}` });
+  const gl = r.goal, goal = !gl ? null : el('small', { textContent: `Meta: ${gl.label} · ${gl.met ? 'cumplida' : 'NO cumplida'}${gl.rounds.length ? ` · ${gl.text} (${gl.rounds.length} de ${gl.max} rondas)` : ' · no se alcanzó a medir'}.` });
   const pp = r.pipe, pipe = !pp ? null : el('small', { textContent: `Tubería «${pp.label}»: ${pp.steps.map((x) => `${x.ok ? '✓' : '✗'} ${x.label} (${x.why || 'sin detalle'}; ${x.seconds} s)`).join(' → ') || 'no terminó ningún paso previo'}.` });
-  return el('div', {}, head, pat, pipe, bkp, den, ...gates, review);
+  return el('div', {}, head, pat, goal, pipe, bkp, den, ...gates, review);
 }
 const PATRONES = {};
 

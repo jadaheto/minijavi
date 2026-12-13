@@ -16,7 +16,7 @@ subir solo cuando haga falta, dejando escrito el motivo.
 | Tubería | Pasos fijos en orden; la salida de uno es la entrada del siguiente | **Disponible** (investigar → construir · auditar → plan → aplicar) |
 | Paralelo | Varias versiones completas del mismo encargo, a la vez, para que elijas una | **Disponible, solo a pedido** (variantes) |
 | Orquestador | Hay que averiguar varias cosas independientes antes de hacer el trabajo | **Disponible, solo a pedido** (solo lectura) |
-| Evaluador-optimizador | Iterar contra un criterio medible | Etapa E |
+| Evaluador-optimizador | Seguir mejorando hasta cumplir una meta que el servidor puede comprobar | **Disponible, solo a pedido** (meta: revisor) |
 
 **Hoy se ejecutan el agente único y la tubería.** Si el selector cree que otro patrón (paralelo, orquestador, evaluador) serviría mejor, lo deja anotado como
 *recomendado* y el avatar te lo dice al terminar; no cambia de patrón por su cuenta.
@@ -206,6 +206,34 @@ citados, 4 oficiales, 89 s, 78 mil tokens.
 Las **variantes en paralelo** no se comparan contra un solo agente: por diseño cuestan N veces un encargo, y lo que dan a
 cambio es poder elegir.
 
+## Evaluador-optimizador: "…hasta que el revisor lo apruebe"
+
+Para cuando no basta con que pase las comprobaciones y quieres que el taller **siga mejorando hasta cumplir una meta**.
+Solo corre si lo pides (decir "hasta que…" cuenta): el selector lo anota como recomendado y no lo lanza.
+
+1. **Ronda de trabajo.** Claude Code hace el encargo sabiendo contra qué se le va a medir. Tiene que pasar las
+   comprobaciones de siempre (con sus pasadas de corrección): un trabajo roto no se evalúa.
+2. **Evaluar.** El servidor mide la meta.
+3. Si se cumple, cierra **verificado**. Si no, lo que faltó vuelve como encargo de la ronda siguiente, en la misma
+   conversación ("corrige exactamente esto, sin rehacer lo que estaba bien").
+4. Se detiene cuando la meta se cumple, al llegar a **3 rondas** (`TALLER_RONDAS`), o si **una ronda no mejora** la medida.
+
+| Meta | Quién mide | Cuándo se cumple | Cómo se cuenta |
+|---|---|---|---|
+| `revisor` (la que va si no dices otra) | El revisor independiente: otro Claude Code que no vio el trabajo, solo lee el resultado | Recomienda aprobar | Puntos sin aprobar (correcto, seguro, completo): 2 → 1 → 0 |
+
+- **Solo aquí el revisor bloquea.** En cualquier otro encargo sigue informando sin provocar otra pasada.
+- Si no se llega a la meta, **queda el último resultado** y se dice cuánto faltó ("3 → 2 → 1 punto sin aprobar"). No se
+  devuelve a una ronda anterior, aunque haya sido mejor.
+- Si el revisor no entrega una opinión válida, la meta no se puede medir: el encargo cierra como quedó y se dice.
+- Lo que escribe el revisor llega a la ronda siguiente **como dato**, delimitado; no cambia el encargo.
+- Cada ronda gasta como una pasada más, y con esta meta además una revisión por ronda.
+- No aplica a agentes ADK. Más metas (diseño estricto, peso del sitio) llegan en la entrega E2.
+
+Medido el 2026-12-13 con Haiku (página de un taller de bicicletas con formulario): ronda 1 → el revisor no aprobó
+(1 punto) → ronda 2 → aprobó. Verificado en 201 s, con dos revisiones (32 y 46 s). El revisor aprobó dejando
+observaciones menores escritas: aprobar no significa que no tenga nada que decir.
+
 ## Límite de pasos
 
 Un **paso** es una herramienta que Claude Code usa (leer un archivo, editarlo, ejecutar un comando). Cada encargo tiene un
@@ -370,7 +398,8 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_RAMAS_DIAS` (7) | Días que las variantes esperan tu elección antes de borrarse |
 | `TALLER_MAX_PARTES` (4) | Orquestador: tope de partes del reparto (máximo 6). `0` = sin orquestador |
 | `TALLER_MODELO_PLAN`, `TALLER_MODELO_PARTES` (vacío) | Modelo de quien reparte y de los trabajadores (fable, opus, sonnet, haiku). Vacío = el del encargo |
-| `TALLER_PATRONES_A_PEDIDO` (paralelo,orquestador) | Patrones que el selector no lanza solo: corren si los pides |
+| `TALLER_RONDAS` (3) | Evaluador-optimizador: máximo de rondas contra la meta (máximo 5). `0` = apagado |
+| `TALLER_PATRONES_A_PEDIDO` (paralelo,orquestador,evaluador) | Patrones que el selector no lanza solo: corren si los pides |
 | `TALLER_TUBERIAS_A_PEDIDO` (investigar) | Tuberías que el selector no elige solo; corren si dices "hazlo con tubería". Vacío = puede elegir cualquiera |
 | `TALLER_SELECTOR` (1) | `0` = sin selector: todo encargo va como agente único |
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |

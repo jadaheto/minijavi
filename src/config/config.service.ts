@@ -249,6 +249,8 @@ export class ConfigService {
   readonly tallerBranchDays: number;
   /** Patrones que el selector no lanza por su cuenta: solo si Javier los pide. */
   readonly tallerOnRequest: string[];
+  /** Evaluador-optimizador: máximo de rondas contra una meta (0 = apagado). */
+  readonly tallerRounds: number;
   /** Orquestador: tope de partes en que se reparte un encargo (0 = apagado) y modelos por rol (vacío = el del encargo). */
   readonly tallerMaxParts: number;
   readonly tallerPlanModel: string;
@@ -533,7 +535,8 @@ export class ConfigService {
     this.tallerMaxParts = Math.min(6, int('TALLER_MAX_PARTES', 4, 0));
     this.tallerPlanModel = (process.env.TALLER_MODELO_PLAN ?? '').trim();
     this.tallerPartsModel = (process.env.TALLER_MODELO_PARTES ?? '').trim();
-    this.tallerOnRequest = (process.env.TALLER_PATRONES_A_PEDIDO ?? 'paralelo,orquestador').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+    this.tallerRounds = Math.min(5, int('TALLER_RONDAS', 3, 0));
+    this.tallerOnRequest = (process.env.TALLER_PATRONES_A_PEDIDO ?? 'paralelo,orquestador,evaluador').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     this.tallerPipesOnRequest = (process.env.TALLER_TUBERIAS_A_PEDIDO ?? 'investigar').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
     { const raw = str('TALLER_PASOS', '8,25,60').split(',').map((x) => Math.max(0, Math.min(2000, Math.round(Number(x.trim()))))).filter((n) => Number.isFinite(n));
       this.tallerSteps = raw.length === 1 ? [raw[0], raw[0], raw[0]] : raw.length >= 3 ? raw.slice(0, 3) : [8, 25, 60]; }

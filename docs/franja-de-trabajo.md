@@ -85,3 +85,6 @@ pasa sus comprobaciones. Al cerrar, la franja queda en ámbar con «Variantes li
 
 Con el orquestador la lista es *Repartir → Partes → Integrar → Comprobar → Revisor → Listo*; durante «Partes» la línea de
 actividad dice cuántas van listas («partes: 2 de 3 listas»).
+
+Con una meta (evaluador-optimizador) aparece el paso *Evaluar · ronda 1 de 3* después de «Comprobar», y el trabajo de las
+rondas siguientes se llama *Mejorar · ronda 2*. Si no se llega a la meta, la franja cierra en ámbar con «No llegó a la meta».
