@@ -1224,7 +1224,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    */
   async metrics(days = 30) {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
-    const rows = await this.db.query<{ slug: string; at: string; seconds: number; pipe: string; passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT slug, at, seconds, pipe, passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
+    const rows = await this.db.query<{ slug: string; at: string; seconds: number; pipe: string; goal: string; rounds: number; goal_met: number; passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT slug, at, seconds, pipe, goal, rounds, goal_met, passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
     // Tokens de cada encargo: la suma de sus tandas (incluye lectores y revisor). Entrada nueva + salida; lo leído de caché va aparte.
     const tk = new Map<string, number>();
     for (const p of await this.db.query<{ slug: string; run_at: string; t: number }>('SELECT slug, run_at, SUM(tokens_in + tokens_out) AS t FROM job_passes WHERE business = $1 AND at >= $2 GROUP BY slug, run_at', [this.cfg.businessId, since])) tk.set(`${p.slug}|${p.run_at}`, Number(p.t) || 0);
@@ -1249,12 +1249,18 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       const all = tagged.filter((r) => r.pipe === def.key), done = all.filter((r) => r.stop !== 'aprobacion');
       return { pipe: def.key, label: def.label, runs: done.length, verified: done.filter((r) => Number(r.verified) === 1).length, gate: all.filter((r) => r.stop === 'compuerta').length, plans: all.length - done.length };
     }).filter((x) => x.runs || x.plans);
+    // Metas del evaluador-optimizador: cuántas se cumplieron, en cuántas rondas, y por qué pararon las que no.
+    const goals = [...new Set(tagged.map((r) => r.goal).filter(Boolean))].map((key) => {
+      const list = tagged.filter((r) => r.goal === key), measured = list.filter((r) => Number(r.rounds) > 0), met = list.filter((r) => Number(r.goal_met) === 1);
+      return { goal: key, runs: list.length, met: met.length, first: met.filter((r) => Number(r.rounds) === 1).length, avgRounds: measured.length ? measured.reduce((a, r) => a + Number(r.rounds), 0) / measured.length : null,
+        capped: list.filter((r) => r.stop === 'rondas').length, stalled: list.filter((r) => r.stop === 'sin_mejora').length, unmeasured: list.length - measured.length };
+    });
     // Variantes en paralelo: cuántos encargos, en cuántos Javier ya eligió, cuántos esperan y en cuántos ninguna sirvió.
     const par = tagged.filter((r) => r.pattern === 'paralelo');
     const variants = { runs: par.length, picked: par.filter((r) => r.stop !== 'eleccion' && r.stop !== 'ramas').length, waiting: par.filter((r) => r.stop === 'eleccion').length, none: par.filter((r) => r.stop === 'ramas').length };
     const sizes = [0, 1, 2].map((n) => { const list = tagged.filter((r) => Number(r.size) === n); return { size: n, runs: list.length, limited: list.filter((r) => r.stop === 'pasos').length, limit: this.cfg.tallerSteps[n] ?? 0 }; });
     return {
-      patterns, pipes, variants, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
+      patterns, pipes, variants, goals, sizes, tagged: tagged.length, limited: tagged.filter((r) => r.stop === 'pasos').length, suggested: count(tagged.map((r) => r.suggested)),
       days, runs: closed.length, cancelled: rows.length - closed.length, verified: verified.length, unchecked: closed.filter((r) => r.stop === 'sin_comprobar').length,
       rate: closed.length ? verified.length / closed.length : null,
       avgPasses: passes.length ? passes.reduce((a, b) => a + b, 0) / passes.length : null, p90Passes: passes.length ? passes[Math.min(passes.length - 1, Math.ceil(passes.length * 0.9) - 1)] : null,

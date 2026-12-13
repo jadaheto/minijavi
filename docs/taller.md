@@ -246,6 +246,27 @@ observaciones menores escritas: aprobar no significa que no tenga nada que decir
 Meta de diseño, mismo día y modelo (página de una floristería): 5 observaciones → 0 en dos rondas, verificado en 92 s; se
 comprobó a mano que no usó comentarios para silenciar al comprobador.
 
+### ¿La ronda extra mejora o solo gasta? (medido el 2026-12-13)
+
+Sonnet 5.5, mismo encargo con un solo agente y con rondas, dos corridas por lado, alternando.
+
+| Encargo y meta | Forma | Tiempo | Costo equiv. | Resultado |
+|---|---|---|---|---|
+| Página de taller de bicicletas · meta revisor | Un agente | 61 / 68 s | 0,35 / 0,34 USD | Revisor aprueba; auditoría aparte: 7 y 8 hallazgos (ninguno grave) |
+| | Rondas | 61 / 57 s | 0,31 / 0,30 USD | Aprobó **a la primera** las dos veces (una sola ronda); auditoría: 8 y 8 |
+| Página de floristería · meta diseño 0 | Un agente | 40 / 49 s | 0,14 / 0,16 USD | Quedan 3 y 4 observaciones de diseño estricto |
+| | Rondas | 51 / 53 s | 0,25 / 0,28 USD | 4 → 0 y 3 → 0 en dos rondas |
+
+- **Meta revisor:** con Sonnet el revisor aprobó a la primera, así que no hubo ronda extra y el resultado fue igual al de
+  un solo agente (mismo costo, misma calidad según la auditoría). Con Haiku sí hubo segunda ronda. Sirve cuando el
+  primer intento suele quedarse corto; si no, no cambia nada y tampoco cuesta más.
+- **Meta diseño:** la ronda extra sí hace lo que promete (cero observaciones), por unos 10 s y unos 0,11 USD equivalentes
+  más. Si eso es *mejor* depende de si compartes los criterios del comprobador.
+- Son dos corridas por lado: indican la tendencia, no más.
+
+El panel (Taller) muestra por cada meta cuántos encargos la cumplieron, cuántos a la primera, las rondas en promedio y
+cuántos pararon por el tope o por no mejorar.
+
 ## Límite de pasos
 
 Un **paso** es una herramienta que Claude Code usa (leer un archivo, editarlo, ejecutar un comando). Cada encargo tiene un
