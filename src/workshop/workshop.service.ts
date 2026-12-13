@@ -10,6 +10,7 @@ import { QUESTIONS } from '../decisions/questions';
 import { Audit, runAudit } from './audit';
 import { ProjectGit, Published, PublishResult } from './git';
 import { DbService } from '../db/db.service';
+import { cleanRun, deltas, PanelRun } from '../evals/history';
 import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
@@ -249,7 +250,7 @@ ${agents ? '- Si el encargo es grande o tiene partes independientes (varias pág
  * lleva el token de Claude Code, para que los comandos que ejecute no puedan leer las claves ni los datos del avatar.
  */
 /** Casos de evaluación: cuántos se guardan y cuánto puede pesar el estado anterior de cada uno. */
-const EVAL_MAX_CASES = 100, EVAL_BASE_KB = 3072;
+const EVAL_MAX_CASES = 100, EVAL_BASE_KB = 3072, EVAL_MAX_RUNS = 60;
 
 @Injectable()
 export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
@@ -402,6 +403,27 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (/^caso-\d+\.tgz$/.test(r.base)) rmSync(join(this.evalDir, r.base), { force: true });
     await this.db.query('DELETE FROM eval_cases WHERE id = $1 AND business = $2', [id, this.cfg.businessId]);
     return true;
+  }
+  /** Historial de evaluaciones subidas (de la más nueva a la más vieja), con lo que cambió frente a la anterior comparable. */
+  async evalRuns() {
+    const rows = await this.db.query<{ id: number; uploaded_at: string; data: string }>('SELECT id, uploaded_at, data FROM eval_runs WHERE business = $1 ORDER BY at DESC, id DESC LIMIT $2', [this.cfg.businessId, EVAL_MAX_RUNS]);
+    const list = rows.map((r) => { try { const run = cleanRun(JSON.parse(r.data)); return run ? { id: Number(r.id), uploadedAt: r.uploaded_at, run } : null; } catch { return null; } }).filter((x): x is { id: number; uploadedAt: string; run: PanelRun } => !!x);
+    const d = deltas(list.map((x) => x.run));
+    return list.map((x, i) => ({ id: x.id, uploadedAt: x.uploadedAt, ...x.run, delta: d[i] }));
+  }
+  /** Guarda el resumen de una evaluación (el bloque `panel` del archivo que deja el comando). No ejecuta nada. */
+  async addEvalRun(raw: unknown): Promise<{ ok: true; id: number } | { ok: false; error: string }> {
+    const run = cleanRun(raw);
+    if (!run) return { ok: false, error: 'Ese archivo no trae el resumen de una evaluación. Tiene que ser uno de los que deja «npm run evaluar» (versión actual).' };
+    if ((await this.db.query('SELECT id FROM eval_runs WHERE business = $1 AND at = $2 AND kind = $3', [this.cfg.businessId, run.at, run.kind])).length) return { ok: false, error: 'Ese resultado ya estaba subido.' };
+    await this.db.query('INSERT INTO eval_runs (business, at, uploaded_at, kind, data) VALUES ($1, $2, $3, $4, $5)', [this.cfg.businessId, run.at, new Date().toISOString(), run.kind, JSON.stringify(run)]);
+    const all = await this.db.query<{ id: number }>('SELECT id FROM eval_runs WHERE business = $1 ORDER BY at DESC, id DESC', [this.cfg.businessId]);
+    for (const old of all.slice(EVAL_MAX_RUNS)) await this.db.query('DELETE FROM eval_runs WHERE id = $1', [old.id]);
+    return { ok: true, id: Number((await this.db.query<{ id: number }>('SELECT id FROM eval_runs WHERE business = $1 AND at = $2 AND kind = $3', [this.cfg.businessId, run.at, run.kind]))[0].id) };
+  }
+  async removeEvalRun(id: number): Promise<boolean> {
+    if (!(await this.db.query('SELECT id FROM eval_runs WHERE id = $1 AND business = $2', [id, this.cfg.businessId])).length) return false;
+    await this.db.query('DELETE FROM eval_runs WHERE id = $1 AND business = $2', [id, this.cfg.businessId]); return true;
   }
   /** Los casos en la forma que lee `npm run evaluar -- --casos <archivo>` (el estado anterior va dentro, en base64). */
   async exportCases() {

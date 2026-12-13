@@ -493,6 +493,21 @@ npm run evaluar -- --comparar --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXT
 - Con una sola repetición avisa que una diferencia de un caso puede ser azar.
 - El detalle queda en `data/evaluacion/comparacion-<fecha>.json`.
 
+### Ver los resultados en el panel
+
+Las evaluaciones corren en tu computador, así que para verlas en el panel hay que subirlas: **Taller → Casos de
+evaluación → Subir resultado**, y eliges el archivo que dejó el comando (`data/evaluacion/corrida-…json` o
+`comparacion-…json`).
+
+- Solo viaja el **resumen** del archivo (cifras por caso y por configuración). El servidor lo limpia y recalcula antes de
+  guardarlo; nada de él se ejecuta. No sube tus proyectos ni el texto de los encargos.
+- Cada resultado muestra fecha, casos, versión del código, configuración, verificados, tiempo típico, costo equivalente y
+  observaciones de diseño. Una comparación muestra sus dos lados y en cuántos casos fue mejor cada uno.
+- **Bajó / Subió:** una corrida se compara con la anterior de la **misma configuración** y dice en qué casos empeoró o
+  mejoró. Si cambiaste los casos entre una y otra, solo se comparan los que están en las dos.
+- Se guardan los últimos 60 (van en el respaldo diario). Los archivos de antes de esta versión no traen resumen y no se
+  pueden subir.
+
 Los 6 casos de ejemplo están en `content/evaluacion/casos.json` (negocios inventados): landing, página con formulario,
 sitio de tres páginas, cambio pequeño a un sitio que existe, rediseño de una página con defectos, e investigar y construir.
 

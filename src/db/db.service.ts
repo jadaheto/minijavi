@@ -116,6 +116,8 @@ const SCHEMA = [
      verified INTEGER NOT NULL DEFAULT 0, seconds INTEGER NOT NULL DEFAULT 0, turns INTEGER NOT NULL DEFAULT 0, usd {{REAL}} NOT NULL DEFAULT 0, failing TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', review TEXT NOT NULL DEFAULT '')`,
   // Casos de evaluación del taller: un encargo real que Javier marcó para poder repetirlo (texto, estado anterior del proyecto y cómo salió).
   `CREATE TABLE IF NOT EXISTS eval_cases (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, task TEXT NOT NULL, base TEXT NOT NULL DEFAULT '', base_kb INTEGER NOT NULL DEFAULT 0, baseline TEXT NOT NULL DEFAULT '')`,
+  // Resúmenes de las evaluaciones que Javier corre en su computador y sube al panel (solo cifras; nada se ejecuta).
+  `CREATE TABLE IF NOT EXISTS eval_runs (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, uploaded_at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS job_gates (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, gate TEXT NOT NULL, kind TEXT NOT NULL,
      ok INTEGER NOT NULL, exit_code INTEGER, seconds INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS job_gates_run ON job_gates (slug, run_at)`,

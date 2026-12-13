@@ -1117,6 +1117,32 @@ async function loadProjects() {
     const b = c.baseline;
     return el('li', {}, el('div', { className: 'row between' }, el('div', {}, el('strong', { textContent: c.name }), el('small', { style: 'display:block', textContent: `${c.hasBase ? `Parte del proyecto como estaba (${c.baseKb} KB)` : 'Parte de un proyecto vacío'}${b ? ` · esa vez: ${b.verified ? 'verificado' : b.stop} en ${b.seconds} s con ${b.model}` : ''} · guardado ${fecha(c.at)}` })), del));
   }) : [el('li', {}, el('small', { textContent: 'Aún no has guardado ningún caso.' }))]));
+  // Resultados subidos: el archivo se lee aquí y solo viaja su resumen (bloque «panel»). Nada de él se ejecuta ni se inserta como HTML.
+  const { runs = [] } = await json('evaluacion/corridas').catch(() => ({}));
+  const dec = (v) => String(Math.round(Number(v) * 10) / 10).replace('.', ',');
+  const pct = (x) => `${Math.round(x * 100)} %`, sideLine = (s) => `${s.verified} de ${s.started} verificados (${pct(s.rate)}) · ${s.seconds} s típico · US$ ${Number(s.usd).toFixed(2)}${s.design === null ? '' : ` · ${dec(s.design)} obs. de diseño`}`;
+  $('eval-runs').replaceChildren(...(runs.length ? runs.map((r) => {
+    const del = el('button', { className: 'small danger', type: 'button', textContent: 'Quitar' });
+    del.onclick = async () => { if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '¿Seguro? Quitar'; setTimeout(() => { del.dataset.sure = ''; del.textContent = 'Quitar'; }, 5000); return; } del.disabled = true; await api(`evaluacion/corridas/${r.id}`, { method: 'DELETE' }); loadProjects(); };
+    const head = `${r.kind === 'comparacion' ? 'Comparación' : 'Corrida'} · ${fecha(r.at)} · ${r.cases.length} ${r.cases.length === 1 ? 'caso' : 'casos'}${r.reps > 1 ? ` × ${r.reps}` : ''}${r.version ? ` · versión ${r.version}` : ''} · ${dec(r.minutes)} min`;
+    const body = r.kind === 'comparacion'
+      ? [el('small', { style: 'display:block', textContent: `A (${r.sides[0].config}): ${sideLine(r.sides[0])}` }), el('small', { style: 'display:block', textContent: `B (${r.sides[1].config}): ${sideLine(r.sides[1])}` }), el('small', { style: 'display:block', textContent: `Por casos: A mejor en ${r.wins.a}, B mejor en ${r.wins.b}, empate en ${r.wins.ties}.` })]
+      : [el('small', { style: 'display:block', textContent: `${r.sides[0].config}: ${sideLine(r.sides[0])}` })];
+    const d = r.delta, chip = d ? el('span', { className: `chip ${d.worse.length ? 'bad' : d.better.length ? 'ok' : ''}`, textContent: d.worse.length ? `Bajó en ${d.worse.length}` : d.better.length ? `Subió en ${d.better.length}` : 'Igual que la anterior' }) : null;
+    const change = d ? el('small', { style: 'display:block', textContent: `Frente a la del ${fecha(d.previousAt)} (misma configuración): ${d.rate === 0 ? 'mismo porcentaje' : `${d.rate > 0 ? '+' : '−'}${Math.abs(Math.round(d.rate * 100))} puntos`}${d.worse.length ? ` · peor en: ${d.worse.join(', ')}` : ''}${d.better.length ? ` · mejor en: ${d.better.join(', ')}` : ''}.` }) : null;
+    const failed = r.cases.filter((c) => c.ok.some((v) => v < c.n)), detail = failed.length ? el('details', {}, el('summary', { textContent: `Casos que no pasaron siempre (${failed.length})` }), ...failed.map((c) => el('small', { style: 'display:block', textContent: `${c.name}: ${c.ok.map((v, i) => `${r.kind === 'comparacion' ? (i ? 'B ' : 'A ') : ''}${v} de ${c.n}`).join(' · ')}` }))) : null;
+    return el('li', {}, el('div', { className: 'row between' }, el('div', {}, el('strong', { textContent: head }), chip ? document.createTextNode(' ') : null, chip, ...body, change, detail), del));
+  }) : [el('li', {}, el('small', { textContent: 'Aún no has subido ningún resultado.' }))]));
+  $('eval-pick').onclick = () => $('eval-file').click();
+  $('eval-file').onchange = async (ev) => {
+    const f = ev.target.files[0], msg = $('eval-msg'); ev.target.value = ''; if (!f) return;
+    if (f.size > 20 * 1024 * 1024) { msg.textContent = 'Ese archivo es demasiado grande para ser un resultado.'; return; }
+    let panel; try { panel = JSON.parse(await f.text()).panel; } catch { panel = null; }
+    if (!panel) { msg.textContent = 'Ese archivo no es un resultado de «npm run evaluar» (o es de una versión anterior, sin resumen).'; return; }
+    const r = await api('evaluacion/corridas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(panel) });
+    if (r.ok) { msg.textContent = 'Subido.'; return loadProjects(); }
+    msg.textContent = (await r.json().catch(() => ({}))).message || 'No se pudo subir.';
+  };
   const caseBtn = (p) => {
     if (Number(p.pass) !== 1 || p.stage || ['revisor', 'auditor'].includes(p.pattern)) return '';
     if (saved.has(`${p.slug}|${p.run_at}`)) return 'Guardado';

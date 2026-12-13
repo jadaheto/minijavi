@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { spawnSync } from 'node:child_process';
+import { panelCompare, panelRun } from './history';
 import { EvalCase, parseCases, seedCases } from './cases';
 import { compareReport, compareSummary, fewCasesNote, HELP, makeRunner, parseArgs, parseSide, pickCases, report, runCompare, runEval, SideConfig, sideText, summarize } from './runner';
 
@@ -64,6 +66,9 @@ async function main() {
   const t0 = Date.now(), waitMinutes = Number(maxMin) + 5, formUrl = 'http://localhost/formulario';
   const outDir = resolve(process.cwd(), 'data', 'evaluacion'); mkdirSync(outDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  // La versión del código con la que se corrió (para el historial del panel). Sin git, queda vacía.
+  const rev = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }), version = rev.status === 0 ? rev.stdout.trim() : '';
+  const meta = () => ({ at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), version, reps: a.reps });
   let file: string;
   if (sides) {
     const [sa, sb] = sides, ta = await open(sa.model, sa.review, sa.env), tb = await open(sb.model, sb.review, sb.env);
@@ -71,15 +76,16 @@ async function main() {
     const res = await runCompare(run(sa, ta), run(sb, tb), cases, a.reps);
     console.log(`\n${compareReport(cases, res, sa, sb)}`);
     file = join(outDir, `comparacion-${stamp}.json`);
-    writeFileSync(file, JSON.stringify({ kind: 'comparacion', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), reps: a.reps, a: { config: sideText(sa), results: res.A }, b: { config: sideText(sb), results: res.B }, summary: compareSummary(cases, res) }, null, 1));
+    writeFileSync(file, JSON.stringify({ kind: 'comparacion', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), reps: a.reps, a: { config: sideText(sa), results: res.A }, b: { config: sideText(sb), results: res.B }, summary: compareSummary(cases, res), panel: panelCompare(cases, res, sa, sb, meta()) }, null, 1));
   } else {
     const t = await open(a.model, a.review);
     const results = await runEval(t.ws, t.db, cases, { model: a.model, pattern: a.pattern || undefined, reps: a.reps, formUrl, waitMinutes }, (l) => console.log(l));
     console.log(`\n${report(cases, results)}`);
     file = join(outDir, `corrida-${stamp}.json`);
-    writeFileSync(file, JSON.stringify({ kind: 'corrida', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), options: { model: a.model, pattern: a.pattern, reps: a.reps, review: a.review }, summary: summarize(results), results }, null, 1));
+    writeFileSync(file, JSON.stringify({ kind: 'corrida', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), options: { model: a.model, pattern: a.pattern, reps: a.reps, review: a.review }, summary: summarize(results), results,
+      panel: panelRun(cases, results, [`modelo ${a.model}`, a.pattern ? `forma ${a.pattern}` : 'forma según el selector', a.review ? 'con revisor' : ''].filter(Boolean).join(' · '), meta()) }, null, 1));
   }
-  console.log(`\nDetalle guardado en ${file}`);
+  console.log(`\nDetalle guardado en ${file}\nPara verlo en el panel: Taller → Casos de evaluación → Subir resultado, y elige ese archivo.`);
   if (!a.keep) for (const d of dirs) rmSync(d, { recursive: true, force: true }); else console.log(`Carpetas temporales conservadas: ${dirs.join(', ')}`);
   process.exit(0);
 }

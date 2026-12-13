@@ -186,6 +186,18 @@ export class OwnerController {
   }
   @Delete('evaluacion/casos/:id')
   async removeEvalCase(@Req() req: Request, @Param('id') id: string) { this.require(req); if (!(await this.workshop.removeCase(Number(id)))) throw new NotFoundException(); return { ok: true }; }
+  /** Historial: resúmenes que Javier sube desde el archivo que deja el comando. Solo cifras; aquí no se corre nada. */
+  @Get('evaluacion/corridas')
+  async evalRuns(@Req() req: Request) { this.require(req); return { runs: await this.workshop.evalRuns() }; }
+  @Post('evaluacion/corridas')
+  async addEvalRun(@Req() req: Request, @Body() body: unknown) {
+    this.require(req);
+    const r = await this.workshop.addEvalRun(body);
+    if (!r.ok) throw new HttpException({ error: 'invalido', message: r.error }, 400);
+    return r;
+  }
+  @Delete('evaluacion/corridas/:id')
+  async removeEvalRun(@Req() req: Request, @Param('id') id: string) { this.require(req); if (!(await this.workshop.removeEvalRun(Number(id)))) throw new NotFoundException(); return { ok: true }; }
   @Get('evaluacion/casos.json')
   async exportEvalCases(@Req() req: Request, @Res() res: Response) {
     this.require(req);
