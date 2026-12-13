@@ -438,3 +438,43 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
 | `TALLER_MAX_WEB` (15) | Consultas a la web por encargo (`-1` = sin tope) |
+
+## Evaluaciones: saber si un cambio mejora o empeora el taller
+
+Un **caso de evaluación** es un encargo que se puede repetir: su texto, cómo estaba el proyecto **antes** y cómo salió esa
+vez. No guarda "la respuesta correcta": cada corrida la juzgan las mismas comprobaciones del servidor.
+
+**Guardar casos (panel → Taller).** En «Registro de ejecuciones», cada encargo tiene el botón **Guardar como caso**. La
+tarjeta «Casos de evaluación» los lista, deja quitarlos y tiene **Descargar casos** (un archivo `casos-minijavi.json`).
+En el panel no se ejecuta nada.
+
+- Si el encargo cambió un proyecto que ya existía, el estado anterior sale del historial de versiones. Sin esa versión
+  anterior no se puede guardar (el panel lo dice).
+- No se guardan como caso: auditorías, bocetos, continuaciones de otro encargo ni agentes ADK.
+- Máximo 100 casos; el estado anterior de cada uno, hasta 3 MB. Van en el respaldo diario (los archivos del estado
+  anterior viven en el volumen, en `evaluacion/`).
+
+**Correrlos (en tu computador, nunca en el servidor del avatar):**
+
+```
+npm run evaluar                                   # los 6 casos de ejemplo, con Haiku
+npm run evaluar -- --casos casos-minijavi.json    # suma los tuyos
+npm run evaluar -- --solo ferreter --repeticiones 2
+npm run evaluar -- --modelo sonnet --patron agente_unico --revisor
+npm run evaluar -- --ayuda
+```
+
+- Cada caso es un **encargo real** de Claude Code: gasta la suscripción. El comando dice cuántos son y pregunta antes de
+  empezar (`--si` para no preguntar).
+- Trabaja en una carpeta y una base **temporales**: no toca tus proyectos, no publica, no escribe a Telegram ni a Plane, y
+  nunca usa la base de producción. Cada corrida crea su proyecto y lo borra al terminar.
+- Por cada caso mide: verificado o no (y qué comprobación falló), tiempo, pasos, forma de trabajo, tokens, costo
+  equivalente, acciones negadas, observaciones de diseño estricto y peso del sitio. Con `--revisor`, también su veredicto.
+- Con **menos de 20 casos** corre igual y avisa que el resultado es una tendencia, no una medida.
+- Dos corridas del mismo caso no dan lo mismo: usa `--repeticiones 2` o más antes de sacar conclusiones.
+- El detalle queda en `data/evaluacion/corrida-<fecha>.json` (fuera de git).
+- `EVALUAR_MAX_MINUTOS` (15): tope de cada encargo dentro de una evaluación.
+
+Los 6 casos de ejemplo están en `content/evaluacion/casos.json` (negocios inventados): landing, página con formulario,
+sitio de tres páginas, cambio pequeño a un sitio que existe, rediseño de una página con defectos, e investigar y construir.
+

@@ -224,6 +224,7 @@ Otros comandos:
 npm run conocimiento              # carga conocimiento/publico y conocimiento/privado en Qdrant
 npm run restaurar -- <respaldo>   # restaura un respaldo en una base vacía
 npm run verificar                 # comprueba en simulación las reglas de seguridad y decisiones
+npm run evaluar                   # repite encargos de prueba del taller (encargos reales; ver docs/taller.md)
 npm run latencia                  # mide la latencia de voz contra el servidor en marcha
 npm run probar-modelo             # prueba de verdad el modelo capaz configurado (pregunta + herramienta)
 ```
@@ -281,6 +282,7 @@ src/
   policy/     límites de autonomía, puerta de acciones y bitácora
   security/   "no contactar" y señal de inyección
   ops/ usage/ alertas, respaldos y consumo
+  evals/      casos de evaluación del taller y `npm run evaluar`
   verify/     comprobaciones de `npm run verificar`
   db/         PostgreSQL con respaldo en SQLite
 public/       página estática: avatar, sincronía de labios, audio, efectos y panel

@@ -21,7 +21,7 @@ import { runReview } from './reviewer';
 import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
 import { GUIDES_DIR, hookArgs, hookMode, HOOKS_DIR, LIBS_DIR, openHookLog, readHookLog } from './hooks';
-import { blockedReason, detectGates, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
+import { blockedReason, detectGates, isAdkProject, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
 
 export interface Project {
   slug: string;
@@ -248,6 +248,9 @@ ${agents ? '- Si el encargo es grande o tiene partes independientes (varias pág
  * Aislamiento: en produccion se ejecuta como otro usuario del sistema (TALLER_USER, via sudo) con un entorno que solo
  * lleva el token de Claude Code, para que los comandos que ejecute no puedan leer las claves ni los datos del avatar.
  */
+/** Casos de evaluación: cuántos se guardan y cuánto puede pesar el estado anterior de cada uno. */
+const EVAL_MAX_CASES = 100, EVAL_BASE_KB = 3072;
+
 @Injectable()
 export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(WorkshopService.name);
@@ -353,6 +356,63 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   get hooks() { return { mode: hookMode(this.cfg.tallerHooks), dir: HOOKS_DIR }; }
   /** Registro de ejecuciones (una fila por pasada), sin el prompt: para el panel. */
   passes(limit = 100) { return this.db.query('SELECT id, slug, run_at, pass, at, pattern, stage, model, backup, seconds, steps, turns, tokens_in, tokens_out, tokens_cache, usd, ok, result, tools, resumed, hooks, CASE WHEN prompt = \'\' THEN 0 ELSE 1 END AS has_prompt FROM job_passes WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(500, Math.max(1, limit))]); }
+  // ---- Casos de evaluación (etapa F): un encargo real que se guarda para poder repetirlo con `npm run evaluar` ----
+  private get evalDir() { return resolve(this.cfg.dataDir, 'evaluacion'); }
+  async evalCases() {
+    const rows = await this.db.query<{ id: number; at: string; name: string; slug: string; run_at: string; task: string; base: string; base_kb: number; baseline: string }>('SELECT id, at, name, slug, run_at, task, base, base_kb, baseline FROM eval_cases WHERE business = $1 ORDER BY id DESC', [this.cfg.businessId]);
+    return rows.map((r) => { let baseline: unknown = null; try { baseline = JSON.parse(r.baseline); } catch { /* sin dato */ } return { id: Number(r.id), at: r.at, name: r.name, slug: r.slug, runAt: r.run_at, task: r.task, hasBase: !!r.base, baseKb: Number(r.base_kb), baseline }; });
+  }
+  /** Guarda como caso un encargo ya cerrado: su texto, el proyecto como estaba ANTES (del historial de versiones) y cómo salió. */
+  async saveCase(slug: string, runAt: string): Promise<{ ok: true; id: number; name: string } | { ok: false; error: string }> {
+    const no = (error: string) => ({ ok: false as const, error });
+    const run = (await this.db.query<any>('SELECT slug, at, model, passes, stop, verified, seconds, usd, task, pattern, steps FROM job_runs WHERE business = $1 AND slug = $2 AND at = $3', [this.cfg.businessId, String(slug), String(runAt)]))[0];
+    if (!run) return no('Ese encargo no está en el registro.');
+    if (run.pattern === 'auditor') return no('Una auditoría no cambia el proyecto: no sirve como caso.');
+    const task = String(run.task ?? '').trim();
+    if (task.length < 8) return no('Ese encargo no tiene su texto guardado.');
+    if (/^\((Continuación|Plan aprobado|Ronda|Mensaje del servidor)/.test(task)) return no('Ese registro es la continuación de otro encargo: guarda el encargo original.');
+    if (/^Encargo de BOCETOS/.test(task)) return no('Los bocetos no se guardan como caso.');
+    if (/^adk-/.test(run.slug) || isAdkProject(this.dir(run.slug))) return no('Los agentes ADK quedan fuera de las evaluaciones por ahora.');
+    if ((await this.db.query('SELECT id FROM eval_cases WHERE business = $1 AND slug = $2 AND run_at = $3', [this.cfg.businessId, run.slug, run.at])).length) return no('Ese encargo ya está guardado como caso.');
+    if ((await this.db.query('SELECT id FROM eval_cases WHERE business = $1', [this.cfg.businessId])).length >= EVAL_MAX_CASES) return no(`Ya hay ${EVAL_MAX_CASES} casos: borra alguno antes de guardar otro.`);
+    mkdirSync(this.evalDir, { recursive: true });
+    const tmp = join(this.evalDir, `tmp-${Date.now()}-${Math.random().toString(16).slice(2, 8)}.tgz`);
+    const earlier = (await this.db.query('SELECT id FROM job_runs WHERE business = $1 AND slug = $2 AND at < $3 AND pattern <> $4', [this.cfg.businessId, run.slug, run.at, 'auditor'])).length;
+    const got = await this.git.archiveBefore(run.slug, run.at, tmp);
+    let base = '', kb = 0;
+    if (got === 'ok') {
+      kb = Math.ceil(statSync(tmp).size / 1024);
+      if (kb > EVAL_BASE_KB) { rmSync(tmp, { force: true }); return no(`El proyecto pesaba ${kb} KB antes de ese encargo; el máximo para un caso es ${EVAL_BASE_KB} KB.`); }
+    } else {
+      rmSync(tmp, { force: true });
+      if (got === 'error') return no('No se pudo leer el historial de versiones del proyecto.');
+      // Sin versión anterior: solo vale si este fue el primer encargo del proyecto (entonces empezó vacío).
+      if (earlier) return no('Ese encargo cambió un proyecto que ya existía y no hay una versión guardada de cómo estaba antes: no se puede repetir.');
+    }
+    const name = `${this.projects.find((p) => p.slug === run.slug)?.name ?? run.slug}: ${task.split('\n')[0]}`.replace(/\s+/g, ' ').slice(0, 80);
+    const baseline = JSON.stringify({ stop: run.stop, verified: Number(run.verified) === 1, pattern: run.pattern || 'agente_unico', model: run.model, seconds: Number(run.seconds), passes: Number(run.passes), steps: Number(run.steps) || 0, usd: Number(run.usd) || 0, at: run.at });
+    await this.db.query('INSERT INTO eval_cases (business, at, name, slug, run_at, task, base, base_kb, baseline) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)', [this.cfg.businessId, new Date().toISOString(), name, run.slug, run.at, task, '', kb, baseline]);
+    const id = Number((await this.db.query<{ id: number }>('SELECT id FROM eval_cases WHERE business = $1 AND slug = $2 AND run_at = $3', [this.cfg.businessId, run.slug, run.at]))[0].id);
+    if (got === 'ok') { base = `caso-${id}.tgz`; renameSync(tmp, join(this.evalDir, base)); try { chmodSync(join(this.evalDir, base), 0o600); } catch { /* sin permiso */ } await this.db.query('UPDATE eval_cases SET base = $1 WHERE id = $2', [base, id]); }
+    return { ok: true, id, name };
+  }
+  async removeCase(id: number): Promise<boolean> {
+    const r = (await this.db.query<{ base: string }>('SELECT base FROM eval_cases WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0];
+    if (!r) return false;
+    if (/^caso-\d+\.tgz$/.test(r.base)) rmSync(join(this.evalDir, r.base), { force: true });
+    await this.db.query('DELETE FROM eval_cases WHERE id = $1 AND business = $2', [id, this.cfg.businessId]);
+    return true;
+  }
+  /** Los casos en la forma que lee `npm run evaluar -- --casos <archivo>` (el estado anterior va dentro, en base64). */
+  async exportCases() {
+    const rows = await this.db.query<{ id: number; name: string; task: string; base: string; baseline: string }>('SELECT id, name, task, base, baseline FROM eval_cases WHERE business = $1 ORDER BY id', [this.cfg.businessId]);
+    return { version: 1, exported_at: new Date().toISOString(), cases: rows.map((r) => {
+      let baseline: unknown; try { baseline = JSON.parse(r.baseline); } catch { /* sin dato */ }
+      let tgz = ''; if (/^caso-\d+\.tgz$/.test(r.base)) try { tgz = readFileSync(join(this.evalDir, r.base)).toString('base64'); } catch { /* el archivo ya no está: el caso sale sin estado anterior */ }
+      return { key: `caso-${r.id}`, name: r.name, task: r.task, ...(tgz ? { base: { tgz } } : {}), ...(baseline ? { baseline } : {}) };
+    }) };
+  }
+
   /** El prompt exacto de una pasada (para repetir una falla). Vacío si ya se borró. */
   async passPrompt(id: number) { const r = (await this.db.query<{ prompt: string; slug: string; at: string }>('SELECT prompt, slug, at FROM job_passes WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0]; return r ?? null; }
   /** Los prompts guardados se vacían pasado el plazo (la fila con sus cifras se conserva). */

@@ -1454,6 +1454,66 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'rechaza 2 → 1 → aprueba (3 rondas); tope de rondas; sin mejora; a la primera; sin opinión no se inventa; las comprobaciones van antes; solo a pedido';
   });
 
+  await check('Taller, evaluaciones: un encargo se guarda como caso (texto + proyecto como estaba antes) y `npm run evaluar` lo repite sin tocar nada real', async () => {
+    const { parseCases, seedCases, seedProject, safeRel, hasBase, MIN_CASES } = await import('../evals/cases');
+    const { parseArgs, pickCases, fewCasesNote, runEval, summarize, report } = await import('../evals/runner');
+    // 1) Los casos de ejemplo y el lector de archivos de casos.
+    const seeds = seedCases();
+    must(seeds.length === 6 && seeds.every((c) => c.source === 'ejemplo' && c.task.length > 40) && new Set(seeds.map((c) => c.key)).size === 6 && seeds.filter(hasBase).length === 2 && seeds.find((c) => c.key === 'rediseno-ferreteria')!.base!.files!['sitio/index.html'].includes('Lorem ipsum') && !JSON.stringify(seeds).match(/sk-|token|@gmail/i), `seis casos de ejemplo, dos con proyecto previo: ${seeds.map((c) => c.key)}`);
+    must(safeRel('sitio/a.css') && !safeRel('../x') && !safeRel('/etc/hosts') && !safeRel('a//b') && !safeRel('.git/config') && !safeRel('.claude/settings.json') && !safeRel('a\\b') && !safeRel(''), 'rutas del estado inicial: solo relativas y dentro del proyecto');
+    const odd = parseCases(JSON.stringify({ cases: [{ name: 'Bueno', task: 'Haz una página de prueba' }, { name: '', task: 'sin nombre no entra' }, { name: 'Corto', task: 'x' }, { name: 'Bueno', task: 'Mismo nombre, otra tarea', base: { files: { 'sitio/index.html': '<p>hola</p>', '../fuera.txt': 'no', '.claude/settings.json': '{}' } } }, { name: 'Raro', task: 'Base con otra cosa adentro', base: { tgz: '<<no es base64>>' } }, 'texto suelto', null] }), 'panel');
+    must(odd.length === 3 && odd[0].key === 'bueno' && odd[1].key !== 'bueno' && Object.keys(odd[1].base!.files!).join() === 'sitio/index.html' && !odd[2].base && parseCases('no es json', 'panel').length === 0 && parseCases('{"cases": 5}', 'panel').length === 0, `lo que no tiene forma de caso se descarta: ${JSON.stringify(odd.map((c) => c.key))}`);
+    // El estado inicial en .tar.gz: lo que no sea archivo o carpeta normal no queda.
+    const tdir = realpathSync(mkdtempSync(join(tmpdir(), 'caso-'))), src = join(tdir, 'src'), dst = join(tdir, 'dst'); mkdirSync(join(src, 'sitio'), { recursive: true }); mkdirSync(dst);
+    writeFileSync(join(src, 'sitio/index.html'), '<title>antes</title>'); symlinkSync('/etc/hosts', join(src, 'sitio/enlace')); mkdirSync(join(src, '.claude')); writeFileSync(join(src, '.claude/settings.json'), '{"hooks":{}}');
+    const { spawnSync: sp } = await import('node:child_process'); must(sp('tar', ['-czf', join(tdir, 'b.tgz'), '-C', src, '.']).status === 0, 'no se pudo armar el .tar.gz de la prueba');
+    seedProject({ key: 'k', name: 'n', task: 't', source: 'panel', base: { tgz: readFileSync(join(tdir, 'b.tgz')).toString('base64') } }, dst);
+    must(readFileSync(join(dst, 'sitio/index.html'), 'utf8') === '<title>antes</title>' && !existsSync(join(dst, 'sitio/enlace')) && !existsSync(join(dst, '.claude')) && !existsSync(join(dst, '.base.tgz')), 'del estado inicial no quedan enlaces ni la carpeta de ajustes de Claude Code');
+    rmSync(tdir, { recursive: true, force: true });
+    // 2) Guardar como caso un encargo real del taller (con su historial de versiones).
+    const w = new WorkshopService(wcfg, usage, P.db), FORM = 'http://localhost/formulario';
+    const job = async (name: string, task: string, steps: any[], create: boolean, opts: any = {}) => { const slug = name; writeFileSync(join(fakeDir, `plan-${slug}.json`), JSON.stringify(steps)); writeFileSync(join(fakeDir, `n-${slug}`), '0'); const fin = new Promise<any>((r) => w.onDone((d: any) => { if (d.project.slug === slug) r(d); })); const t = w.start(name, task, FORM, create, undefined, undefined, { pattern: 'agente_unico', ...opts }); must(/iniciad/i.test(t), `no arrancó: ${t}`); const d = await Promise.race([fin, wait(60_000).then(() => { throw new Error('no terminó'); })]); await wait(2300); return { project: d.project, at: String(d.project.run.at) }; };
+    const d1 = await job('caso-tienda', 'Haz la página de la tienda de telas', [{ write: { 'sitio/index.html': '<title>version uno</title>' }, say: 'Lista.' }], true);
+    const d2 = await job('caso-tienda', 'Agrega el horario a la página de la tienda', [{ write: { 'sitio/index.html': '<title>version dos</title>', 'sitio/horario.txt': 'L-S' }, say: 'Lista.' }], false);
+    const c1 = await w.saveCase('caso-tienda', d1.at), c2 = await w.saveCase('caso-tienda', d2.at);
+    must(c1.ok && c2.ok, `no se guardaron: ${JSON.stringify([c1, c2])}`);
+    const list = await w.evalCases(), first = list.find((c: any) => c.runAt === d1.at)!, second = list.find((c: any) => c.runAt === d2.at)!;
+    must(list.length === 2 && !first.hasBase && second.hasBase && second.baseKb >= 1 && first.task === 'Haz la página de la tienda de telas' && (first.baseline as any).verified === true && (first.baseline as any).stop === 'verificado' && /^caso-tienda: Agrega el horario/.test(second.name), `el primero parte vacío y el segundo de la versión anterior: ${JSON.stringify(list.map((c: any) => [c.hasBase, c.baseKb]))}`);
+    const dup = await w.saveCase('caso-tienda', d1.at), ghost = await w.saveCase('caso-tienda', '2020-01-01T00:00:00.000Z'), nada = await w.saveCase('no-existe', d1.at);
+    must(!dup.ok && /ya está guardado/.test((dup as any).error) && !ghost.ok && !nada.ok, 'no se guarda dos veces ni lo que no está en el registro');
+    const exp = await w.exportCases(), back = parseCases(JSON.stringify(exp), 'panel'), into = realpathSync(mkdtempSync(join(tmpdir(), 'caso-')));
+    must(exp.cases.length === 2 && back.length === 2 && !hasBase(back[0]) && hasBase(back[1]) && back[1].baseline?.verified === true && back[1].source === 'panel', 'la descarga trae los dos casos en la forma que lee el comando');
+    seedProject(back[1], into);
+    must(readFileSync(join(into, 'sitio/index.html'), 'utf8') === '<title>version uno</title>' && !existsSync(join(into, 'sitio/horario.txt')) && /version dos/.test(readFileSync(join(w.dir('caso-tienda'), 'sitio/index.html'), 'utf8')), 'el caso arranca del proyecto como estaba ANTES del encargo, no de como quedó');
+    rmSync(into, { recursive: true, force: true });
+    // 3) El comando: opciones, aviso con pocos casos, y una corrida con el taller (Claude Code simulado).
+    const a = parseArgs(['--casos', 'mios.json', '--solo', 'Tienda', '--modelo', 'sonnet', '--repeticiones', '9', '--revisor', '--si', '--max', '3', '--raro']);
+    must(a.files.join() === 'mios.json' && a.only === 'tienda' && a.model === 'sonnet' && a.reps === 5 && a.review && a.yes && a.max === 3 && a.bad.join() === '--raro' && parseArgs([]).model === 'haiku' && parseArgs([]).reps === 1 && parseArgs([]).seeds && !parseArgs(['--sin-ejemplos']).seeds, 'opciones del comando');
+    must(pickCases(seeds, { only: 'ferreter', max: 0 }).length === 1 && pickCases(seeds, { only: '', max: 2 }).length === 2 && new RegExp(`menos de ${MIN_CASES}`).test(fewCasesNote(6)) && fewCasesNote(MIN_CASES) === '' && MIN_CASES === 20, 'elegir casos y el aviso de pocos casos');
+    const planFor: Record<string, any[]> = { nuevo: [{ write: { 'sitio/index.html': '<title>hecho</title>' }, say: 'Lista.' }], cambio: [{ write: { 'sitio/nuevo.txt': 'agregado' }, say: 'Lista.' }], roto: [{ write: { 'sitio/index.html': '<title>x</title><a href="falta.html">x</a>' } }, { write: { 'sitio/index.html': '<title>x</title><a href="falta.html">x</a>' } }, { write: { 'sitio/index.html': '<title>x</title><a href="falta.html">x</a>' } }, { write: { 'sitio/index.html': '<title>x</title><a href="falta.html">x</a>' } }] };
+    const names: string[] = [], seenBase: Record<string, string> = {};
+    const fakeWs: any = { onDone: (f: any) => w.onDone(f), dir: (x: string) => w.dir(x), cancel: () => w.cancel(), remove: (x: string) => w.remove(x),
+      start: (name: string, task: string, form: string, create: boolean, model: any, dec: any, opts: any) => { const key = name.split('-')[1]; names.push(name); writeFileSync(join(fakeDir, `plan-${name}.json`), JSON.stringify(planFor[key])); writeFileSync(join(fakeDir, `n-${name}`), '0');
+        return w.start(name, task, form, create, model, dec, { ...opts, pattern: 'agente_unico', seed: opts.seed ? (dir: string) => { opts.seed(dir); seenBase[key] = readFileSync(join(dir, 'sitio/index.html'), 'utf8'); } : undefined }); } };
+    const evCases: any[] = [{ key: 'nuevo', name: 'Página nueva', task: 'Haz una página nueva de prueba', source: 'ejemplo' }, { key: 'cambio', name: 'Cambio a lo que había', task: 'Agrega un archivo a la página', source: 'panel', base: back[1].base, baseline: back[1].baseline }, { key: 'roto', name: 'Nunca pasa', task: 'Haz una página con un enlace roto', source: 'ejemplo' }];
+    const logs: string[] = [], before = (await w.list()).length;
+    const res = await runEval(fakeWs, P.db, evCases, { model: 'haiku', reps: 2, formUrl: FORM, waitMinutes: 2 }, (l) => logs.push(l));
+    const sum = summarize(res), rep = report(evCases, res);
+    must(res.length === 6 && res.map((r) => `${r.case}${r.rep}`).join() === 'nuevo1,cambio1,roto1,nuevo2,cambio2,roto2' && res.filter((r) => r.case !== 'roto').every((r) => r.verified && r.stop === 'verificado' && r.started && r.pattern === 'agente_unico' && r.kb !== null && r.design !== null) && res.filter((r) => r.case === 'roto').every((r) => !r.verified && r.failing.includes('sitio') && r.passes >= 2), `seis corridas, intercaladas, cada una con su resultado: ${JSON.stringify(res.map((r) => [r.case, r.stop]))}`);
+    must(seenBase.cambio === '<title>version uno</title>' && new Set(names).size === 6 && names.every((n) => /^ev-[a-z]+-[0-9a-f]{6}$/.test(n)) && (await w.list()).length === before && names.every((n) => !existsSync(w.dir(n))) && /version dos/.test(readFileSync(join(w.dir('caso-tienda'), 'sitio/index.html'), 'utf8')), 'cada corrida usa un proyecto propio que se borra al terminar; los proyectos reales no se tocan');
+    must(sum.runs === 6 && sum.cases === 3 && sum.verified === 4 && Math.abs(sum.rate - 4 / 6) < 0.01 && sum.stops.verificado === 4 && /menos de 20/.test(sum.note) && /Página nueva\s+2 de 2/.test(rep) && /Nunca pasa\s+0 de 2/.test(rep) && /falla: sitio/.test(rep) && /verificado en \d+ s/.test(rep) && /Total: 4 de 6 verificados \(67 %\)/.test(rep) && logs.length === 6, `resumen y tabla: ${rep.split('\n').at(-2)}`);
+    // Un caso que no arranca no detiene a los demás.
+    const stuck = await runEval({ ...fakeWs, start: () => 'El taller no está configurado.' }, P.db, [evCases[0]], { model: 'haiku', reps: 1, formUrl: FORM, waitMinutes: 1 });
+    must(stuck.length === 1 && !stuck[0].started && stuck[0].stop === 'no_arranco' && /no está configurado/.test(stuck[0].note ?? '') && summarize(stuck).started === 0, 'un caso que no arranca queda anotado');
+    // 4) Quitar un caso borra también su archivo; las rutas del panel exigen dispositivo registrado; el comando no usa nada real.
+    const { readdirSync: rd } = await import('node:fs'), evalDir = join(wcfg.dataDir, 'evaluacion');
+    must(rd(evalDir).filter((f) => /^caso-\d+\.tgz$/.test(f)).length === 1 && (await w.removeCase(second.id)) && rd(evalDir).length === 0 && !(await w.removeCase(second.id)) && (await w.evalCases()).length === 1, 'quitar un caso borra su archivo');
+    const rsrc = (f: string) => readFileSync(resolve(__dirname, '../../', f), 'utf8'), ctrl = rsrc('src/owner/owner.controller.ts'), cli = rsrc('src/evals/run.ts');
+    must((ctrl.match(/@(Get|Post|Delete)\('evaluacion\/[^']+'\)\n[^\n]*\n?[^\n]*this\.require\(req\)/g) ?? []).length === 4 && /DATABASE_URL: ''/.test(cli) && /TELEGRAM_BOT_TOKEN: ''/.test(cli) && /PLANE_MCP_URL: ''/.test(cli) && /mkdtempSync/.test(cli) && /--si/.test(cli) && /"evaluar": /.test(rsrc('package.json')) && /Guardar como caso/.test(rsrc('public/js/dueno.js')) && /eval-download/.test(rsrc('public/dueno.html')) && new Set(rsrc('public/dueno.html').match(/ id="[^"]+"/g)).size === (rsrc('public/dueno.html').match(/ id="[^"]+"/g) ?? []).length && !/evalu/i.test(rsrc('src/tools/tools.service.ts').match(/name: 'programar'[\s\S]{0,3000}/)?.[0] ?? ''), 'el panel solo guarda y descarga; correr es cosa del comando, con base y carpeta temporales');
+    await w.removeCase(first.id); await w.remove('caso-tienda');
+    return 'seis de ejemplo; guardar con el estado anterior del historial; descarga y siembra; 6 corridas simuladas con tabla; nada real se toca';
+  });
+
   await check('Taller: la auditoría usa tres lectores de solo lectura en paralelo y no cambia nada', async () => {
     const { parseAudit } = await import('../workshop/audit');
     const { treeHash } = await import('../workshop/gates');

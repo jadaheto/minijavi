@@ -1,0 +1,48 @@
+{
+ "_nota": "Casos de evaluación de ejemplo del taller (npm run evaluar). Negocios inventados. Los casos propios se marcan en el panel y se descargan aparte.",
+ "cases": [
+  {
+   "key": "landing-panaderia",
+   "name": "Landing de una panadería",
+   "task": "Hazme una landing de una sola pantalla para la panadería \"La Espiga Dorada\" de Sincelejo: qué venden (pan artesanal, tortas por encargo, café), horario por completar y un botón para escribir por WhatsApp (número por completar)."
+  },
+  {
+   "key": "formulario-bicicletas",
+   "name": "Página con formulario de citas",
+   "task": "Hazme una página de una sola pantalla para el taller de bicicletas \"Pedal Sabanero\" de Sincelejo, con: los tres servicios (mantenimiento general, parchado y alineación de rines), el horario de atención, la dirección y un formulario de contacto para pedir cita que funcione."
+  },
+  {
+   "key": "sitio-tres-paginas",
+   "name": "Sitio de tres páginas",
+   "task": "Hazme un sitio de tres páginas para la academia de música \"Son del Caribe\": inicio, cursos (guitarra, acordeón y canto) y contacto con un formulario que funcione. Las tres páginas con el mismo menú y enlazadas entre sí."
+  },
+  {
+   "key": "cambio-pequeno",
+   "name": "Cambio pequeño a un sitio que ya existe",
+   "task": "En la página de la papelería agrega debajo del texto una sección \"Horario\" con lunes a sábado de 8:00 a. m. a 6:00 p. m., y cambia el título principal a \"Papelería La Esquina · Sincelejo\". No cambies nada más.",
+   "base": {
+    "files": {
+     "ESTADO.md": "# Estado\n\nSitio de la Papelería La Esquina (Sincelejo). Una sola página en sitio/index.html con su hoja sitio/estilo.css.\nDecisiones: colores en variables de :root; tipografía Georgia.\nPendiente: horario y contacto.\n",
+     "sitio/index.html": "<!doctype html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Papelería La Esquina</title>\n<link rel=\"stylesheet\" href=\"estilo.css\">\n</head>\n<body>\n<main>\n<h1>Papelería La Esquina</h1>\n<p>Útiles escolares, impresiones y fotocopias en el centro de Sincelejo.</p>\n</main>\n</body>\n</html>\n",
+     "sitio/estilo.css": ":root { --tinta: #1d2a35; --papel: #f6f3ec; --acento: #b4532a; }\nbody { margin: 0; font-family: Georgia, serif; color: var(--tinta); background: var(--papel); }\nmain { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem; }\nh1 { font-size: 2rem; color: var(--acento); }\n"
+    }
+   }
+  },
+  {
+   "key": "rediseno-ferreteria",
+   "name": "Rediseñar una página con defectos",
+   "task": "Rediseña la página de la ferretería y corrige lo que esté mal: que se lea bien en celular y computador, que no tenga enlaces ni imágenes rotas ni de otros servidores, y que no quede texto de relleno.",
+   "base": {
+    "files": {
+     "ESTADO.md": "# Estado\n\nSitio de la ferretería El Tornillo (Sincelejo). Una sola página. Pendiente: todo.\n",
+     "sitio/index.html": "<html><head><title>ferreteria</title><style>body{font-family:Arial;color:#777;background:#888}h1{font-size:14px}</style></head><body><h1>Ferreteria el tornillo</h1><p>Vendemos de todo. Llamenos.</p><img src=\"https://ejemplo.test/local.jpg\"><p>Contacto: llamenos</p><p>Lorem ipsum dolor sit amet.</p></body></html>"
+    }
+   }
+  },
+  {
+   "key": "investigar-fiestas",
+   "name": "Investigar en internet y construir",
+   "task": "Investiga cuáles son las fiestas y festivales más conocidos del departamento de Sucre (Colombia) y cuándo se celebran, y haz una página que los presente, con las fuentes de donde salió cada dato. Lo que no puedas confirmar, márcalo como por confirmar."
+  }
+ ]
+}

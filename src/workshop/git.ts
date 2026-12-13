@@ -91,6 +91,20 @@ export class ProjectGit {
     });
   }
 
+  /**
+   * El proyecto tal como estaba ANTES de un momento dado, como .tar.gz en `out` (para los casos de evaluación).
+   * 'vacio' = no había ninguna versión anterior; 'sin_historial' = este proyecto no tiene historial guardado.
+   */
+  async archiveBefore(slug: string, beforeIso: string, out: string): Promise<'ok' | 'vacio' | 'sin_historial' | 'error'> {
+    if (!this.enabled || !this.valid(slug) || !existsSync(join(this.dir(slug), 'HEAD')) || !Number.isFinite(Date.parse(beforeIso))) return 'sin_historial';
+    // git compara por segundos y con «menor o igual»: se resta uno para que la versión que dejó ESTE encargo (si cerró en el mismo segundo en que empezó) nunca cuente como «antes».
+    const r = await this.git(slug, ['log', '-n', '1', `--before=${Math.floor(Date.parse(beforeIso) / 1000) - 1}`, '--format=%H']);
+    if (r.code !== 0) return (await this.git(slug, ['rev-parse', '--verify', '-q', 'HEAD'])).code === 0 ? 'error' : 'vacio';
+    const hash = r.out.trim();
+    if (!/^[0-9a-f]{40}$/.test(hash)) return 'vacio';
+    return (await this.git(slug, ['archive', '--format=tar.gz', '-o', out, hash], { ms: 60_000 })).code === 0 && existsSync(out) ? 'ok' : 'error';
+  }
+
   async versions(slug: string, max = 30): Promise<Version[]> {
     if (!this.enabled || !this.valid(slug) || !existsSync(join(this.dir(slug), 'HEAD'))) return [];
     const r = await this.git(slug, ['log', '-n', String(max), '--format=%H%x1f%cI%x1f%s']);

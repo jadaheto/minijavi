@@ -1105,6 +1105,25 @@ async function loadProjects() {
       p.qr ? el('img', { src: p.qr, alt: `Código QR de ${p.name}`, width: 160, height: 160 }) : null, files);
   }));
   const { jobs, passes = [], promptDays = 0, hooks = '' } = await json('jobs');
+  // Casos de evaluación: encargos guardados para repetirlos con `npm run evaluar` (se corren aparte, nunca desde aquí).
+  const { cases = [], min: minCases = 20 } = await json('evaluacion/casos').catch(() => ({}));
+  const saved = new Set(cases.map((c) => `${c.slug}|${c.runAt}`));
+  $('eval-count').textContent = cases.length ? `(${cases.length})` : '';
+  $('eval-note').textContent = `Un caso guarda el encargo y cómo estaba el proyecto antes, para repetirlo y saber si un cambio al taller lo mejora. Se guardan con el botón «Guardar como caso» del registro de ejecuciones y se corren en tu computador con «npm run evaluar -- --casos casos-minijavi.json»; aquí no se ejecuta nada.${cases.length < minCases ? ` Con menos de ${minCases} casos el resultado es solo una tendencia (llevas ${cases.length}, más los 6 de ejemplo).` : ''}`;
+  $('eval-download').hidden = !cases.length;
+  $('eval-list').replaceChildren(...(cases.length ? cases.map((c) => {
+    const del = el('button', { className: 'small danger', type: 'button', textContent: 'Quitar' });
+    del.onclick = async () => { if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '¿Seguro? Quitar'; setTimeout(() => { del.dataset.sure = ''; del.textContent = 'Quitar'; }, 5000); return; } del.disabled = true; await api(`evaluacion/casos/${c.id}`, { method: 'DELETE' }); loadProjects(); };
+    const b = c.baseline;
+    return el('li', {}, el('div', { className: 'row between' }, el('div', {}, el('strong', { textContent: c.name }), el('small', { style: 'display:block', textContent: `${c.hasBase ? `Parte del proyecto como estaba (${c.baseKb} KB)` : 'Parte de un proyecto vacío'}${b ? ` · esa vez: ${b.verified ? 'verificado' : b.stop} en ${b.seconds} s con ${b.model}` : ''} · guardado ${fecha(c.at)}` })), del));
+  }) : [el('li', {}, el('small', { textContent: 'Aún no has guardado ningún caso.' }))]));
+  const caseBtn = (p) => {
+    if (Number(p.pass) !== 1 || p.stage || ['revisor', 'auditor'].includes(p.pattern)) return '';
+    if (saved.has(`${p.slug}|${p.run_at}`)) return 'Guardado';
+    const b = el('button', { className: 'small', type: 'button', textContent: 'Guardar como caso' });
+    b.onclick = async () => { b.disabled = true; const r = await api('evaluacion/casos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: p.slug, runAt: p.run_at }) }); if (r.ok) return loadProjects(); const e = await r.json().catch(() => ({})); b.replaceWith(el('small', { textContent: e.message || 'No se pudo guardar.' })); };
+    return b;
+  };
   const row = (cells, tag) => el('tr', {}, ...cells.map((c) => el(tag, c instanceof Node ? {} : { textContent: c }, ...(c instanceof Node ? [c] : []))));
   const dur = (s) => (s < 90 ? `${s} s` : `${min(s)} min`), kilo = (t) => (t >= 1000 ? `${(t / 1000).toFixed(t >= 10000 ? 0 : 1)} mil` : String(t));
   const PATRON = { agente_unico: 'Agente único', revisor: 'Revisor', auditor: 'Auditor' };
@@ -1112,9 +1131,9 @@ async function loadProjects() {
   // Registro de ejecuciones: una fila por pasada, con lo necesario para repetir una falla.
   const toolsOf = (p) => { try { return Object.entries(JSON.parse(p.tools || '{}')).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(', '); } catch { return ''; } };
   const promptBtn = (p) => { const b = el('button', { className: 'small', type: 'button', textContent: 'Ver' }); b.onclick = async () => { b.disabled = true; try { const r = await json(`jobs/pasada/${p.id}`); const pre = el('pre', { className: 'prompt', textContent: r.prompt || 'Ya se borró.' }); b.replaceWith(pre); } catch { b.textContent = 'No se pudo'; } }; return b; };
-  $('passes-table').replaceChildren(row(['Fecha', 'Proyecto', 'Patrón', 'Modelo', 'Duración', 'Pasos', 'Turnos', 'Tokens (entrada / salida / caché)', 'USD equiv.', 'Resultado', 'Herramientas', 'Ganchos', 'Prompt'], 'th'), ...(passes.length ? passes.map((p) => row([
+  $('passes-table').replaceChildren(row(['Fecha', 'Proyecto', 'Patrón', 'Modelo', 'Duración', 'Pasos', 'Turnos', 'Tokens (entrada / salida / caché)', 'USD equiv.', 'Resultado', 'Herramientas', 'Ganchos', 'Prompt', 'Evaluación'], 'th'), ...(passes.length ? passes.map((p) => row([
     fecha(p.at), `${p.slug}${Number(p.pass) > 1 ? ` (pasada ${p.pass})` : ''}`, (PATRON[p.pattern] || p.pattern) + (p.stage ? ` · ${p.stage}` : ''), p.model + (Number(p.backup) ? ' (respaldo)' : ''), dur(Number(p.seconds)), n(p.steps), n(p.turns),
-    `${kilo(Number(p.tokens_in))} / ${kilo(Number(p.tokens_out))} / ${kilo(Number(p.tokens_cache))}`, Number(p.usd).toFixed(2), Number(p.ok) ? 'Terminó' : `No terminó (${p.result})`, toolsOf(p) || '—', hooksOf(p), Number(p.has_prompt) ? promptBtn(p) : '—'], 'td')) : [row(['Aún no hay ejecuciones registradas (se guardan desde esta versión).'], 'td')]));
+    `${kilo(Number(p.tokens_in))} / ${kilo(Number(p.tokens_out))} / ${kilo(Number(p.tokens_cache))}`, Number(p.usd).toFixed(2), Number(p.ok) ? 'Terminó' : `No terminó (${p.result})`, toolsOf(p) || '—', hooksOf(p), Number(p.has_prompt) ? promptBtn(p) : '—', caseBtn(p)], 'td')) : [row(['Aún no hay ejecuciones registradas (se guardan desde esta versión).'], 'td')]));
   $('passes-note').textContent = `${promptDays ? `El prompt de cada pasada se guarda ${promptDays} días.` : 'El prompt de cada pasada no se guarda (TALLER_PROMPT_DIAS=0).'} Ganchos del taller: ${hooks || 'sin dato'}.`;
   $('jobs-table').replaceChildren(row(['Fecha', 'Proyecto', 'Modelo', 'Duración', 'Pasos', 'USD equiv.', 'Resultado', 'Revisión'], 'th'), ...(jobs.length ? jobs.map((j) => row([
     fecha(j.at), j.slug + (Number(j.repair) ? ' (corrección)' : ''), j.model, j.seconds < 90 ? `${j.seconds} s` : `${min(j.seconds)} min`, n(j.turns), Number(j.usd).toFixed(2),

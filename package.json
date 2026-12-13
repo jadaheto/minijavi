@@ -12,6 +12,7 @@
     "restaurar": "node dist/db/restore.js",
     "negocio:cargar": "tsc -p tsconfig.json && node --no-warnings dist/business/ingest.js",
     "verificar": "tsc -p tsconfig.json && node --no-warnings dist/verify/verify.js",
+    "evaluar": "tsc -p tsconfig.json && node --no-warnings dist/evals/run.js",
     "latencia": "node scripts/latencia.mjs",
     "cara2d": "node scripts/cara-2d.mjs && node scripts/cara-2d.mjs --lado 170 --radio 0.94 --salida public/bolsillo/mini",
     "cara:placa": "node scripts/cara-placa.mjs",

@@ -174,6 +174,25 @@ export class OwnerController {
   @Get('jobs/pasada/:id')
   async passPrompt(@Req() req: Request, @Param('id') id: string) { this.require(req); const r = await this.workshop.passPrompt(Number(id)); if (!r) throw new NotFoundException(); return r; }
 
+  // ---- casos de evaluación del taller: se marcan aquí y se corren aparte, con `npm run evaluar` ----
+  @Get('evaluacion/casos')
+  async evalCases(@Req() req: Request) { this.require(req); return { cases: await this.workshop.evalCases(), min: 20 }; }
+  @Post('evaluacion/casos')
+  async saveEvalCase(@Req() req: Request, @Body() body: { slug?: string; runAt?: string }) {
+    this.require(req);
+    const r = await this.workshop.saveCase(String(body?.slug ?? ''), String(body?.runAt ?? ''));
+    if (!r.ok) throw new HttpException({ error: 'invalido', message: r.error }, 400);
+    return r;
+  }
+  @Delete('evaluacion/casos/:id')
+  async removeEvalCase(@Req() req: Request, @Param('id') id: string) { this.require(req); if (!(await this.workshop.removeCase(Number(id)))) throw new NotFoundException(); return { ok: true }; }
+  @Get('evaluacion/casos.json')
+  async exportEvalCases(@Req() req: Request, @Res() res: Response) {
+    this.require(req);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="casos-minijavi.json"'); res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(await this.workshop.exportCases()));
+  }
+
   // ---- interesados (solo desde un dispositivo registrado) ----
   /** Interesados con su calificacion (puntos, nivel y desglose). El puntaje ordena y sugiere: no cambia nada por si solo. */
   @Get('leads')
