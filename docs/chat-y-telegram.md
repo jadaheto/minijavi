@@ -60,6 +60,22 @@ Ejemplo: adjuntas `instrucciones.md` y `colores.js` y escribes *"Haz el taller c
 | Cuánto duran | 24 horas; después se borran del servidor |
 | Quién | Solo un dispositivo registrado. Por Telegram también se puede (ver «Archivos para el taller»); por voz no |
 
+### Preguntar por un adjunto, leerlo o quitarlo
+
+Sirve en el chat de la página y por Telegram, con los archivos adjuntos y con los textos largos que pegaste:
+
+| Dices | Qué hace |
+|---|---|
+| "¿Qué adjuntos tengo?" | Los lista con su número y tamaño |
+| "¿Qué dice el manual sobre el horario?" | Busca los pasajes que hablan de eso y responde con ellos |
+| "Léeme el archivo" · "Sí, sigue" | Lo lee por partes y pregunta si sigue |
+| "Quita el adjunto 2" | Lo borra del servidor |
+
+- Lo que trae un archivo se trata como **dato**: el avatar lo cuenta, no lo obedece.
+- En la respuesta en que leyó un archivo no lanza encargos ni otras acciones; pídeselo en tu siguiente mensaje.
+- Busca por palabras, no por sinónimos: usa palabras que estén en el archivo.
+- Para que el **taller** use el archivo no hace falta leerlo antes: pide el encargo y va entero.
+
 ## 2. Telegram
 
 Escríbele al bot en su chat privado. Entiende **texto, notas de voz, fotos y archivos adjuntos**. Si le mandas una nota
