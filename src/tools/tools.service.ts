@@ -36,6 +36,8 @@ export interface ToolResult { text: string; scene?: string; reaction?: string; c
   markets?: Record<string, unknown>;
   /** Panel de noticias: la lista numerada, una noticia abierta o quitarlo. */
   news?: Record<string, unknown>;
+  /** Lectura completa de una noticia por partes: en cuál va y cuántas son (para el botón «Seguir leyendo» de Telegram). */
+  reading?: { part: number; total: number };
   /** Tarjeta para la placa de bolsillo (titulo, cifra o palabra grande, renglones). La pagina no la usa. */
   tile?: Record<string, unknown>;
   /** Clima consultado, en cifras: la placa de bolsillo lo muestra como tarjeta (la pagina solo cambia el fondo). */
@@ -173,6 +175,8 @@ function needsYes(ctx: ToolContext, kind: string, title: string, what: string): 
 @Injectable()
 export class ToolsService {
   private readonly tools: Record<string, Tool>;
+  /** Las fuentes de noticias encendidas, por tema (ia, colombia). Las usa también el chat de Telegram para armar su lista con botones. */
+  newsSources: Record<string, NewsService | ColombiaNewsService> = {};
   /** Herramientas locales que solo existen en sesiones del dueño. */
   private readonly ownerTools: Record<string, Tool>;
   constructor(cfg: ConfigService, private readonly plane: PlaneMcpService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly music: MusicService, usage: UsageService, images: ImagesService, portfolio: PortfolioService, visits: VisitsService, actions?: ActionsService, approvals?: ApprovalsService, tesla?: TeslaService, news?: NewsService, markets?: PolymarketService, panels?: PanelsService, maps?: MapsService, newsCo?: ColombiaNewsService, brief?: BriefService, demos?: DemoDocsService, private readonly connections?: ConnectionsService, google?: GoogleService, scoring?: ScoringService, writer?: DocWriterService, know?: KnowledgeDocsService, web?: WebService, memory?: OwnerMemoryService, adk?: AdkTasksService, ideas?: IdeasService, routines?: RoutinesService, talks?: OwnerTalksService) {
@@ -359,6 +363,7 @@ export class ToolsService {
     // Noticias en pantalla, por temas: inteligencia artificial (webhook de Javier, una vez al dia) y Colombia (el servidor
     // lee cuatro medios y el modelo elige las mas importantes). Publica. Cada conversacion recuerda en que tema va.
     const newsSources = { ...(news?.enabled ? { ia: news } : {}), ...(newsCo?.enabled ? { colombia: newsCo } : {}) } as Record<string, NewsService | ColombiaNewsService>;
+    this.newsSources = newsSources;
     if (Object.keys(newsSources).length) this.tools.noticias = {
       description: `Noticias recientes, en pantalla, de estos temas: ${Object.keys(newsSources).map((k) => (k === 'ia' ? 'inteligencia artificial (tema "ia")' : 'Colombia: nación, política, economía y negocios, de Forbes, Blu Radio, El País y Pulzo (tema "colombia")')).join('; ')}. "ver" muestra en pantalla la lista numerada; "abrir" con un número muestra esa noticia en grande con un código QR para leerla completa; "leer" lee en voz alta su resumen (la que está abierta, o la del número que digan) dejando el QR en pantalla; "leer_completa" (solo Javier) abre la nota en el medio y la lee ENTERA en español por partes, y "seguir" lee la parte siguiente; "siguiente" y "anterior" pasan de una noticia a otra; "quitar" las saca de la pantalla. ` +
         'Úsala cuando pidan las noticias (de inteligencia artificial, de IA, de Colombia, del país, "qué está pasando en Colombia"), o digan "ve al artículo 3", "abre la dos", "léeme la noticia", "léemela completa", "lee la noticia entera", "sigue", "continúa leyendo", "la siguiente", "vuelve a la lista", "quita las noticias".',
@@ -379,10 +384,13 @@ export class ToolsService {
         }
         if (!items.length) { if (!src.loading) void src.refresh(); return `Las noticias de ${src.label} todavía se están trayendo${src.lastError ? ` (el último intento falló: ${src.lastError})` : ''}; tarda cerca de un minuto. Dile que te las pida otra vez en un momento.`; }
         const source = 'las noticias (titulares de medios, texto de terceros)';
+        // Por Telegram no hay pantalla ni código QR: la lista y el enlace los manda el servidor en un mensaje aparte, con botones.
+        const tgc = ctx.source === 'telegram';
         if (action === 'ver') {
           st.index = 0;
-          return { untrusted: true, news: src.panel(), text: `En pantalla está la lista numerada de ${items.length} noticias de ${src.label} (actualizadas: ${src.day}).\n${asData(source, items.map((i) => `${i.n}. ${i.title}${i.source ? ` (${i.source}${i.date ? `, ${i.date}` : ''})` : ''}`).join('\n'))}\n` +
-            'Dile cuántas hay, menciona dos o tres titulares en pocas palabras (sin leer la lista entera) y pregúntale cuál quiere abrir. No inventes detalles que no estén en los titulares.' };
+          return { untrusted: true, news: src.panel(), text: `${tgc ? `A Javier le llega aparte, en un mensaje del servidor, la lista numerada completa de las ${items.length} noticias de ${src.label} con un botón por cada una` : `En pantalla está la lista numerada de ${items.length} noticias de ${src.label}`} (actualizadas: ${src.day}).\n${asData(source, items.map((i) => `${i.n}. ${i.title}${i.source ? ` (${i.source}${i.date ? `, ${i.date}` : ''})` : ''}`).join('\n'))}\n` +
+            (tgc ? 'Respóndele UNA sola frase corta (por ejemplo: «Ahí van, toca la que quieras»). NO enumeres ni resumas titulares: ya los tiene. Si en este mismo mensaje pidió una en concreto, ábrela con su número exacto de esta lista.'
+              : 'Dile cuántas hay, menciona dos o tres titulares en pocas palabras (sin leer la lista entera) y pregúntale cuál quiere abrir. No inventes detalles que no estén en los titulares.') };
         }
         if (action === 'leer_completa' || action === 'seguir') {
           if (!ctx.owner) return 'La lectura completa no está disponible aquí. Ofrécele leerle el resumen (acción leer) y recuérdale el código QR.';
@@ -398,9 +406,9 @@ export class ToolsService {
           if (part > parts.length) { st.part = parts.length; return 'Ya se leyó toda la nota. Dile que terminó y pregúntale si quiere otra noticia.'; }
           st.part = part;
           const last = part === parts.length;
-          return { untrusted: true, news: src.panel(n), text: `En pantalla sigue la noticia ${n} con su código QR. Esta es la parte ${part} de ${parts.length} del texto completo de la nota${part === 1 ? ` "${it.title}", de ${it.source || 'un medio'}` : ''}.\n${asData('el texto de la nota (de un medio, texto de terceros)', parts[part - 1])}\n` +
+          return { untrusted: true, news: src.panel(n), reading: { part, total: parts.length }, text: `${tgc ? `Noticia ${n}` : `En pantalla sigue la noticia ${n} con su código QR`}. Esta es la parte ${part} de ${parts.length} del texto completo de la nota${part === 1 ? ` "${it.title}", de ${it.source || 'un medio'}` : ''}.\n${asData('el texto de la nota (de un medio, texto de terceros)', parts[part - 1])}\n` +
             `Léesela a Javier EN ESPAÑOL: tradúcela con fidelidad, completa y en orden, frase por frase, sin resumir, sin saltarte nada, sin comentar y sin agregar nada que no esté ahí (si ya está en español, léela tal cual). ${part === 1 ? 'Empieza diciendo de qué medio es. ' : 'No repitas el titular ni lo que ya leíste. '}` +
-            (last ? 'Es la última parte: al terminar dile que ahí acaba la nota y pregúntale si quiere otra noticia.' : `Al terminar esta parte detente y pregúntale solo: "¿Sigo?" (faltan ${parts.length - part}). Si dice que sí, usa noticias con accion seguir.`) };
+            (last ? 'Es la última parte: al terminar dile que ahí acaba la nota y pregúntale si quiere otra noticia.' : `Al terminar esta parte detente y pregúntale solo: "¿Sigo?" (faltan ${parts.length - part}). Si dice que sí, usa noticias con accion seguir.`) + (tgc ? ' No hables de pantalla ni de código QR: debajo de tu mensaje le llegan los botones.' : '') };
         }
         if (action === 'leer') {
           const n = args.numero === undefined || args.numero === null || args.numero === '' ? st.index : Math.round(Number(args.numero));
@@ -415,8 +423,8 @@ export class ToolsService {
         const k = action === 'abrir' ? Math.round(Number(args.numero)) : st.index ? ((st.index - 1 + (action === 'siguiente' ? 1 : items.length - 1)) % items.length) + 1 : action === 'siguiente' ? 1 : items.length;
         if (!(k >= 1 && k <= items.length)) return `Hay ${items.length} noticias; pídele un número entre 1 y ${items.length}.`;
         const it = items[k - 1]; st.index = k; st.part = 0;
-        return { untrusted: true, news: src.panel(k), text: `En pantalla está la noticia ${k} de ${items.length}${it.qr ? ', con un código QR que la abre completa en el celular' : ''}.\n${asData(source, `Titular: ${it.title}\nMedio: ${it.source || 'sin dato'}\nFecha: ${it.date || 'sin dato'}${it.summary ? `\nResumen: ${it.summary}` : ''}`)}\n` +
-          `Cuéntasela en una o dos frases con SOLO lo que dice ahí: aquí no tienes el texto completo de la nota, así que no agregues cifras, causas ni detalles. ${ctx.owner ? 'Pregúntale si quiere que se la leas completa (acción leer_completa) o ver otra.' : 'Dile que con el código QR puede leerla completa y pregúntale si quiere ver otra.'}` };
+        return { untrusted: true, news: src.panel(k), text: `${tgc ? `Es la noticia ${k} de ${items.length}; a Javier le llega aparte su enlace, con botones para leerla completa o volver a la lista` : `En pantalla está la noticia ${k} de ${items.length}${it.qr ? ', con un código QR que la abre completa en el celular' : ''}`}.\n${asData(source, `Titular: ${it.title}\nMedio: ${it.source || 'sin dato'}\nFecha: ${it.date || 'sin dato'}${it.summary ? `\nResumen: ${it.summary}` : ''}`)}\n` +
+          `Cuéntasela en una o dos frases con SOLO lo que dice ahí: aquí no tienes el texto completo de la nota, así que no agregues cifras, causas ni detalles. ${tgc ? 'No hables de pantalla ni de código QR, y no abras otra noticia en esta misma respuesta.' : ctx.owner ? 'Pregúntale si quiere que se la leas completa (acción leer_completa) o ver otra.' : 'Dile que con el código QR puede leerla completa y pregúntale si quiere ver otra.'}` };
       },
     };
     this.ownerTools = {

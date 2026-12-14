@@ -213,3 +213,32 @@ No hay variables nuevas obligatorias. Las que influyen:
 
 El bot no debe tener un webhook configurado, y solo un servidor puede escucharlo a la vez: no arranques uno local con el
 token de producción.
+
+## Noticias por Telegram: lista con botones
+
+`/ia` y `/noticias` (o pedirlas con palabras) mandan **la lista completa**, numerada, con **un botón por noticia**:
+
+```
+📰 Noticias de Colombia · 14 de diciembre
+
+1. Titular de la primera · El País
+2. Titular de la segunda · Pulzo
+…
+[ 1 ] [ 2 ] [ 3 ] [ 4 ]
+[ 5 ] [ 6 ] [ 7 ] [ 8 ]
+```
+
+- **Tocar un número** abre esa noticia: titular, medio, resumen y su enlace, con los botones **Leer completa** y **Volver
+  a la lista**. Esto lo hace el servidor, sin pasar por el modelo: siempre es la que tocaste.
+- **Leer completa** la lee por partes, traducida al español si viene en otro idioma; debajo de cada parte queda el botón
+  **Seguir leyendo**.
+- **Si prefieres escribir** ("dame la del salario mínimo"), también sirve: mientras tengas una lista a la vista (hasta 90
+  minutos), el avatar la recibe como dato en cada mensaje y abre la que es. Si dos titulares hablan de lo mismo, puede
+  abrir cualquiera de los dos: con el botón no hay duda.
+- Llega **un solo enlace**: el de la noticia que quedó abierta.
+- Si la lista cambió desde que te llegó (las de Colombia se renuevan cada hora), un botón viejo abre **su** noticia aunque
+  haya cambiado de número; si ya no está, te lo dice y te manda la lista de ahora.
+
+Antes la lista solo existía dentro de la respuesta del avatar y en el mensaje siguiente él ya no la tenía: por eso abría
+otra noticia y mandaba enlaces que no correspondían.
+

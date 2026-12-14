@@ -133,6 +133,17 @@ export class TelegramService implements OnApplicationBootstrap, OnModuleDestroy 
       return Number(d.result?.message_id) || null;
     } catch (e) { this.log.warn(`no se pudo enviar por Telegram (${(e as Error).name})`); return null; }
   }
+  /** Mensaje con botones en varias filas (hasta 8 por fila, 100 en total: limites del Bot API). Sin vista previa de enlaces. */
+  async sendRows(text: string, rows: TgButton[][]): Promise<number | null> {
+    if (!this.enabled) return null;
+    const keyboard = rows.filter((r) => r.length).slice(0, 12).map((r) => r.slice(0, 8).map((b) => ({ text: b.text.slice(0, 40), callback_data: b.data.slice(0, 64) })));
+    try {
+      const res = await this.api('sendMessage', { chat_id: this.cfg.telegramChatId, text: text.slice(0, 3900), link_preview_options: { is_disabled: true }, ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}) });
+      const d: any = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) { this.log.warn(`Telegram respondió ${res.status} al enviar`); return null; }
+      return Number(d.result?.message_id) || null;
+    } catch (e) { this.log.warn(`no se pudo enviar por Telegram (${(e as Error).name})`); return null; }
+  }
   /** Cambia el texto de un mensaje ya enviado y le quita los botones. */
   async edit(messageId: number, text: string): Promise<void> {
     if (!this.enabled || !messageId) return;

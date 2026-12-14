@@ -6073,14 +6073,86 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     await C.reset(); { const m0 = media.length; script = [call('trayecto', { destino: 'Montería' }), say('Son 2 h 15 min, 117 km. Te mando el mapa.')]; await C.onMessage(msg('cuánto me demoro a Montería')); await C.idle();
       must(media.length === m0 + 1 && media[m0].mime === 'image/png' && media[m0].caption === 'Trayecto' && media[m0].n === 504, 'el mapa llega como foto');
       mapRef = '/mapas/eeeeeeeeeeeeeeeeeeeeeeee.png'; const o0 = out.length; script = [call('trayecto', { destino: 'Corozal' }), say('20 minutos.')]; await C.onMessage(msg('¿y a Corozal?')); await C.idle(); must(media.length === m0 + 1 && out.slice(o0).includes('No pude mandarte el mapa.'), 'si el mapa ya no está, se dice'); }
-    { const o0 = out.length; script = [call('noticias', { accion: 'ver' }), say('Hay dos.')]; await C.onMessage(msg('noticias')); await C.idle(); must(out.length === o0 + 1, 'la lista no manda enlaces');
-      script = [call('noticias', { accion: 'abrir', numero: 2 }), say('Trata de…')]; await C.onMessage(msg('abre la 2')); await C.idle(); must(out[out.length - 1] === '🔗 Noticia · El Medio\nhttps://medio.test/nota', `la noticia abierta llega con su enlace: ${out[out.length - 1]}`);
-      const o1 = out.length; script = [call('noticias', { accion: 'abrir', numero: 2 }), say('Sigue así…')]; await C.onMessage(msg('sigue')); await C.idle(); must(out.length === o1 + 1, 'el mismo enlace no se repite');
-      script = [call('noticias', { accion: 'abrir', numero: 1 }), say('La primera…')]; const o2 = out.length; await C.onMessage(msg('abre la 1')); await C.idle(); must(out.length === o2 + 1, 'un enlace que no es https no se manda'); }
+    { const o0 = out.length; script = [call('noticias', { accion: 'ver' }), say('Hay dos.')]; await C.onMessage(msg('noticias')); await C.idle(); must(out.length === o0 + 2 && /^📰 Noticias de /.test(out[out.length - 1]) && /Toca un número/.test(out[out.length - 1]) && !/https?:/.test(out[out.length - 1]), 'la lista llega aparte, completa y sin enlaces');
+      script = [call('noticias', { accion: 'abrir', numero: 2 }), say('Trata de…')]; await C.onMessage(msg('abre la 2')); await C.idle(); must(/^🔗 2\..*El Medio\nhttps:\/\/medio\.test\/nota$/.test(out[out.length - 1]), `la noticia abierta llega con su enlace: ${out[out.length - 1]}`);
+      const o1 = out.length; script = [call('noticias', { accion: 'abrir', numero: 2 }), say('Sigue así…')]; await C.onMessage(msg('sigue')); await C.idle(); must(out.length === o1 + 2 && /^📰 2\./.test(out[out.length - 1]) && !/https?:/.test(out[out.length - 1]), 'el mismo enlace no se repite');
+      script = [call('noticias', { accion: 'abrir', numero: 1 }), say('La primera…')]; const o2 = out.length; await C.onMessage(msg('abre la 1')); await C.idle(); must(out.length === o2 + 2 && !/https?:/.test(out[out.length - 1]), 'un enlace que no es https no se manda'); }
     const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8');
     must(/const tgOne = ctx\.source === 'telegram', count = tgOne \? 1 : 3;/.test(tsrc) && /images\.reserveGeneration\(count\)/.test(tsrc) && /generateSet\(prompt, String\(args\.formato \?\? 'horizontal'\), count, base\)/.test(tsrc) && /ctx\.owner && \(ctx\.car \|\| ctx\.source === 'telegram'\) && tesla\?\.connected/.test(tsrc) && /card: \{ link: f\.link, title: 'Documento creado'/.test(tsrc) && /card: \{ link: f\.link, title: 'Hoja creada'/.test(tsrc) && /card: \{ link: f\.link, title: 'Presentación creada'/.test(tsrc), 'la herramienta real genera y cobra UNA imagen por Telegram, usa la ubicación del carro si no hay otra y entrega el enlace del archivo creado');
     rmSync(dir, { recursive: true, force: true }); await P.db.query('DELETE FROM tg_messages');
     return 'generar una imagen pide el «sí», llega UNA foto con el aviso y queda como base para pedir cambios; documentos, hojas y presentaciones llegan con su enlace (solo de Google, armado por el servidor); el mapa del trayecto llega como foto; una noticia abierta trae su enlace https una vez; lo que no se pudo mandar se dice';
+  });
+
+  await check('Telegram, noticias con botones: la lista la arma el servidor, cada botón abre SU noticia sin pasar por el modelo, y al escribir «la de…» el modelo tiene la lista', async () => {
+    const { TelegramChatService, newsListMessage, newsItemMessage, newsKey, NEWS_PREFIX, NEWS_COMMANDS, TG_MENU } = await import('../telegram/telegram-chat.service');
+    const { TelegramService } = await import('../ops/telegram.service');
+    await P.db.query('DELETE FROM tg_messages');
+    // 1) Los mensajes: todos los titulares, un botón por número, y la huella del enlace en cada botón.
+    const mk = (n: number, title: string, source: string, link: string, summary = '') => ({ n, title, source, date: '14 dic', link, summary });
+    const IA = [mk(1, '¿La IA salva o mata la confianza en las redacciones?', 'The Guardian', 'https://guardian.test/ia'), mk(2, 'Los verdes piden controles urgentes de IA', 'The Verge', 'https://verge.test/verdes'), mk(3, 'Médicos cobran 500 dólares la hora por crear clones de IA de sí mismos', 'MIT Technology Review', 'https://mit.test/clones', 'Las farmacéuticas pagan por entrevistar clones de médicos.'), mk(4, 'El CEO de Anthropic habla de riesgo', 'Xataka', 'https://xataka.test/ceo'), mk(5, 'Chips nuevos <b>ya</b>\n llegan', 'Ars', 'http://inseguro.test/x')];
+    const CO = Array.from({ length: 8 }, (_, i) => mk(i + 1, i === 5 ? 'Hora cero por el salario mínimo 2027' : `Titular de Colombia ${i + 1}`, i === 5 ? 'Pulzo' : 'Blu Radio', `https://co.test/n${i + 1}`, `Resumen ${i + 1}.`));
+    const lm = newsListMessage('ia', 'inteligencia artificial', '14 de diciembre', IA), lc = newsListMessage('colombia', 'Colombia', 'hoy', CO);
+    must(/^📰 Noticias de inteligencia artificial · 14 de diciembre\n\n1\. ¿La IA salva/.test(lm.text) && /3\. Médicos cobran 500 dólares la hora por crear clones de IA de sí mismos · MIT Technology Review/.test(lm.text) && /Toca un número/.test(lm.text) && !/https?:/.test(lm.text) && lm.rows.length === 1 && lm.rows[0].map((b) => b.text).join() === '1,2,3,4,5' && lm.rows[0][2].data === `nw:o:ia:3:${newsKey('https://mit.test/clones')}`
+      && lc.rows.length === 2 && lc.rows.every((r) => r.length === 4) && [...lm.rows, ...lc.rows].flat().every((b) => b.data.length <= 64) && /^[0-9a-f]{6}$/.test(newsKey('x')) && NEWS_PREFIX === 'nw:', `la lista trae todos los titulares y un botón por número: ${JSON.stringify(lm.rows[0][2])}`);
+    const im = newsItemMessage('ia', 3, IA[2]), ins = newsItemMessage('ia', 5, IA[4]);
+    must(/^3\. Médicos cobran/.test(im.text) && /MIT Technology Review · 14 dic/.test(im.text) && /Las farmacéuticas pagan/.test(im.text) && /🔗 https:\/\/mit\.test\/clones$/.test(im.text) && im.rows[0].map((b) => b.text).join() === 'Leer completa,Volver a la lista' && im.rows[0][1].data === 'nw:l:ia' && !/https?:/.test(ins.text) && ins.rows[0].map((b) => b.text).join() === 'Volver a la lista' && /solo llegó el titular/.test(ins.text), 'la noticia abierta: titular, medio, resumen, enlace https y sus dos botones');
+    // 2) El chat, con fuentes de noticias simuladas y un Telegram que anota lo que sale.
+    let script: any[][] = []; const sent: { text: string; rows?: any[][] }[] = [], llmMsgs: any[][] = [], ran: { name: string; args: any }[] = [];
+    const ftg: any = { onMessage: () => undefined, onPrefix: (_p: string, fn: any) => { press = fn; }, send: async (t: string) => { sent.push({ text: t }); return 1; }, say: async (t: string) => { sent.push({ text: t }); return 1; }, sendRows: async (t: string, rows: any[][]) => { sent.push({ text: t, rows }); return 1; }, action: async () => undefined, voice: async () => true, setCommands: async () => true };
+    let press: (p: any) => Promise<void> = async () => undefined;
+    const llm: any = { chat: async function* (m: any[]) { const step = script.shift(); if (!step) throw new Error('sin guion'); llmMsgs.push(m.map((x) => ({ ...x }))); for (const ev of step) yield ev; } };
+    const call = (name: string, args: any = {}) => [{ type: 'tool_calls', calls: [{ id: `t${Math.random()}`, name, arguments: JSON.stringify(args) }] }], say = (t: string) => [{ type: 'text', delta: t }];
+    const src = (label: string, items: any[]) => ({ label, day: 'hoy', items, loading: false, lastError: '', fresh: 0, ensureFresh: async function (this: any) { this.fresh++; }, refresh: async () => undefined });
+    const sources: any = { ia: src('inteligencia artificial', IA), colombia: src('Colombia', CO) };
+    const ftools: any = { newsSources: sources, definitions: async () => [{ type: 'function', function: { name: 'noticias', description: '', parameters: {} } }],
+      run: async (name: string, raw: string, _o: boolean, ctx: any) => { const args = JSON.parse(raw); ran.push({ name, args }); if (args.tema) ctx.news.section = args.tema; const sec = ctx.news.section ?? 'ia', items = sources[sec].items;
+        if (args.accion === 'ver') return { text: 'lista', untrusted: true, news: { action: 'list', title: `Noticias de ${sources[sec].label}`, day: 'hoy', items, index: 0 } };
+        if (args.accion === 'leer_completa' || args.accion === 'seguir') { const n = args.numero ?? ctx.news.index; ctx.news.index = n; ctx.news.part = (args.accion === 'seguir' ? ctx.news.part ?? 0 : 0) + 1; return { text: 'parte', untrusted: true, news: { action: 'open', items, index: n }, reading: { part: ctx.news.part, total: 2 } }; }
+        ctx.news.index = args.numero; return { text: 'abierta', untrusted: true, news: { action: 'open', items, index: args.numero } }; } };
+    const cfgT: any = { telegramChat: true, telegramButtons: true, telegramChatHour: 60, telegramChatDays: 7, systemPrompt: 'BASE.', costenoPrompt: '', ownerPrompt: 'DUEÑO.', ttsProvider: 'browser', deepgramModel: 'nova-3', deepgramApiKey: 'k', adkFlowMb: 15, knowDocMb: 10, publicUrl: 'https://ejemplo.test' };
+    const C = new TelegramChatService(cfgT, P.db, ftg, llm, ftools, usage); C.joinMs = 5; await C.onModuleInit();
+    const msg = (text: string) => ({ id: 1, at: new Date(), text }), tap = async (data: string) => { const answers: string[] = []; await press({ data, answer: async (t: string) => { answers.push(t); }, edit: async () => undefined }); await C.idle(); return answers; };
+    const lastUser = () => String([...llmMsgs.at(-1)!].reverse().find((m: any) => m.role === 'user')?.content ?? '');
+    // /ia: sin modelo, lista con botones.
+    await C.onMessage(msg('/ia')); await C.idle();
+    must(sent.length === 1 && /^📰 Noticias de inteligencia artificial/.test(sent[0].text) && sent[0].rows!.flat().length === 5 && llmMsgs.length === 0 && sources.ia.fresh === 1 && NEWS_COMMANDS.ia === 'ia' && NEWS_COMMANDS.noticias === 'colombia' && TG_MENU.some((c) => c.command === 'ia') && TG_MENU.some((c) => c.command === 'noticias'), `el comando manda la lista sin pasar por el modelo: ${sent[0]?.text.slice(0, 60)}`);
+    // Tocar el 3: sale ESA noticia, del servidor.
+    const a3 = await tap(sent[0].rows![0][2].data);
+    must(sent.length === 2 && /^3\. Médicos cobran 500 dólares/.test(sent[1].text) && /https:\/\/mit\.test\/clones/.test(sent[1].text) && sent[1].rows![0].map((b: any) => b.text).join() === 'Leer completa,Volver a la lista' && llmMsgs.length === 0 && a3.join() === '', 'el botón 3 abre la noticia 3, sin modelo');
+    // La lista cambió (la 3 ahora es la 1): el botón viejo abre la MISMA noticia, no la que hoy ocupa ese número.
+    const old = sent[0].rows![0][2].data; sources.ia.items = [IA[2], IA[0], IA[1]]; await tap(old);
+    must(/^1\. Médicos cobran/.test(sent.at(-1)!.text), 'un botón viejo sigue a su noticia aunque cambie de número');
+    sources.ia.items = [IA[0], IA[1]]; const gone = await tap(old);
+    must(gone.join() === 'Esa lista ya cambió.' && /^📰 Noticias de inteligencia artificial/.test(sent.at(-1)!.text) && /ya cambió/.test(sent.at(-2)!.text) && sent.at(-1)!.rows!.flat().length === 2, 'si la noticia ya no está, se dice y llega la lista de ahora');
+    sources.ia.items = IA;
+    // Volver a la lista y leer completa (esta sí pasa por el modelo: hay que traducir), con su botón de seguir.
+    await tap('nw:l:ia'); must(/^📰 Noticias de inteligencia artificial/.test(sent.at(-1)!.text), 'volver a la lista');
+    script = [call('noticias', { accion: 'leer_completa', numero: 3 }), say('Del MIT Technology Review: …¿Sigo?')]; await tap(`nw:f:ia:3:${newsKey(IA[2].link)}`);
+    must(ran.at(-1)!.args.accion === 'leer_completa' && ran.at(-1)!.args.numero === 3 && /tocó el botón «Leer completa» de la noticia 3/.test(lastUser()) && sent.at(-2)!.text.startsWith('Del MIT') && sent.at(-1)!.text === 'Parte 1 de 2.' && sent.at(-1)!.rows![0].map((b: any) => b.text).join() === 'Seguir leyendo,Volver a la lista', `leer completa va al modelo con el número exacto: ${sent.at(-1)!.text}`);
+    script = [call('noticias', { accion: 'seguir' }), say('…y ahí termina.')]; await tap('nw:m');
+    must(ran.at(-1)!.args.accion === 'seguir' && sent.at(-1)!.text === 'Fin de la nota.' && sent.at(-1)!.rows![0].map((b: any) => b.text).join() === 'Volver a la lista', 'seguir leyendo hasta el final');
+    // 3) Escrito: «la del salario mínimo». El modelo recibe la lista vigente como dato y abre UNA; sale un solo enlace, el de esa.
+    await C.onMessage(msg('/noticias')); await C.idle();
+    const n0 = sent.length; script = [call('noticias', { accion: 'abrir', tema: 'colombia', numero: 6 }), say('Es la de Pulzo: se vence el primer plazo.')]; await C.onMessage(msg('Dime la del salario mínimo')); await C.idle();
+    must(/lista numerada de noticias de Colombia/.test(lastUser()) && /6\. Hora cero por el salario mínimo 2027 \(Pulzo\)/.test(lastUser()) && /<<<DATOS/.test(lastUser()) && /número EXACTO/.test(lastUser()) && sent.length === n0 + 2 && /^🔗 6\. Hora cero por el salario mínimo 2027 · Pulzo\nhttps:\/\/co\.test\/n6$/.test(sent.at(-1)!.text) && sent.at(-1)!.rows![0][0].data === `nw:f:colombia:6:${newsKey('https://co.test/n6')}`, `con la lista a la vista el modelo abre la que es y llega SU enlace: ${sent.at(-1)!.text}`);
+    // Si el modelo abre dos en la misma respuesta, solo sale la última (antes salían los dos enlaces).
+    const n1 = sent.length; script = [call('noticias', { accion: 'abrir', numero: 7 }), call('noticias', { accion: 'abrir', numero: 2 }), say('Era la 2.')]; await C.onMessage(msg('la de la vía')); await C.idle();
+    must(sent.length === n1 + 2 && /^🔗 2\. Titular de Colombia 2/.test(sent.at(-1)!.text) && !sent.slice(n1).some((x) => /n7/.test(x.text)), 'de varias abiertas en una respuesta solo sale la última');
+    // Pedidas con palabras (pasa por el modelo): la lista llega igual, completa y con botones.
+    const n2 = sent.length; script = [call('noticias', { accion: 'ver', tema: 'ia' }), say('Ahí van, toca la que quieras.')]; await C.onMessage(msg('qué hay de inteligencia artificial')); await C.idle();
+    must(sent.length === n2 + 2 && sent[n2].text === 'Ahí van, toca la que quieras.' && /^📰 Noticias de inteligencia artificial/.test(sent.at(-1)!.text) && sent.at(-1)!.rows!.flat().length === 5, 'pedida con palabras, la lista llega con sus botones');
+    // La lista deja de acompañar los mensajes cuando pasa su tiempo, y /nuevo la olvida.
+    const t = Date.now(); C.now = () => new Date(t + 100 * 60_000); script = [say('Hola.')]; await C.onMessage({ id: 1, at: new Date(t + 100 * 60_000), text: 'hola' }); await C.idle();
+    must(!/lista numerada de noticias/.test(lastUser()), 'pasado un rato, la lista ya no va en cada mensaje'); C.now = () => new Date();
+    // 4) Sin botones en el bot: sale el texto. Texto para Telegram en la herramienta real: sin «pantalla» ni QR.
+    const plain: string[] = [], C2 = new TelegramChatService(cfgT, P.db, { onMessage: () => undefined, send: async (x: string) => { plain.push(x); return 1; }, say: async (x: string) => { plain.push(x); return 1; }, action: async () => undefined } as any, llm, ftools, usage); await C2.onModuleInit(); await C2.onMessage(msg('/noticias')); await C2.idle();
+    must(plain.length === 1 && /^📰 Noticias de Colombia/.test(plain[0]) && /8\. Titular de Colombia 8/.test(plain[0]), 'sin botones, al menos llega la lista');
+    const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8'), body: any[] = []; const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: any, init: any) => { body.push(JSON.parse(init.body)); return new Response(JSON.stringify({ ok: true, result: { message_id: 9 } }), { status: 200 }); }) as any;
+    try { const T = new TelegramService({ telegramBotToken: 't', telegramChatId: '55', telegramButtons: true } as any); must((await T.sendRows('x', [[{ text: '1', data: 'nw:o:ia:1:abcdef' }], [], Array.from({ length: 11 }, (_, i) => ({ text: String(i), data: 'd'.repeat(80) }))])) === 9, 'sendRows no devolvió el mensaje'); } finally { globalThis.fetch = realFetch; }
+    must(body[0].chat_id === '55' && body[0].reply_markup.inline_keyboard.length === 2 && body[0].reply_markup.inline_keyboard[1].length === 8 && body[0].reply_markup.inline_keyboard[1][0].callback_data.length === 64 && body[0].link_preview_options.is_disabled === true && /const tgc = ctx\.source === 'telegram'/.test(tsrc) && /NO enumeres ni resumas titulares/.test(tsrc) && /no abras otra noticia en esta misma respuesta/.test(tsrc), 'botones en filas dentro de los límites, solo al chat de Javier');
+    await P.db.query('DELETE FROM tg_messages');
+    return 'lista completa con botones; el botón abre su noticia aunque cambie de número; leer completa y seguir; «la del salario mínimo» con la lista como dato; un solo enlace';
   });
 
   await check('Telegram, entrega 3: pensar una idea por chat con su borrador, cambiar un interesado con el «sí» y controlar Spotify en otro dispositivo', async () => {
