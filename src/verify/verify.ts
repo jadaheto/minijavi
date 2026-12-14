@@ -6357,7 +6357,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       const run = async (args: any, ctx: any = {}) => { const r = await tools.run('programar', JSON.stringify(args), true, { origin: 'http://x', ...ctx }); return typeof r === 'string' ? r : r.text; };
       const ctxA = { attach: { items: s1.attach } };
       must(/bocetos/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true })) && started.length === 0, 'sin adjuntos, un proyecto nuevo sigue pasando por bocetos');
-      must(/adjunto 9 no existe/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1, 9] }, ctxA)) && /solo se pueden pasar desde el chat/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1] })) && /como máximo 3/.test(await run({ proyecto: 'h', encargo: 'landing de heladería', adjuntos: [1, 2, 3, 4] }, ctxA)) && started.length === 0, 'un número que no existe, una conversación sin adjuntos o demasiados: no arranca');
+      must(/adjunto 9 no existe/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1, 9] }, ctxA)) && /no hay archivos adjuntos/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1] })) && /como máximo 3/.test(await run({ proyecto: 'h', encargo: 'landing de heladería', adjuntos: [1, 2, 3, 4] }, ctxA)) && started.length === 0, 'un número que no existe, una conversación sin adjuntos o demasiados: no arranca');
       const okRun = await run({ proyecto: 'heladería polo', encargo: 'Sigue las instrucciones de adjuntos/instrucciones.md y usa la paleta de adjuntos/colores.js', nuevo: true, adjuntos: [1, 2, 2] }, ctxA);
       must(started.length === 1 && started[0][3] === true && started[0][6].files.length === 2 && started[0][6].files[0].name === 'instrucciones.md' && /heladería/.test(started[0][6].files[0].text) && /ARCHIVOS ADJUNTOS DE JAVIER/.test(started[0][1]) && /adjuntos\/colores\.js/.test(started[0][1]) && /2 archivos adjuntos/.test(okRun), `con adjuntos arranca directo, con los archivos enteros y la nota en el encargo: ${okRun}`);
       // 5) En el proyecto: carpeta adjuntos/, legible, y la nota que los vuelve parte del encargo.
@@ -6372,6 +6372,63 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       files.onModuleDestroy();
     } finally { rmSync(tmp, { recursive: true, force: true }); }
     return 'archivos de texto de hasta ADJUNTOS_MB (por contenido, sin claves, 24 h) subidos solo con dispositivo registrado; el modelo ve el comienzo como dato y los pasa al taller por número con programar; quedan enteros en adjuntos/ del proyecto con una nota que los hace parte del encargo; un texto pegado largo llega entero hasta 12.000 caracteres y además queda como adjunto';
+  });
+
+  await check('Adjuntos por Telegram: varios archivos de texto pasan al taller con su número y el «sí» de Javier; un texto largo queda como adjunto', async () => {
+    const { TelegramChatService, FILE_TOOL } = await import('../telegram/telegram-chat.service');
+    const { AttachmentsService } = await import('../attachments/attachments.service');
+    await P.db.query('DELETE FROM tg_messages');
+    const tmp = mkdtempSync(join(tmpdir(), 'minijavi-adjuntos-tg-'));
+    try {
+      const files = new AttachmentsService({ attachEnabled: true, attachMb: 1, attachMax: 5, dataDir: tmp } as any);
+      must((FILE_TOOL.function.parameters.properties.accion.enum as string[]).join() === 'leer,conocimiento,taller', 'la herramienta del archivo ofrece la acción taller');
+      const bodies: Record<string, Buffer> = { md: Buffer.from('# Instrucciones\nHaz una landing de heladería.\n' + 'Detalle del taller. '.repeat(80)), js: Buffer.from('export const colores = { polar: "#0B3D91" };\n'), key: Buffer.from('const k = "sk-ant-' + 'c'.repeat(30) + '";'), bin: Buffer.from([1, 0, 2, 3]) };
+      let script: any[][] = [];
+      const out: string[] = [], ran: { name: string; args: any; ctx: any }[] = [], llmMsgs: any[][] = [], llmTools: string[][] = [], downloads: string[] = [];
+      const ftg: any = { onMessage: () => undefined, send: async (t: string) => { out.push(t); return 1; }, say: async (t: string) => { out.push(t); return 1; }, action: async () => undefined, voice: async () => true, download: async (id: string) => { downloads.push(id); return bodies[id]; } };
+      const llm: any = { chat: async function* (m: any[], tools: any[]) { const step = script.shift(); if (!step) throw new Error('sin guion'); llmMsgs.push(m.map((x) => ({ ...x }))); llmTools.push(tools.map((t: any) => t.function.name)); for (const ev of step) yield ev; } };
+      const call = (name: string, args: any = {}) => [{ type: 'tool_calls', calls: [{ id: `t${Math.random()}`, name, arguments: JSON.stringify(args) }] }], say = (t: string) => [{ type: 'text', delta: t }];
+      const ftools: any = { definitions: async () => ['programar', 'correo'].map((name) => ({ type: 'function', function: { name, description: '', parameters: {} } })),
+        run: async (name: string, raw: string, _o: boolean, ctx: any) => { ran.push({ name, args: JSON.parse(raw), ctx: { ...ctx } }); return { text: `ok ${name}` }; } };
+      const cfgT: any = { telegramChat: true, telegramButtons: true, telegramChatHour: 60, telegramChatDays: 7, systemPrompt: 'BASE.', costenoPrompt: '', ownerPrompt: 'DUEÑO.', ttsProvider: 'browser', deepgramModel: 'nova-3', deepgramApiKey: 'k', adkFlowMb: 15, knowDocMb: 10, publicUrl: 'https://ejemplo.test' };
+      const C = new TelegramChatService(cfgT, P.db, ftg, llm, ftools, usage, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, files); C.joinMs = 5; await C.onModuleInit();
+      const msg = (text: string, over: any = {}) => ({ id: 1, at: new Date(), text, ...over });
+      const doc = (fileId: string, name: string, bytes = 900) => ({ document: { fileId, name, mime: 'text/plain', bytes } });
+      const toolOut = () => llmMsgs[llmMsgs.length - 1].filter((m: any) => m.role === 'tool' && !/^h\d/.test(String(m.tool_call_id))).map((m: any) => m.content);
+      const lastUser = () => [...llmMsgs[llmMsgs.length - 1]].reverse().find((m: any) => m.role === 'user').content as string;
+      // 1) Dos archivos seguidos + el pedido: se juntan, pasan al taller numerados y el encargo espera el «sí».
+      script = [call('archivo_adjunto', { accion: 'taller' }), call('programar', { proyecto: 'heladería', encargo: 'sigue adjuntos/instrucciones.md y usa adjuntos/colores.js', nuevo: true, directo: true, adjuntos: [1, 2] }), say('Entendí: una landing con tus instrucciones y tu paleta. ¿La lanzo?')];
+      await C.onMessage(msg('', doc('md', 'instrucciones.md'))); await C.onMessage(msg('haz el taller con estos dos archivos', doc('js', 'colores.js'))); await C.idle();
+      const st = (C as any).st;
+      must(llmTools[0].includes('archivo_adjunto') && /accion taller/.test(lastUser()) && downloads.join() === 'md,js' && st.attach.length === 2 && st.attach[1].name === 'colores.js' && st.inbox.length === 0, `los dos archivos se bajan una vez y quedan numerados: ${JSON.stringify(st.attach.map((a: any) => a.name))}`);
+      must(/Adjunto 1: «instrucciones\.md»/.test(toolOut()[0]) && /Adjunto 2: «colores\.js»/.test(toolOut()[0]) && /<<<DATOS/.test(toolOut()[0]) && /NO copies su contenido/.test(toolOut()[0]) && toolOut()[0].length < 4000 && files.read(st.attach[0].id)!.length > 1500, 'al modelo le llega el comienzo como dato y cómo pasarlos; el archivo queda entero en el servidor');
+      must(ran.length === 0 && !/leíste datos de terceros/.test(toolOut()[1]) && /Javier/.test(toolOut()[1]), `pasar archivos al taller no marca la respuesta, pero el encargo no arranca sin el «sí»: ${toolOut()[1].slice(0, 120)}`);
+      script = [call('programar', { proyecto: 'heladería', encargo: 'sigue adjuntos/instrucciones.md y usa adjuntos/colores.js', nuevo: true, directo: true, adjuntos: [1, 2] }), say('Arrancó.')];
+      await C.onMessage(msg('sí, lánzala')); await C.idle();
+      must(ran.length === 1 && ran[0].name === 'programar' && ran[0].args.adjuntos.join() === '1,2' && ran[0].ctx.attach.items.length === 2 && ran[0].ctx.attach.items[0].id === st.attach[0].id, 'con el «sí», programar corre con los adjuntos de esta conversación');
+      // 2) Lo que no es texto o trae una clave no entra; se dice por archivo.
+      script = [call('archivo_adjunto', { accion: 'taller' }), say('Uno traía una clave y el otro no es texto.')];
+      await C.onMessage(msg('', doc('key', 'config.js'))); await C.onMessage(msg('estos también para el taller', doc('bin', 'datos.json'))); await C.idle();
+      must(/«config\.js» NO se adjuntó: [^\n]*clave/.test(toolOut()[0]) && /«datos\.json» NO se adjuntó/.test(toolOut()[0]) && !toolOut()[0].includes('sk-ant-') && st.attach.length === 2, `un archivo con una clave o un binario no entra, y no se repite la clave: ${toolOut()[0].slice(0, 200)}`);
+      script = [call('archivo_adjunto', { accion: 'taller' }), say('Pesa mucho.')];
+      await C.onMessage(msg('y este', doc('md', 'enorme.md', 3 * 1024 * 1024))); await C.idle();
+      must(/pesa más de 1 MB/.test(toolOut()[0]) && downloads.length === 4, 'un archivo que pasa del tope ni se baja');
+      // 3) Un PDF no entra a la bandeja del taller (sigue leer / conocimiento).
+      script = [say('¿Lo leo o lo guardo?')]; await C.onMessage(msg('', doc('pdf', 'contrato.pdf'))); await C.idle();
+      must(st.inbox.length === 0 && !/accion taller/.test(lastUser()) && st.file?.name === 'contrato.pdf', 'un PDF no se ofrece para el taller');
+      // 4) Texto largo (Telegram lo parte en varios mensajes): entra entero y además queda como un solo adjunto.
+      script = [say('Guardado.')]; const part = 'Párrafo de las instrucciones del taller. '.repeat(30);
+      await C.onMessage(msg(part)); await C.onMessage(msg(part)); await C.idle();
+      must(st.attach.length === 3 && st.attach[2].name === 'texto-pegado-3.md' && files.read(st.attach[2].id)!.length > 2 * part.length - 5 && /quedó guardado también como adjunto 3/.test(lastUser()) && lastUser().includes(part.trim()), 'un texto largo en dos mensajes queda como UN adjunto y el modelo lo lee entero');
+      script = [say('Hola.')]; await C.onMessage(msg('hola')); await C.idle(); must(st.attach.length === 3, 'un mensaje corto no crea adjuntos');
+      // 5) /nuevo empieza de cero; sin el servicio, la acción lo dice.
+      await C.onMessage(msg('/nuevo')); await C.idle(); must((C as any).st.attach.length === 0 && (C as any).st.inbox.length === 0, '/nuevo olvida los adjuntos de la conversación');
+      const C2 = new TelegramChatService(cfgT, P.db, ftg, llm, ftools, usage); C2.joinMs = 5; await C2.onModuleInit();
+      script = [say('¿Qué hago con él?')]; await C2.onMessage(msg('', doc('md', 'instrucciones.md'))); await C2.idle();
+      must(!/accion taller/.test(lastUser()) && (await (C2 as any).useFile('taller', (C2 as any).st)).text.includes('apagados'), 'sin adjuntos en el servidor, no se ofrece');
+      files.onModuleDestroy(); await P.db.query('DELETE FROM tg_messages');
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+    return 'por Telegram, los archivos de texto que Javier manda seguidos pasan juntos al taller (misma validación que en la página: solo texto, sin claves, tope de tamaño), quedan numerados y el encargo sigue pidiendo su «sí»; un texto largo partido en varios mensajes queda como un solo adjunto; /nuevo los olvida';
   });
 
   await check('Conversaciones pasadas: lo que Javier habló con el avatar queda guardado (sin lo que leyeron las herramientas) y se puede buscar por tema y por fecha', async () => {

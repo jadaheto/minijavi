@@ -58,7 +58,7 @@ Ejemplo: adjuntas `instrucciones.md` y `colores.js` y escribes *"Haz el taller c
 | Tamaño | `ADJUNTOS_MB` (5 MB) por archivo; `ADJUNTOS_MAX` (10) archivos por encargo |
 | Claves | Un archivo con algo que tenga forma de clave o token no se guarda, y te lo dice |
 | Cuánto duran | 24 horas; después se borran del servidor |
-| Quién | Solo un dispositivo registrado, y solo desde este chat (por voz o por Telegram todavía no) |
+| Quién | Solo un dispositivo registrado. Por Telegram también se puede (ver «Archivos para el taller»); por voz no |
 
 ## 2. Telegram
 
@@ -189,6 +189,26 @@ Adjunta un PDF, Word, texto o una imagen enviada como archivo:
   en WhatsApp) o **privado** (solo contigo). No queda guardado hasta que respondas.
 
 Topes: 10 MB para leer; Telegram no deja bajar archivos de más de 20 MB.
+
+### Archivos para el taller
+
+Manda uno o varios archivos de texto (md, txt, js, css, json, html, csv, yaml…) **como archivo** y di qué quieres:
+
+- *"Haz el taller con estos dos archivos: proyecto nuevo «heladería polo norte». Sigue las instrucciones del md y usa la
+  paleta del js."*
+- El avatar los deja como adjuntos numerados, te dice qué entendió y pregunta si arranca.
+- Con tu **«sí»** lanza el encargo. El taller recibe los archivos enteros en `adjuntos/` del proyecto.
+- Al terminar te avisa aquí mismo.
+
+Detalles:
+
+- Varios archivos seguidos cuentan juntos: mándalos y escribe el pedido en el último, o justo después.
+- Valen las mismas reglas que en la página: solo texto, sin claves, `ADJUNTOS_MB` por archivo, 24 horas.
+- Si un archivo no entra, te dice cuál y por qué; los demás siguen.
+- Un PDF, Word o imagen no sirve para esto: esos se leen o van al conocimiento.
+- **Texto largo:** si escribes o pegas más de 1.500 caracteres (aunque Telegram lo parta en varios mensajes), queda
+  también guardado como un adjunto, listo para el taller.
+- `/nuevo` olvida los adjuntos de la conversación.
 
 ### Imágenes
 

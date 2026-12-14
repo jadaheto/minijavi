@@ -1539,7 +1539,7 @@ export class ToolsService {
           const wanted = Array.isArray(args.adjuntos) ? [...new Set(args.adjuntos.map((x) => Math.round(Number(x))))] : [];
           if (wanted.length) {
             const have = ctx.attach?.items ?? [];
-            if (!attach?.enabled || !ctx.attach) return 'NO se inició el encargo: los archivos adjuntos solo se pueden pasar desde el chat escrito de la página, en modo dueño.';
+            if (!attach?.enabled || !ctx.attach) return 'NO se inició el encargo: en esta conversación no hay archivos adjuntos. Se adjuntan en el chat escrito de la página (el clip) o mandándolos como archivo por Telegram; por voz no se puede.';
             if (wanted.length > attach.maxFiles) return `NO se inició el encargo: un encargo lleva como máximo ${attach.maxFiles} archivos adjuntos.`;
             for (const n of wanted) {
               const it = have.find((x) => x.n === n), text = it ? attach.read(it.id) : undefined;

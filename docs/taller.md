@@ -269,7 +269,7 @@ cuántos pararon por el tope o por no mejorar.
 
 ## Archivos adjuntos: instrucciones y material tuyo
 
-Desde el chat de la página puedes adjuntar archivos de texto (unas instrucciones en `.md`, una paleta en `.js`) o pegar un
+Desde el chat de la página o por Telegram puedes adjuntar archivos de texto (unas instrucciones en `.md`, una paleta en `.js`) o pegar un
 texto largo, y pedir el encargo con ellos. Cómo se adjunta: [chat-y-telegram.md](chat-y-telegram.md).
 
 - El servidor los deja enteros en `adjuntos/` del proyecto antes de la primera pasada. En producción el taller los puede
