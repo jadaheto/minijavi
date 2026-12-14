@@ -10,7 +10,8 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
 import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { PLANE_PREFIX, PlaneMcpService } from '../mcp/plane-mcp.service';
-import { MODELS, WorkshopService } from '../workshop/workshop.service';
+import { MODELS, TaskFile, taskFilesNote, WorkshopService } from '../workshop/workshop.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { PATTERN_KEYS, PATTERNS } from '../workshop/selector';
 import { GOAL_KEYS, parseGoal } from '../workshop/goals';
 import { MusicService, MusicState } from '../music/music.service';
@@ -136,6 +137,8 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   privateRead?: boolean;
   /** Sesion de ideas abierta en esta conversacion (lo que diga Javier y lo que se busque en la web se anota en esa idea). */
   ideaState?: { id?: number; title?: string };
+  /** Archivos que Javier adjuntó en el chat escrito de esta conversación (para pasárselos al taller por número). */
+  attach?: { items: { n: number; id: string; name: string; bytes: number; lines: number }[] };
   /** En esta respuesta ya se leyo texto de terceros (a la memoria del dueño solo entra lo que dice Javier). */
   tainted?: boolean;
   /** La sesion es del dueño (para herramientas publicas que le muestran mas a Javier, como los casos ocultos). */
@@ -179,7 +182,7 @@ export class ToolsService {
   newsSources: Record<string, NewsService | ColombiaNewsService> = {};
   /** Herramientas locales que solo existen en sesiones del dueño. */
   private readonly ownerTools: Record<string, Tool>;
-  constructor(cfg: ConfigService, private readonly plane: PlaneMcpService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly music: MusicService, usage: UsageService, images: ImagesService, portfolio: PortfolioService, visits: VisitsService, actions?: ActionsService, approvals?: ApprovalsService, tesla?: TeslaService, news?: NewsService, markets?: PolymarketService, panels?: PanelsService, maps?: MapsService, newsCo?: ColombiaNewsService, brief?: BriefService, demos?: DemoDocsService, private readonly connections?: ConnectionsService, google?: GoogleService, scoring?: ScoringService, writer?: DocWriterService, know?: KnowledgeDocsService, web?: WebService, memory?: OwnerMemoryService, adk?: AdkTasksService, ideas?: IdeasService, routines?: RoutinesService, talks?: OwnerTalksService) {
+  constructor(cfg: ConfigService, private readonly plane: PlaneMcpService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly music: MusicService, usage: UsageService, images: ImagesService, portfolio: PortfolioService, visits: VisitsService, actions?: ActionsService, approvals?: ApprovalsService, tesla?: TeslaService, news?: NewsService, markets?: PolymarketService, panels?: PanelsService, maps?: MapsService, newsCo?: ColombiaNewsService, brief?: BriefService, demos?: DemoDocsService, private readonly connections?: ConnectionsService, google?: GoogleService, scoring?: ScoringService, writer?: DocWriterService, know?: KnowledgeDocsService, web?: WebService, memory?: OwnerMemoryService, adk?: AdkTasksService, ideas?: IdeasService, routines?: RoutinesService, talks?: OwnerTalksService, attach?: AttachmentsService) {
     this.tools = {
       hora_actual: {
         description: 'Devuelve la fecha y la hora actuales. Usala cuando pregunten que hora es o que dia es hoy.',
@@ -1513,6 +1516,7 @@ export class ToolsService {
             encargo: { type: 'string', description: 'Qué debe hacer, con TODOS los detalles que dio Javier (producto, público, textos, colores, qué acción debe hacer el visitante). Claude Code no oye la conversación: solo lee esto.' },
             nuevo: { type: 'boolean', description: 'true si es un proyecto nuevo; false u omitido si continúa uno existente.' },
             directo: { type: 'boolean', description: 'Solo para un proyecto NUEVO: true si Javier pidió expresamente hacerlo de una vez, sin ver propuestas antes, o si el encargo no tiene nada que se vea (un script, un cálculo, una automatización). Si no, omítelo: primero van los bocetos.' },
+            adjuntos: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'SOLO si Javier adjuntó archivos en el chat y quiere que el taller los use: los NÚMEROS de esos adjuntos (los da la nota del sistema). Claude Code los recibe enteros en la carpeta adjuntos/ del proyecto y los sigue como parte del encargo: no copies su contenido en encargo. Con adjuntos, un proyecto nuevo va directo, sin bocetos (nuevo: true).' },
             seguir: { type: 'boolean', description: 'true SOLO para continuar un encargo que quedó esperando a Javier, cuando él diga que sí: uno que se detuvo por el límite de pasos (retoma donde quedó) o uno que dejó un PLAN de cambios por aprobar (lo aplica). En ese caso basta el proyecto; en encargo escribe «seguir».' },
             variantes: { type: 'integer', minimum: 2, maximum: 4, description: 'SOLO si Javier pide VARIAS VERSIONES completas del mismo encargo para comparar y elegir ("hazme tres versiones"): cuántas. Va con patron: "paralelo". Cada versión gasta como un encargo entero; no lo uses si no lo pidió.' },
             elegir: { type: 'integer', minimum: 1, maximum: 4, description: 'SOLO cuando el taller dejó variantes esperando y Javier dice cuál quiere ("me quedo con la dos"): el número. Esa variante pasa a ser el proyecto y las demás se borran. Basta el proyecto; en encargo escribe «elegir».' },
@@ -1530,12 +1534,28 @@ export class ToolsService {
           if (args.seguir === true) return workshop.resume(String(args.proyecto ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`);
           // Proyecto nuevo: antes de construir, Javier elige entre tres propuestas (asi lo pidio el 2026-11-19, tras un
           // juego que se construyo de una vez). Se impone aqui y no solo en el prompt; `directo` es la salida cuando el lo pide.
-          if (!existing && args.directo !== true)
+          // Archivos adjuntos del chat: van enteros al proyecto. Solo los de ESTA conversación y solo mientras existan (24 h).
+          const files: TaskFile[] = [];
+          const wanted = Array.isArray(args.adjuntos) ? [...new Set(args.adjuntos.map((x) => Math.round(Number(x))))] : [];
+          if (wanted.length) {
+            const have = ctx.attach?.items ?? [];
+            if (!attach?.enabled || !ctx.attach) return 'NO se inició el encargo: los archivos adjuntos solo se pueden pasar desde el chat escrito de la página, en modo dueño.';
+            if (wanted.length > attach.maxFiles) return `NO se inició el encargo: un encargo lleva como máximo ${attach.maxFiles} archivos adjuntos.`;
+            for (const n of wanted) {
+              const it = have.find((x) => x.n === n), text = it ? attach.read(it.id) : undefined;
+              if (!it || text === undefined) return `NO se inició el encargo: el adjunto ${n} no existe en esta conversación o ya venció (duran 24 horas). Adjuntos disponibles: ${have.filter((x) => attach.get(x.id)).map((x) => `${x.n} «${x.name}»`).join(', ') || 'ninguno'}. Si falta, pídele a Javier que lo vuelva a adjuntar.`;
+              if (files.some((f) => f.name === it.name)) return `NO se inició el encargo: hay dos adjuntos con el mismo nombre («${it.name}»); pasa solo uno.`;
+              files.push({ name: it.name, text });
+            }
+          }
+          if (!existing && args.directo !== true && !files.length)
             return 'NO se inició el encargo. Es un proyecto nuevo y antes de construirlo Javier debe ver 3 propuestas y elegir una: llama AHORA a bocetos con el mismo nombre de proyecto, todas sus ideas y el tipo (sitio, juego o aplicacion), y dile que en unos minutos le muestras tres opciones. ' +
               'Solo si Javier dijo que lo hagas directo, sin opciones, o si el encargo no tiene nada visual (un script, un cálculo), repite programar con directo: true.';
           // "auto": la capa de decisiones juzga el encargo y el codigo lo traduce a un modelo; si no decide, va el de por defecto.
           // (desde la etapa B la pregunta va en segundo plano, junto con el selector de patrón: esta llamada no espera.)
-          return workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { pattern: args.variantes ? 'paralelo' : args.meta ? 'evaluador' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined, goal: parseGoal(args.meta, args.tope) });
+          const started = workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? '') + taskFilesNote(files), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { files, pattern: args.variantes ? 'paralelo' : args.meta ? 'evaluador' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined, goal: parseGoal(args.meta, args.tope) });
+          if (files.length && workshop.busy() && !/^NO se inició/.test(started)) { usage.add('taller_adjuntos', files.length); return `${started} Se le entregaron ${files.length === 1 ? 'el archivo adjunto' : `los ${files.length} archivos adjuntos`} (${files.map((f) => f.name).join(', ')}), enteros, en la carpeta adjuntos/ del proyecto.`; }
+          return started;
         },
       },
       auditar_proyecto: {

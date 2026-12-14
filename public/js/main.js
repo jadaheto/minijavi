@@ -320,7 +320,7 @@ function onMessage(msg) {
   switch (msg.type) {
     case 'ready':
       if (msg.owner && !CAR) chat.show(true);
-      if (pendingText) { const t = pendingText; pendingText = ''; setTimeout(() => socket?.send({ type: 'text', text: t }), 0); }
+      if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now();
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
@@ -351,7 +351,7 @@ function onMessage(msg) {
     case 'deaf': // la escucha no está disponible: la conversación sigue abierta para escribir
       $('mic').hidden = true; chat.show(true); chat.note('En este momento no puedo oírte (el servicio de escucha no está disponible). Escríbeme aquí y te respondo.'); break;
     case 'user_final':
-      chat.user(msg.text); setSub('sub-user', msg.text); setSub('sub-avatar', ''); hideCard(); setState('thinking'); break;
+      chat.user(msg.text); setSub('sub-user', msg.text.length > 160 ? `${msg.text.slice(0, 160).trimEnd()}…` : msg.text); setSub('sub-avatar', ''); hideCard(); setState('thinking'); break;
     case 'speech_start':
       stopSpeech(); speechId = msg.id; subShown = 0; player.begin(msg.sampleRate); backdrop.show(restScene()); break;
     case 'audio':
@@ -431,12 +431,12 @@ function shutdown(message) {
 
 // Chat escrito (modo dueño): escribirle al avatar en vez de hablarle. Enviar es un gesto del usuario, así que habilita
 // el audio de la respuesta sin pedir el micrófono; si no hay conversación abierta, la abre y manda el texto al quedar lista.
-let pendingText = '', voiceMuted = false;
+let pendingText = '', pendingFiles = [], voiceMuted = false;
 const chat = createChat($('chat'), {
-  onSend: async (text) => {
+  onSend: async (text, files = []) => {
     try { audioCtx ??= new (window.AudioContext || window.webkitAudioContext)(); await Promise.race([audioCtx.resume(), new Promise((r) => setTimeout(r, 400))]); serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer; serverPlayer.setMuted(voiceMuted); } catch { /* sin audio igual se lee la respuesta */ }
-    if (live) { socket.send({ type: 'text', text }); return; }
-    pendingText = text; dormant = false;
+    if (live) { socket.send({ type: 'text', text, files }); return; }
+    pendingText = text; pendingFiles = files; dormant = false;
     if (!connecting) startSession();
   },
   onMute: (m) => { voiceMuted = m; serverPlayer?.setMuted(m); },

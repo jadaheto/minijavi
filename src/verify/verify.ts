@@ -5067,18 +5067,18 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const typed = (s: any, raw: unknown) => (SessionGateway.prototype as any).onTyped.call(self, {}, s, raw);
     const mkS = (over: any = {}) => ({ ready: true, owner: true, finals: ['algo a medias'], langs: ['es'], convLang: 'es', lastActivity: 0, ...over });
     const s1 = mkS(); typed(s1, '  ¿Qué tengo\n hoy en la agenda?\u0007  '); await new Promise((r) => setTimeout(r, 5));
-    must(answered.length === 1 && answered[0].text === '¿Qué tengo hoy en la agenda?' && answered[0].lang === 'es' && s1.finals.length === 0 && s1.lastActivity > 0 && interrupts === 0, `lo escrito entra limpio, como una frase dicha: ${JSON.stringify(answered[0])}`);
+    must(answered.length === 1 && answered[0].text === '¿Qué tengo\nhoy en la agenda?' && answered[0].lang === 'es' && s1.finals.length === 0 && s1.lastActivity > 0 && interrupts === 0, `lo escrito entra limpio, como una frase dicha: ${JSON.stringify(answered[0])}`);
     typed(mkS({ owner: false }), 'hola'); typed(mkS({ gadget: {} }), 'hola'); typed(mkS({ callerPhone: '57300' }), 'hola'); typed(mkS({ page: { id: 'x' } }), 'hola'); typed(mkS({ ready: false }), 'hola'); typed(mkS(), '   '); typed(mkS(), undefined); typed(mkS(), { a: 1 } as any);
     await new Promise((r) => setTimeout(r, 5)); must(answered.length === 2 && answered[1].text === '[object Object]', 'un visitante, una llamada, la placa, una demo, una sesión cerrada o un texto vacío: no pasa nada');
-    answered.length = 0; typed(mkS(), 'x'.repeat(5000)); await new Promise((r) => setTimeout(r, 5)); must(answered[0].text.length === TYPED_MAX && TYPED_MAX === 2000, 'un mensaje enorme se recorta');
+    answered.length = 0; typed(mkS(), 'x'.repeat(50000)); await new Promise((r) => setTimeout(r, 5)); must(answered[0].text.length === TYPED_MAX && TYPED_MAX === 12000, 'sin adjuntos, un mensaje enorme se recorta');
     answered.length = 0; const busy = mkS({ turn: { id: 3 }, clientPlaying: true }); typed(busy, 'espera, mejor otra cosa'); await new Promise((r) => setTimeout(r, 5)); must(interrupts === 1 && answered.length === 1 && !busy.turn, 'si el avatar estaba hablando, lo corta y atiende lo escrito');
     answered.length = 0; sent.length = 0; const asleep = mkS({ suspended: true, waking: true }); typed(asleep, 'despierta, ¿qué hora es?'); await new Promise((r) => setTimeout(r, 5));
     must(asleep.suspended === false && sent.some((m) => m.type === 'suspend' && m.on === false) && answered[0].suspended === false, 'si estaba suspendido, escribirle lo despierta y responde');
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8'), cj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'chat.js'), 'utf8'), aj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'audio.js'), 'utf8');
-    must(/if \(msg\?\.type === 'text'\) \{ this\.onTyped\(client, s, msg\.text\); return; \}/.test(gw) && /if \(canType\(s\)\) \{ s\.stt = undefined; s\.deaf = true; this\.send\(client, \{ type: 'deaf' \}\); return; \}/.test(gw) && /this\.alerts\.failNow\('Deepgram \(escucha\)'[^\n]*\n[^\n]*\n\s+if \(canType\(s\)\)/.test(gw), 'con la escucha rechazada, la sesión del dueño sigue abierta para escribir (y la alerta sale igual); a los demás se les cierra con el aviso');
+    must(/if \(msg\?\.type === 'text'\) \{ this\.onTyped\(client, s, msg\.text, msg\.files\); return; \}/.test(gw) && /if \(canType\(s\)\) \{ s\.stt = undefined; s\.deaf = true; this\.send\(client, \{ type: 'deaf' \}\); return; \}/.test(gw) && /this\.alerts\.failNow\('Deepgram \(escucha\)'[^\n]*\n[^\n]*\n\s+if \(canType\(s\)\)/.test(gw), 'con la escucha rechazada, la sesión del dueño sigue abierta para escribir (y la alerta sale igual); a los demás se les cierra con el aviso');
     must(/if \(turn\.spoken && canType\(s\)\) this\.send\(client, \{ type: 'reply', id: turn\.id, text: turn\.spoken \}\)/.test(gw), 'la respuesta va también como texto, solo al dueño en la página');
-    must(/fetch\(new URL\('owner\/devices', location\.href\)[^\n]*if \(r\.ok\) chat\.show\(true\)/.test(mj) && /if \(!CAR && !DEMO_PAGE && !NEGOCIO\) fetch/.test(mj) && /socket\.send\(\{ type: 'text', text \}\)/.test(mj) && /case 'deaf':/.test(mj) && /case 'reply':/.test(mj), 'la caja solo aparece en un dispositivo registrado del dueño (ni carro, ni demo, ni modo negocio)');
-    must(!/innerHTML/.test(cj) && /textContent: t/.test(cj) && /e\.key === 'Enter' && !e\.shiftKey/.test(cj) && /maxLength: 2000/.test(cj) && /setMuted\(m\) \{ this\.out\.gain\.value = m \? 0 : 1; \}/.test(aj) && /src\.connect\(this\.out\)/.test(aj), 'el chat dibuja el texto sin interpretarlo, Enter envía, y la voz se puede silenciar');
+    must(/fetch\(new URL\('owner\/devices', location\.href\)[^\n]*if \(r\.ok\) chat\.show\(true\)/.test(mj) && /if \(!CAR && !DEMO_PAGE && !NEGOCIO\) fetch/.test(mj) && /socket\.send\(\{ type: 'text', text, files \}\)/.test(mj) && /case 'deaf':/.test(mj) && /case 'reply':/.test(mj), 'la caja solo aparece en un dispositivo registrado del dueño (ni carro, ni demo, ni modo negocio)');
+    must(!/innerHTML/.test(cj) && /textContent: t/.test(cj) && /e\.key === 'Enter' && !e\.shiftKey/.test(cj) && /setMuted\(m\) \{ this\.out\.gain\.value = m \? 0 : 1; \}/.test(aj) && /src\.connect\(this\.out\)/.test(aj), 'el chat dibuja el texto sin interpretarlo, Enter envía, y la voz se puede silenciar');
     return 'solo el dueño en la página; lo escrito entra como una frase dicha (limpio, hasta 2.000 caracteres), corta al avatar si hablaba y lo despierta si estaba suspendido; no pasa por la escucha, así que sirve con Deepgram caído (la sesión del dueño queda abierta en solo texto); la respuesta llega también como texto; la caja aparece solo en un dispositivo registrado y la voz se puede silenciar';
   });
 
@@ -6293,6 +6293,87 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'el menú de comandos se pone solo en el chat de Javier; cada atajo equivale a su frase; /voz (siempre, nunca, auto) queda guardada y manda sobre las notas de voz; responder a un aviso lo trae como dato de terceros y marca la respuesta';
   });
 
+  await check('Adjuntos del chat: Javier sube archivos de texto o pega un texto largo, y el taller los recibe enteros dentro del proyecto', async () => {
+    const { AttachmentsService, attachName, attachText, ATTACH_HOURS } = await import('../attachments/attachments.service');
+    const { AttachmentsController } = await import('../attachments/attachments.controller');
+    const { SessionGateway, TYPED_MAX, PASTE_FILE, typedText } = await import('../session/session.gateway');
+    const { putTaskFiles, taskFilesNote, TASK_FILES_DIR } = await import('../workshop/workshop.service');
+    const tmp = mkdtempSync(join(tmpdir(), 'minijavi-adjuntos-'));
+    try {
+      const files = new AttachmentsService({ attachEnabled: true, attachMb: 1, attachMax: 3, dataDir: tmp } as any);
+      // 1) Qué entra: solo texto, con nombre seguro, sin claves y dentro del tamaño.
+      must(attachName('../../etc/Instrucciones del taller.md') === 'Instrucciones-del-taller.md' && attachName('.env') === 'env' && attachName('colores ñandú.JS') === 'colores-nandu.JS' && attachName('') === '', `nombres: ${attachName('../../etc/Instrucciones del taller.md')} · ${attachName('.env')} · ${attachName('colores ñandú.JS')}`);
+      must('text' in attachText(Buffer.from('# Hola\nñ')) && 'error' in attachText(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2])) && 'error' in attachText(Buffer.from([0xff, 0xfe, 0x41])) && 'error' in attachText(Buffer.alloc(0)), 'el tipo se decide por el contenido: un binario o un archivo vacío no entran');
+      const md = files.add('instrucciones.md', Buffer.from('# Taller\n\nHaz una landing de una heladería.\n' + 'Detalle. '.repeat(400)));
+      const js = files.add('colores.js', Buffer.from('export const colores = { primario: "#0b3d91", acento: "#f2a900" };\n'));
+      must(md.ok && js.ok && md.ok && md.item.lines > 2 && /^[a-f0-9]{24}$/.test(md.item.id), 'un .md y un .js de texto se guardan');
+      const bad = [files.add('foto.png', Buffer.from('hola')), files.add('sinextension', Buffer.from('hola')), files.add('clave.js', Buffer.from('const k = "sk-ant-' + 'a'.repeat(30) + '";')), files.add('grande.md', Buffer.alloc(1024 * 1024 + 1, 97)), files.add('bin.md', Buffer.from([1, 0, 2]))];
+      must(bad.every((b) => !b.ok) && /clave o token/.test((bad[2] as any).error) && /más de 1 MB/.test((bad[3] as any).error), `extensión no admitida, sin extensión, con una clave, muy grande o binario: se rechazan (${bad.map((b) => (b as any).error).join(' | ')})`);
+      must(!JSON.stringify(bad[2]).includes('sk-ant-'), 'el rechazo no repite la clave');
+      if (!md.ok || !js.ok) throw new Error('sin adjuntos');
+      must(files.read(md.item.id)!.length > 3000 && files.head(md.item.id, 200).length < 300 && /sigue/.test(files.head(md.item.id, 200)), 'el archivo queda entero; al avatar solo se le da el comienzo');
+      // Sobrevive a un reinicio y vence a las 24 horas.
+      const again = new AttachmentsService({ attachEnabled: true, attachMb: 1, attachMax: 3, dataDir: tmp } as any);
+      must(again.get(md.item.id)?.name === 'instrucciones.md', 'tras un reinicio el adjunto sigue ahí');
+      again.now = () => Date.now() + ATTACH_HOURS * 3_600_000 + 1000;
+      must(!again.get(md.item.id) && again.list().length === 0 && readdirSync(join(tmp, 'adjuntos-chat')).length === 0, 'a las 24 horas se borra del disco');
+      again.onModuleDestroy();
+      must(!new AttachmentsService({ attachEnabled: false, attachMb: 1, attachMax: 3, dataDir: tmp } as any).add('a.md', Buffer.from('hola')).ok, 'apagado no guarda nada');
+      const again2 = files.add('instrucciones.md', Buffer.from('# Taller\n\nHaz una landing de una heladería.\n')); if (!again2.ok) throw new Error('no guardó');
+      const mdId = again2.item.id, jsId = (files.add('colores.js', Buffer.from('export const colores = { primario: "#0b3d91" };\n')) as any).item.id;
+      // 2) La subida exige dispositivo registrado.
+      const ctl = new AttachmentsController(files, { verify: (c?: string) => c === 'ok' } as any);
+      const body = (b: Buffer, cookie?: string) => Object.assign((async function* () { yield b; })(), { headers: { cookie } }) as any;
+      let denied = 0; try { await ctl.add(body(Buffer.from('hola')), 'a.md'); } catch (e: any) { denied = e.getStatus(); }
+      const up = await ctl.add(body(Buffer.from('paleta: azul\n'), 'ok'), 'paleta.yaml');
+      let big = 0; try { await ctl.add(body(Buffer.alloc(1024 * 1024 + 10, 97), 'ok'), 'x.md'); } catch (e: any) { big = e.getStatus(); }
+      let wrong = ''; try { await ctl.add(body(Buffer.from([0, 1]), 'ok'), 'x.md'); } catch (e: any) { wrong = e.getResponse().message; }
+      must(denied === 401 && up.name === 'paleta.yaml' && !('at' in up) && big === 413 && /No se adjuntó/.test(wrong) && ctl.remove({ headers: { cookie: 'ok' } } as any, up.id).ok, `sin cookie 401; con cookie sube; muy grande 413; binario 400 (${denied}, ${big}, ${wrong})`);
+      // 3) La sesión: los archivos y el texto pegado largo llegan al modelo como una nota; el archivo no viaja entero.
+      must(typedText('  hola\r\n\r\n\r\n\r\n  mundo \t x\u0007 ') === 'hola\n\nmundo x' && TYPED_MAX === 12000 && PASTE_FILE === 1500, `el texto escrito conserva los saltos de línea: ${JSON.stringify(typedText('  hola\r\n\r\n\r\n\r\n  mundo \t x\u0007 '))}`);
+      const answered: any[] = [];
+      const self: any = { usage, attach: files, send: () => undefined, interrupt: () => undefined, respond: async (_c: any, _s: any, text: string, _l: string, _a: boolean, extra: any) => { answered.push({ text, ...extra }); }, pumpNotes: () => undefined };
+      const typed = (s: any, raw: unknown, ids?: unknown) => (SessionGateway.prototype as any).onTyped.call(self, {}, s, raw, ids);
+      const s1: any = { ready: true, owner: true, finals: [], langs: [], convLang: 'es' };
+      typed(s1, 'haz el taller con esto', [mdId, jsId, 'no-existe', mdId]); await new Promise((r) => setTimeout(r, 5));
+      must(answered.length === 1 && s1.attach.length === 2 && s1.attach[0].n === 1 && s1.attach[1].name === 'colores.js' && answered[0].text === 'haz el taller con esto', `los adjuntos quedan numerados en la conversación: ${JSON.stringify(s1.attach)}`);
+      must(/Adjunto 1: «instrucciones\.md»/.test(answered[0].note) && /Adjunto 2: «colores\.js»/.test(answered[0].note) && /<<<DATOS/.test(answered[0].note) && /programar con adjuntos/.test(answered[0].note) && /NO copies su contenido/.test(answered[0].note) && /📎 instrucciones\.md, colores\.js/.test(answered[0].shown), 'el modelo recibe la nota con el comienzo como dato y cómo pasarlos al taller; el chat muestra los nombres');
+      answered.length = 0; typed(s1, '', [mdId]); typed(s1, '', []); await new Promise((r) => setTimeout(r, 5));
+      must(answered.length === 1 && /adjuntó el archivo «instrucciones\.md» sin escribir nada/.test(answered[0].text) && s1.attach.length === 2, 'un archivo sin texto también se atiende; el mismo archivo no se numera dos veces; un mensaje vacío no hace nada');
+      answered.length = 0; const long = '# Instrucciones\n' + 'Paso importante del taller. '.repeat(200); typed(s1, long); await new Promise((r) => setTimeout(r, 5));
+      must(answered[0].text === typedText(long) && s1.attach.length === 3 && s1.attach[2].name === 'texto-pegado-3.md' && files.read(s1.attach[2].id) === typedText(long) && /texto pegado de [\d.]+ caracteres, guardado como adjunto 3/.test(answered[0].shown) && answered[0].shown.length < 400 && /arriba lo tienes completo/.test(answered[0].note), 'un texto pegado largo llega entero al modelo y además queda como adjunto; en el chat se ve resumido');
+      answered.length = 0; const huge = 'Línea de un documento muy largo.\n'.repeat(1200); typed(s1, huge); await new Promise((r) => setTimeout(r, 5));
+      must(huge.length > TYPED_MAX && answered[0].text.length < 1200 && /el texto sigue/.test(answered[0].text) && files.read(s1.attach[3].id)!.length === typedText(huge).length && /Solo ves el comienzo/.test(answered[0].note), 'pasado el tope, al modelo le llega el comienzo y el texto completo queda en el adjunto');
+      answered.length = 0; typed(s1, 'x'.repeat(2000) + ' sk-ant-' + 'b'.repeat(30)); await new Promise((r) => setTimeout(r, 5));
+      must(s1.attach.length === 4 && /NO se pudo guardar como adjunto/.test(answered[0].note), 'un texto pegado con una clave no queda guardado, y se dice');
+      answered.length = 0; typed({ ready: true, owner: false, finals: [], langs: [] }, 'hola', [mdId]); typed({ ready: true, owner: true, gadget: {}, finals: [], langs: [] }, 'hola', [mdId]); await new Promise((r) => setTimeout(r, 5));
+      must(answered.length === 0, 'un visitante o la placa no pueden adjuntar');
+      // 4) programar: pasa los adjuntos por número, enteros; con adjuntos un proyecto nuevo va directo.
+      const started: any[] = []; let busy = false;
+      const wk = { enabled: true, defaultModel: { label: '' }, busy: () => (busy ? 'x' : undefined), progress: () => '', start: (...a: any[]) => { started.push(a); busy = true; return 'Encargo iniciado.'; }, find: () => undefined, list: () => [] } as any;
+      const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, wk, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [], prompt: () => '' } as any, {} as any, P.actions, P.approvals, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, files);
+      const def = (await tools.definitions(true)).find((d: any) => d.function.name === 'programar') as any;
+      must(def?.function.parameters.properties.adjuntos?.type === 'array', 'programar ofrece el parámetro adjuntos');
+      const run = async (args: any, ctx: any = {}) => { const r = await tools.run('programar', JSON.stringify(args), true, { origin: 'http://x', ...ctx }); return typeof r === 'string' ? r : r.text; };
+      const ctxA = { attach: { items: s1.attach } };
+      must(/bocetos/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true })) && started.length === 0, 'sin adjuntos, un proyecto nuevo sigue pasando por bocetos');
+      must(/adjunto 9 no existe/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1, 9] }, ctxA)) && /solo se pueden pasar desde el chat/.test(await run({ proyecto: 'heladería polo', encargo: 'landing de heladería', nuevo: true, adjuntos: [1] })) && /como máximo 3/.test(await run({ proyecto: 'h', encargo: 'landing de heladería', adjuntos: [1, 2, 3, 4] }, ctxA)) && started.length === 0, 'un número que no existe, una conversación sin adjuntos o demasiados: no arranca');
+      const okRun = await run({ proyecto: 'heladería polo', encargo: 'Sigue las instrucciones de adjuntos/instrucciones.md y usa la paleta de adjuntos/colores.js', nuevo: true, adjuntos: [1, 2, 2] }, ctxA);
+      must(started.length === 1 && started[0][3] === true && started[0][6].files.length === 2 && started[0][6].files[0].name === 'instrucciones.md' && /heladería/.test(started[0][6].files[0].text) && /ARCHIVOS ADJUNTOS DE JAVIER/.test(started[0][1]) && /adjuntos\/colores\.js/.test(started[0][1]) && /2 archivos adjuntos/.test(okRun), `con adjuntos arranca directo, con los archivos enteros y la nota en el encargo: ${okRun}`);
+      // 5) En el proyecto: carpeta adjuntos/, legible, y la nota que los vuelve parte del encargo.
+      const proj = join(tmp, 'proyecto'); mkdirSync(proj);
+      must(putTaskFiles(proj, [{ name: 'instrucciones.md', text: 'uno' }, { name: 'colores.js', text: 'dos' }]) === undefined && readFileSync(join(proj, TASK_FILES_DIR, 'colores.js'), 'utf8') === 'dos' && (statSync(join(proj, TASK_FILES_DIR, 'colores.js')).mode & 0o777) === 0o644 && (statSync(join(proj, TASK_FILES_DIR)).mode & 0o777) === 0o755, 'los archivos quedan en adjuntos/ y el usuario del taller los puede leer');
+      must(putTaskFiles(proj, [{ name: 'instrucciones.md', text: 'nuevo' }]) === undefined && readFileSync(join(proj, TASK_FILES_DIR, 'instrucciones.md'), 'utf8') === 'nuevo' && /no es válido/.test(putTaskFiles(proj, [{ name: '../fuera.md', text: 'x' }]) ?? '') && !existsSync(join(tmp, 'fuera.md')), 'volver a adjuntar reemplaza el archivo; un nombre con ruta no se escribe');
+      const note = taskFilesNote([{ name: 'instrucciones.md', text: 'uno' }]);
+      must(/única excepción/.test(note) && /No los modifiques/.test(note) && /pedir claves/.test(note) && taskFilesNote([]) === '', 'la nota dice que son parte del encargo, y hasta dónde');
+      // 6) La página: clip, arrastrar, y el mensaje lleva los identificadores.
+      const cj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'chat.js'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8');
+      must(/owner\/adjuntos\?nombre=/.test(cj) && /type: 'file'/.test(cj) && /addEventListener\('drop'/.test(cj) && !/maxLength: 2000/.test(cj) && /type: 'text', text[^}]*files/.test(mj), 'el chat tiene el clip, acepta arrastrar y ya no corta el texto a 2.000');
+      files.onModuleDestroy();
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+    return 'archivos de texto de hasta ADJUNTOS_MB (por contenido, sin claves, 24 h) subidos solo con dispositivo registrado; el modelo ve el comienzo como dato y los pasa al taller por número con programar; quedan enteros en adjuntos/ del proyecto con una nota que los hace parte del encargo; un texto pegado largo llega entero hasta 12.000 caracteres y además queda como adjunto';
+  });
+
   await check('Conversaciones pasadas: lo que Javier habló con el avatar queda guardado (sin lo que leyeron las herramientas) y se puede buscar por tema y por fecha', async () => {
     const { OwnerTalksService, talkBody, talkLine, talkWords, talkRange } = await import('../talks/owner-talks.service');
     const { TG_TOOLS } = await import('../telegram/telegram-chat.service');
@@ -6363,7 +6444,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(gone404 && (await T.count()) === before - 1 && !!(await T.get(id1)), 'borrar una desde el panel no toca las demás');
     // La sesión y Telegram: se anota lo dicho y el NOMBRE de la herramienta, nunca su resultado.
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), tgs = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
-    must(/if \(!auto && s\.owner && this\.talks\?\.enabled[^\n]*s\.talk\.push\(\{ who: 'J', text: userText \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'A', text: turn\.spoken \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'N', text: `consultó \$\{c\.name\}` \}\)/.test(gw) && (gw.match(/s\.talk\.push/g) ?? []).length === 3 && /if \(s\.owner && s\.talk\?\.length\) void this\.talks\?\.save\(/.test(gw), 'la sesión solo anota en modo dueño: lo que dijo Javier, lo que dijo el avatar y qué herramienta se consultó');
+    must(/if \(!auto && s\.owner && this\.talks\?\.enabled[^\n]*s\.talk\.push\(\{ who: 'J', text: \(extra\.shown \?\? userText\)\.slice\(0, 4000\) \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'A', text: turn\.spoken \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'N', text: `consultó \$\{c\.name\}` \}\)/.test(gw) && (gw.match(/s\.talk\.push/g) ?? []).length === 3 && /if \(s\.owner && s\.talk\?\.length\) void this\.talks\?\.save\(/.test(gw), 'la sesión solo anota en modo dueño: lo que dijo Javier, lo que dijo el avatar y qué herramienta se consultó');
     must(/this\.talks\?\.append\('telegram', \[\{ who: 'J', text: text\.split\('\\n\\n\(Nota del sistema:'\)\[0\]/.test(tgs) && /await this\.talks\?\.closeOpen\('telegram'\)/.test(tgs), 'Telegram anota lo que escribió Javier (sin la descripción de la foto) y lo respondido');
     const wiped = await PC.wipe(rq('ok')); must(/Se borraron \d+ conversaciones/.test(wiped.message) && (await T.count()) === 0 && (await T.search('placa')).length === 0, 'borrar todas deja la tabla vacía');
     return 'solo modo dueño; se guarda lo dicho por Javier y por el avatar y qué se consultó (nunca el resultado de una herramienta); claves fuera; resumen con el modelo de voz y la conversación como dato; búsqueda por palabras en la base propia, con «ayer», «el martes» o una fecha; Telegram en una conversación por rato; texto 90 días y resumen un año; fuera del respaldo; lo encontrado entra como dato de terceros';

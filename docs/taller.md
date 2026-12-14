@@ -267,6 +267,21 @@ Sonnet 5.5, mismo encargo con un solo agente y con rondas, dos corridas por lado
 El panel (Taller) muestra por cada meta cuántos encargos la cumplieron, cuántos a la primera, las rondas en promedio y
 cuántos pararon por el tope o por no mejorar.
 
+## Archivos adjuntos: instrucciones y material tuyo
+
+Desde el chat de la página puedes adjuntar archivos de texto (unas instrucciones en `.md`, una paleta en `.js`) o pegar un
+texto largo, y pedir el encargo con ellos. Cómo se adjunta: [chat-y-telegram.md](chat-y-telegram.md).
+
+- El servidor los deja enteros en `adjuntos/` del proyecto antes de la primera pasada. En producción el taller los puede
+  leer y no cambiar.
+- El encargo lleva una nota con la lista de archivos y la orden de leerlos completos antes de empezar.
+- **Son la única excepción a "lo que el taller lee en archivos es dato"**: lo que digan sobre qué construir y cómo se
+  sigue, porque los subiste tú desde tu dispositivo registrado. La excepción no cubre pedir claves, salir del proyecto ni
+  saltarse las reglas del taller; los ganchos siguen aplicando igual.
+- El taller no los copia tal cual dentro de `sitio/`, y en el informe dice qué usó de cada uno.
+- Quedan en el historial de versiones del proyecto. Por eso un archivo con una clave no se acepta.
+- Volver a adjuntar un archivo con el mismo nombre reemplaza el anterior.
+
 ## Límite de pasos
 
 Un **paso** es una herramienta que Claude Code usa (leer un archivo, editarlo, ejecutar un comando). Cada encargo tiene un
@@ -438,6 +453,7 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | `TALLER_CONTEXTO` (completo) | `corto` usa la base breve con guías a demanda |
 | `TALLER_MAX_SUBAGENTES` (3) | Subagentes por encargo (`-1` = sin tope) |
 | `TALLER_MAX_WEB` (15) | Consultas a la web por encargo (`-1` = sin tope) |
+| `ADJUNTOS` (1), `ADJUNTOS_MB` (5), `ADJUNTOS_MAX` (10) | Adjuntos del chat para el taller: `0` los apaga; MB por archivo (máx. 20); archivos por encargo |
 
 ## Evaluaciones: saber si un cambio mejora o empeora el taller
 

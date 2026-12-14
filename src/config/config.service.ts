@@ -298,6 +298,10 @@ export class ConfigService {
   readonly imagesPerSession: number;
   /** «Mira esto»: el avatar ve por la camara cuando se lo piden (VISION=0 lo apaga) y cuantas veces por conversacion un visitante. */
   readonly vision: boolean;
+  /** Adjuntos del chat del dueño (ADJUNTOS=0 los apaga): MB por archivo y cuántos por encargo. */
+  readonly attachEnabled: boolean;
+  readonly attachMb: number;
+  readonly attachMax: number;
   /** Ideas del dueño: anotarlas, pensarlas con el avatar y dejar un borrador (IDEAS=0 lo apaga). */
   readonly ideas: boolean;
   /** Rutinas programadas por voz (solo dueño): activas, cuantas puede haber y cuantas ejecuciones al dia. */
@@ -566,6 +570,9 @@ export class ConfigService {
     this.imagesPerSession = int('IMAGES_PER_SESSION', 4, 0);
     this.vision = str('VISION', '1') !== '0';
     this.ideas = str('IDEAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
+    this.attachEnabled = str('ADJUNTOS', '1') !== '0' && str('OWNER_SECRET').length >= 16 && str('MODO').toLowerCase() !== 'negocio';
+    this.attachMb = Math.min(20, int('ADJUNTOS_MB', 5, 1));
+    this.attachMax = Math.min(30, int('ADJUNTOS_MAX', 10, 1));
     this.routines = str('RUTINAS', '1') !== '0' && str('OWNER_SECRET').length >= 16;
     this.ownerTalks = str('MIS_CONVERSACIONES', '1') !== '0' && str('OWNER_SECRET').length >= 16;
     this.ownerTalksDays = int('MIS_CONVERSACIONES_DIAS', 90, 0);

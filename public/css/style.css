@@ -670,6 +670,17 @@ body.showing:has(.call:not([hidden])) .subtitles { bottom: calc(var(--strip) + 1
 .chat-yo { align-self: flex-end; background: rgba(57, 135, 229, .28) !important; }
 .chat-aviso { align-self: stretch; max-width: 100% !important; background: rgba(201, 133, 0, .18) !important; font-size: 13px; }
 .chat-form { display: flex; align-items: flex-end; gap: 6px; }
+.chat.drop { box-shadow: 0 10px 30px rgba(0, 0, 0, .4), 0 0 0 2px #3987e5 inset; }
+.chat-form .chat-clip { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 12px; background: rgba(255, 255, 255, .08); color: #c9d6e6; }
+.chat-form .chat-clip:hover { background: rgba(255, 255, 255, .14); }
+.chat-files { list-style: none; margin: 0; padding: 0 2px; display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-files[hidden], .chat-status[hidden] { display: none; }
+.chat-files li { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 9px; border-radius: 9px; background: rgba(57, 135, 229, .22); font-size: 13px; }
+.chat-files span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-files button { flex: none; width: 24px; height: 24px; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font-size: 16px; line-height: 1; cursor: pointer; }
+.chat-files button:hover, .chat-files button:focus-visible { background: rgba(255, 255, 255, .16); outline: none; }
+.chat-status { margin: 0; padding: 0 4px; font-size: 13px; color: #9fb2c8; }
+.chat-status.bad { color: #ffb27a; }
 .chat-form textarea { flex: 1; min-width: 0; resize: none; max-height: 120px; padding: 9px 11px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(0, 0, 0, .35); color: inherit; font: inherit; line-height: 1.35; }
 .chat-form textarea:focus-visible, .chat-toggle:focus-visible, .chat-form button:focus-visible { outline: 2px solid #3987e5; outline-offset: 1px; }
 .chat-form button { padding: 9px 14px; border-radius: 12px; border: 0; background: #3987e5; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }

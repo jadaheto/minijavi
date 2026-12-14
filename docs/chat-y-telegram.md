@@ -25,6 +25,41 @@ Abre el avatar en un dispositivo registrado. Abajo a la izquierda sale la caja *
   Escríbeme aquí" y sigues por texto. La alerta te llega por Telegram de inmediato.
 - No aparece en modo carro (`?carro=1`), en los enlaces de demostración ni en los asistentes de clientes.
 
+### Pegar un texto largo
+
+Puedes copiar y pegar textos largos en la caja; los saltos de línea se conservan.
+
+| Tamaño del texto | Qué pasa |
+|---|---|
+| Hasta 1.500 caracteres | Entra como un mensaje normal |
+| De 1.500 a 12.000 | El avatar lo lee entero **y** queda guardado como adjunto (`texto-pegado-N.md`), listo para pasarlo al taller |
+| Más de 12.000 | El avatar ve solo el comienzo; el texto completo queda en el adjunto |
+
+En el chat un texto largo se muestra resumido: el comienzo y "texto pegado de N caracteres, guardado como adjunto N".
+
+### Adjuntar archivos para el taller
+
+El clip a la izquierda de la caja sube archivos; también puedes arrastrarlos a la caja. Cada uno queda como una etiqueta
+con su nombre y tamaño, que puedes quitar con la × antes de enviar.
+
+Ejemplo: adjuntas `instrucciones.md` y `colores.js` y escribes *"Haz el taller con estos dos archivos: proyecto nuevo
+«heladería polo norte». Sigue las instrucciones del md y usa la paleta del js."*
+
+- El avatar te dice en una frase qué entendió y lanza el encargo.
+- El taller recibe los archivos **enteros** en la carpeta `adjuntos/` del proyecto y los sigue como parte del encargo.
+- Al avatar no le llega el archivo completo: solo el nombre, el tamaño y el comienzo.
+- Con adjuntos, un proyecto nuevo va directo, sin los tres bocetos.
+- También sirven para cambiar un proyecto que ya existe ("aplícale esta paleta al sitio de la heladería").
+
+| Regla | Detalle |
+|---|---|
+| Qué se acepta | Archivos de texto: md, txt, js, ts, css, json, html, csv, yaml, xml, svg, py, sql… Se comprueba el contenido, no solo la extensión |
+| Qué no | Imágenes, PDF, Word, zip y cualquier binario |
+| Tamaño | `ADJUNTOS_MB` (5 MB) por archivo; `ADJUNTOS_MAX` (10) archivos por encargo |
+| Claves | Un archivo con algo que tenga forma de clave o token no se guarda, y te lo dice |
+| Cuánto duran | 24 horas; después se borran del servidor |
+| Quién | Solo un dispositivo registrado, y solo desde este chat (por voz o por Telegram todavía no) |
+
 ## 2. Telegram
 
 Escríbele al bot en su chat privado. Entiende **texto, notas de voz, fotos y archivos adjuntos**. Si le mandas una nota
@@ -210,6 +245,7 @@ No hay variables nuevas obligatorias. Las que influyen:
 | `TELEGRAM_CHAT_HORA` (60) | Tope de respuestas por hora |
 | `TELEGRAM_CHAT_DIAS` (7) | Cuántos días se guarda el hilo |
 | `ADK_FLUJO_MB` (15), `CONOCIMIENTO_DOC_MB` (10) | Tamaño máximo de los archivos |
+| `ADJUNTOS` (1), `ADJUNTOS_MB` (5), `ADJUNTOS_MAX` (10) | Adjuntos del chat de la página: `0` los apaga; MB por archivo; archivos por encargo |
 
 El bot no debe tener un webhook configurado, y solo un servidor puede escucharlo a la vez: no arranques uno local con el
 token de producción.
