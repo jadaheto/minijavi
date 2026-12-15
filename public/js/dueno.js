@@ -866,7 +866,7 @@ async function loadIdeas() {
     const notes = said.length || web.length ? el('details', {}, el('summary', { textContent: `Lo conversado (${said.length}) y lo hallado en la web (${web.length})` }),
       el('pre', { className: 'adk-pre', textContent: i.notes.map((n) => (n.kind === 'web' ? `🌐 [${n.source || 'web'}] ${n.text}` : `🗣 ${n.text}`)).join('\n\n') })) : null;
     li.append(el('div', { className: 'row between' }, el('strong', { textContent: i.title }), el('span', { className: `chip ${tone}`, textContent: label })),
-      el('small', { className: 'muted', textContent: [`anotada ${fecha(i.created_at)}`, i.drafted_at ? `borrador ${fecha(i.drafted_at)} (${i.drafted_by})` : ''].filter(Boolean).join(' · ') }),
+      el('small', { className: 'muted', textContent: [i.project ? `estructura del proyecto ${i.project}` : '', `anotada ${fecha(i.created_at)}`, i.drafted_at ? `${i.project ? 'ordenada' : 'borrador'} ${fecha(i.drafted_at)} (${i.drafted_by})` : ''].filter(Boolean).join(' · ') }),
       i.draft ? el('details', { open: true }, el('summary', { textContent: 'Borrador' }), draft) : el('p', { style: 'margin:6px 0 0; white-space:pre-wrap', textContent: i.seed }),
       i.draft ? el('details', {}, el('summary', { textContent: 'La idea, como la dijiste' }), el('pre', { className: 'adk-pre', textContent: i.seed })) : null, notes,
       el('div', { className: 'row', style: 'margin-top:8px' }, btn(i.draft ? 'Volver a redactar' : 'Redactar borrador', () => ideaAct(`/${i.id}`, { accion: 'redactar' }, 'Redactando el borrador… puede tardar un minuto.'), i.draft ? 'small' : 'small primary'),

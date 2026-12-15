@@ -224,6 +224,11 @@ export class DbService implements OnModuleDestroy {
     // Taller, etapa C: a que paso de la tuberia pertenece cada tanda.
     if (pg) await this.raw(`ALTER TABLE job_passes ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['job_passes'])).some((x) => x.name === 'stage')) await this.raw(`ALTER TABLE job_passes ADD COLUMN stage TEXT NOT NULL DEFAULT ''`);
+    // Ideas ligadas a un proyecto del taller: la «estructura» que se ordena mientras el taller programa.
+    if (pg) await this.raw(`ALTER TABLE ideas ADD COLUMN IF NOT EXISTS applied_at TEXT NOT NULL DEFAULT ''`);
+    else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['ideas'])).some((x) => x.name === 'applied_at')) await this.raw(`ALTER TABLE ideas ADD COLUMN applied_at TEXT NOT NULL DEFAULT ''`);
+    if (pg) await this.raw(`ALTER TABLE ideas ADD COLUMN IF NOT EXISTS project TEXT NOT NULL DEFAULT ''`);
+    else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['ideas'])).some((x) => x.name === 'project')) await this.raw(`ALTER TABLE ideas ADD COLUMN project TEXT NOT NULL DEFAULT ''`);
     if (pg) await this.raw(`ALTER TABLE tg_messages ADD COLUMN IF NOT EXISTS tools TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['tg_messages'])).some((c) => c.name === 'tools')) await this.raw(`ALTER TABLE tg_messages ADD COLUMN tools TEXT NOT NULL DEFAULT ''`);
     if (pg) await this.raw(`ALTER TABLE visits ADD COLUMN IF NOT EXISTS lead_ids TEXT NOT NULL DEFAULT ''`);

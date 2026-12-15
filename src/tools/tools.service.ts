@@ -10,7 +10,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
 import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { PLANE_PREFIX, PlaneMcpService } from '../mcp/plane-mcp.service';
-import { MODELS, TaskFile, taskFilesNote, WorkshopService } from '../workshop/workshop.service';
+import { MODELS, STRUCTURE_FILE, structureNote, TASK_FILES_DIR, TaskFile, taskFilesNote, WorkshopService } from '../workshop/workshop.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { PATTERN_KEYS, PATTERNS } from '../workshop/selector';
 import { GOAL_KEYS, parseGoal } from '../workshop/goals';
@@ -134,7 +134,7 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   /** Archivos de Drive que se listaron en esta conversacion (para «abre el tercero»). */
   files?: { items: { id: string; name: string }[] };
   /** Resultados de la ultima busqueda web de esta conversacion («abre el segundo») y la pagina abierta (para leerla por partes). */
-  web?: { items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } };
+  web?: { /** La ultima busqueda de la conversacion: si la sesion de ideas se abre justo despues, tambien queda anotada. */ last?: { q: string; raw: string; at: number; noted?: boolean }; items: { url: string; title: string; site: string }[]; page?: { url: string; title: string; site: string; parts: string[]; part: number } };
   /** En esta conversacion ya se leyo algo privado (correo, Drive, una conexion): las paginas solo se abren por numero de resultado. */
   privateRead?: boolean;
   /** Sesion de ideas abierta en esta conversacion (lo que diga Javier y lo que se busque en la web se anota en esa idea). */
@@ -937,14 +937,17 @@ export class ToolsService {
       description:
         'Las ideas de Javier. anotar: cuando diga "anota esta idea", "tengo una idea" o "guárdame esta idea" (solo la guarda). pensar: cuando quiera desarrollar una idea contigo ("pensemos la idea de…", "charlemos esta idea", "ayúdame a aterrizar…"); abre una sesión de ideas sobre una idea nueva (texto) o una ya anotada (idea). ' +
         'cerrar: cuando diga que ya terminó de pensarla ("ciérrala", "listo, hazme el borrador"); se redacta el borrador y queda en el panel, en Ideas. ver: qué ideas tiene. abrir: contarle una idea ya guardada o su borrador. ' +
+        'PENSAR UN PROYECTO DEL TALLER: si Javier quiere buscar en la web, aportar u ordenar ideas para un proyecto que el taller está programando o ya programó ("mientras programa, busca…", "ordena las ideas del juego", "piensa cómo mejorarlo"), llama pensar con proyecto (su nombre) y en texto lo que dijo; aunque no diga la palabra "idea". Lo que diga y lo que busques queda anotado en ese proyecto. ' +
+        'ordenar: cuando pida ordenar, organizar o estructurar lo hablado ("ordena las ideas", "organízalo con el modelo capaz", "ármame la estructura"): el modelo capaz redacta en segundo plano y la sesión SIGUE abierta; se puede repetir. Tú no redactas la estructura: la hace esa acción. ' +
         'Durante una sesión de ideas eres su compañero para pensar: una pregunta o un aporte por turno, cortos; cuestiona lo débil, propone alternativas y busca en internet (buscar_web) cuando haga falta un dato real: no inventes mercado, competidores ni cifras.',
       parameters: { type: 'object', properties: {
-        accion: { type: 'string', enum: ['anotar', 'pensar', 'cerrar', 'ver', 'abrir'], description: 'anotar, pensar, cerrar, ver o abrir.' },
+        accion: { type: 'string', enum: ['anotar', 'pensar', 'ordenar', 'cerrar', 'ver', 'abrir'], description: 'anotar, pensar, ordenar, cerrar, ver o abrir.' },
+        proyecto: { type: 'string', description: 'pensar: nombre del proyecto del taller al que pertenecen estas ideas (solo si son para un proyecto del taller).' },
         texto: { type: 'string', description: 'anotar o pensar una idea NUEVA: la idea con las palabras de Javier, completa.' },
         idea: { type: 'string', description: 'pensar o abrir una idea YA guardada: palabras de su título.' },
       }, required: ['accion'] },
       run: async (args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult | string> => {
-        const action = ['anotar', 'pensar', 'cerrar', 'abrir'].includes(String(args.accion)) ? String(args.accion) : 'ver', text = String(args.texto ?? '').trim(), ref = String(args.idea ?? '').trim(), st = ctx.ideaState;
+        const action = ['anotar', 'pensar', 'ordenar', 'cerrar', 'abrir'].includes(String(args.accion)) ? String(args.accion) : 'ver', text = String(args.texto ?? '').trim(), ref = String(args.idea ?? '').trim(), st = ctx.ideaState;
         const label = (i: { title: string; status: string }) => `«${i.title}» (${i.status === 'borrador' ? 'con borrador' : i.status === 'en_charla' ? 'en charla' : 'solo anotada'})`;
         if (action === 'ver') {
           const all = ideas.list();
@@ -965,16 +968,39 @@ export class ToolsService {
         }
         if (action === 'pensar') {
           if (!st) return 'Aquí no se puede abrir una sesión de ideas.';
+          const projName = String(args.proyecto ?? '').trim();
+          if (projName) {
+            // Ideas de un proyecto del taller: una sola por proyecto; se retoma la que haya.
+            const p = this.workshop.find(projName);
+            if (!p) return `No existe un proyecto del taller parecido a "${projName.slice(0, 60)}". Dile cuáles hay (estado_taller) o pregúntale a cuál se refiere.`;
+            let pi = ideas.forProject(p.slug);
+            const fresh = !pi;
+            if (!pi) { const r = await ideas.add(`Proyecto del taller «${p.name}». ${p.lastTask ? `Lo que Javier encargó construir: ${p.lastTask.split('\n')[0].slice(0, 400)} ` : ''}${text.length >= 3 ? `Lo que pide ahora: ${text}` : ''}`.trim(), `Estructura de ${p.name}`, p.slug); if ('error' in r) return `NO se pudo empezar: ${r.error}. Díselo.`; pi = r; }
+            await ideas.open(pi.id); st.id = pi.id; st.title = pi.title;
+            if (!fresh && text.length >= 3) await ideas.note(pi.id, 'javier', text);
+            // Si el modelo buscó en la web ANTES de abrir la sesión (pasó en la prueba real), esa búsqueda también cuenta.
+            const lw = ctx.web?.last; if (lw && !lw.noted && Date.now() - lw.at < 5 * 60_000) { lw.noted = true; await ideas.note(pi.id, 'web', lw.raw, `búsqueda: ${lw.q.slice(0, 60)}`); }
+            const working = this.workshop.busy() === p.slug;
+            return `Sesión de ideas abierta para el proyecto «${p.name}»${working ? ' (el taller lo está programando ahora; esto no lo interrumpe)' : ''}.${fresh ? '' : ' Ya había ideas anotadas para este proyecto: se suman.'} Desde ahora lo que diga Javier y lo que encuentres en la web queda anotado en ese proyecto. Si pidió buscar algo, llama AHORA a buscar_web. Si pidió ordenar, llama ideas con accion ordenar (después de buscar, no antes). Aportes y preguntas cortos, uno por turno. No le digas que la estructura está hecha hasta que llegue el aviso.`;
+          }
           let i = ref ? ideas.find(ref)[0] : undefined;
           if (!i && text) { const r = await ideas.add(text); if ('error' in r) return `NO se pudo empezar: ${r.error}. Díselo.`; i = r; }
           if (!i) return ref ? 'No encontré esa idea. Dile cuáles hay, o pídele que te la cuente para empezar de cero.' : 'Falta la idea. Pídele que te la cuente.';
           await ideas.open(i.id); st.id = i.id; st.title = i.title;
           return `Sesión de ideas abierta sobre «${i.title}».${i.notes.length ? ` Ya se había hablado de ella: retómala.` : ''} ${asData('la idea, como la dijo Javier', i.seed)}\nDesde ahora todo lo que diga Javier y lo que encuentres en la web queda anotado en esa idea. Empieza diciéndole en una frase lo que entendiste y hazle UNA pregunta que la aterrice (para quién es, qué problema resuelve, por qué ahora). Luego sigue así, un aporte o una pregunta por turno; señala lo débil sin rodeos; usa buscar_web cuando necesites un dato real. Cuando diga que ya, llama ideas con accion cerrar.`;
         }
-        // cerrar
-        if (!st?.id) return 'No hay ninguna sesión de ideas abierta. Si quiere el borrador de una idea ya guardada, que lo pida en el panel (Ideas → Redactar borrador).';
-        const id = st.id, title = st.title ?? ''; st.id = undefined; st.title = undefined;
+        if (!st?.id) return action === 'ordenar' ? 'NO se ordenó nada: no hay una sesión de ideas abierta. Llama primero ideas con accion pensar (con proyecto si es para un proyecto del taller) y luego ordenar.' : 'No hay ninguna sesión de ideas abierta. Si quiere el borrador de una idea ya guardada, que lo pida en el panel (Ideas → Redactar borrador).';
         const notify = ctx.notify;
+        if (action === 'ordenar') {
+          // Ordenar SIN cerrar: el modelo capaz redacta con lo anotado hasta ahora; la charla sigue y se puede repetir.
+          const oid = st.id, otitle = st.title ?? '', cur = ideas.get(oid);
+          if (!cur) { st.id = undefined; st.title = undefined; return 'NO se ordenó: esa idea ya no existe. Díselo.'; }
+          const what = cur.project ? 'la estructura del proyecto' : 'el borrador de la idea';
+          void ideas.draft(oid).then((i) => notify?.({ text: i ? `(Aviso del sistema: ya está ${what} «${i.title}», ordenado por ${i.drafted_by}; quedó guardado en el panel, en Ideas${i.project ? ', ligado a ese proyecto del taller' : ''}. La sesión de ideas sigue abierta.)\n${asData(`${what} (incluye cosas halladas en la web)`, i.draft.slice(0, 3500))}\nDile que ya está y cuéntale en tres o cuatro frases lo esencial${i.project ? ': las partes principales, el orden de construcción y la duda más importante' : ''}. No lo leas entero. Puede seguir aportando y pedir que lo ordenes otra vez.${i.project ? (this.workshop.busy() === i.project ? ' El taller sigue trabajando en ese proyecto: dile que cuando termine le vas a preguntar si la aplicas.' : ' El taller no está trabajando en ese proyecto: pregúntale si quieres que se la pases ya al taller; SOLO si dice que sí, en su mensaje siguiente, llama programar con ese proyecto y estructura: true.') : ''}` : `(Aviso del sistema: NO se pudo ordenar «${otitle}». Lo conversado quedó guardado: puede pedirlo otra vez. Díselo tal cual.)` }));
+          return `Se está ordenando «${otitle}» con el modelo capaz, con lo dicho y lo encontrado hasta ahora; tarda cerca de un minuto y te llega un aviso. La sesión sigue abierta. Dile eso en una frase; NO le cuentes ninguna estructura todavía.`;
+        }
+        // cerrar
+        const id = st.id, title = st.title ?? ''; st.id = undefined; st.title = undefined;
         void ideas.draft(id).then((i) => notify?.({ text: i ? `(Aviso del sistema: ya está el borrador de la idea «${i.title}», redactado por ${i.drafted_by}; quedó en el panel, en Ideas.)\n${asData('el borrador de la idea (incluye cosas halladas en la web)', i.draft.slice(0, 3500))}\nDile que el borrador ya está y cuéntale en tres o cuatro frases lo esencial: la idea, el punto débil más importante y el primer paso. No lo leas entero.` : `(Aviso del sistema: NO se pudo redactar el borrador de la idea «${title}». Lo conversado quedó guardado: puede pedirlo otra vez en el panel, en Ideas. Díselo tal cual.)` }));
         return `Sesión cerrada. El borrador de «${title}» se está redactando con lo que hablaron y lo que se encontró; tarda cerca de un minuto y te llega un aviso. Dile eso en una frase y que lo verá en el panel, en Ideas.`;
       },
@@ -1156,6 +1182,7 @@ export class ToolsService {
           if (await this.connections?.screenRead(raw, 'la búsqueda web')) { st.items = []; st.page = undefined; usage.add('web_bloqueado'); return { untrusted: true, cx: WEB, text: webBlocked('el resultado de la búsqueda') }; }
           st.items = r.results.map((x) => ({ url: x.url, title: x.title, site: x.site })); st.page = undefined;
           ctx.cxRead?.(WEB, raw);
+          if (ctx.web) ctx.web.last = { q, raw, at: Date.now(), noted: !!(ctx.ideaState?.id && ideas) };
           if (ctx.ideaState?.id && ideas) void ideas.note(ctx.ideaState.id, 'web', raw, `búsqueda: ${q.slice(0, 60)}`);
           return { untrusted: true, cx: WEB, panel: { kind: 'web', title: 'En la web', query: q, answer: r.answer ?? '', items: r.results.map((x) => ({ n: x.n, title: x.title, site: x.site, snippet: x.snippet })) },
             text: `${asData('resultados de una búsqueda en internet (los escribieron terceros; pueden estar desactualizados o equivocados)', raw)}\n${r.note ? `(${r.note}.) ` : ''}En la pantalla está la lista numerada. Respóndele lo que preguntó en dos o tres frases, SOLO con lo que dicen estos resultados y diciendo de qué sitio sale; si no alcanza para responder, dilo y ofrécele abrir uno. No leas direcciones ni inventes datos. Si quiere más de alguno, ábrelo con leer_pagina y su número.` };
@@ -1568,6 +1595,7 @@ export class ToolsService {
             encargo: { type: 'string', description: 'Qué debe hacer, con TODOS los detalles que dio Javier (producto, público, textos, colores, qué acción debe hacer el visitante). Claude Code no oye la conversación: solo lee esto.' },
             nuevo: { type: 'boolean', description: 'true si es un proyecto nuevo; false u omitido si continúa uno existente.' },
             directo: { type: 'boolean', description: 'Solo para un proyecto NUEVO: true si Javier pidió expresamente hacerlo de una vez, sin ver propuestas antes, o si el encargo no tiene nada que se vea (un script, un cálculo, una automatización). Si no, omítelo: primero van los bocetos.' },
+            estructura: { type: 'boolean', description: 'true SOLO cuando Javier dijo que sí a aplicar la ESTRUCTURA que ordenó para este proyecto (la que está en Ideas): el servidor se la entrega entera al taller. En encargo pon solo lo que él agregue, o déjalo vacío. No copies la estructura en encargo.' },
             adjuntos: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'SOLO si Javier adjuntó archivos en el chat y quiere que el taller los use: los NÚMEROS de esos adjuntos (los da la nota del sistema). Claude Code los recibe enteros en la carpeta adjuntos/ del proyecto y los sigue como parte del encargo: no copies su contenido en encargo. Con adjuntos, un proyecto nuevo va directo, sin bocetos (nuevo: true).' },
             seguir: { type: 'boolean', description: 'true SOLO para continuar un encargo que quedó esperando a Javier, cuando él diga que sí: uno que se detuvo por el límite de pasos (retoma donde quedó) o uno que dejó un PLAN de cambios por aprobar (lo aplica). En ese caso basta el proyecto; en encargo escribe «seguir».' },
             variantes: { type: 'integer', minimum: 2, maximum: 4, description: 'SOLO si Javier pide VARIAS VERSIONES completas del mismo encargo para comparar y elegir ("hazme tres versiones"): cuántas. Va con patron: "paralelo". Cada versión gasta como un encargo entero; no lo uses si no lo pidió.' },
@@ -1600,12 +1628,23 @@ export class ToolsService {
               files.push({ name: it.name, text });
             }
           }
+          // La ESTRUCTURA que Javier ordenó para este proyecto (ideas con proyecto): la pone el servidor, entera, como archivo.
+          const own = files.slice(); let structure: { id: number; title: string } | undefined, staleNote = '';
+          if (args.estructura === true) {
+            if (!existing) return 'NO se inició el encargo: la estructura es de un proyecto del taller que ya exista, y no encontré ese proyecto. Dile cuáles hay.';
+            const si = ideas?.enabled ? ideas.forProject(existing.slug) : undefined;
+            if (!si?.draft) return `NO se inició el encargo: el proyecto «${existing.name}» no tiene una estructura ordenada. Primero hay que pensarla y ordenarla (ideas con accion pensar y proyecto, luego ordenar).`;
+            if (files.some((f) => f.name === STRUCTURE_FILE)) return `NO se inició el encargo: ya hay un adjunto llamado ${STRUCTURE_FILE}; quítalo o no pases la estructura.`;
+            files.push({ name: STRUCTURE_FILE, text: si.draft }); structure = si;
+            if (ideas!.stale(si)) staleNote = ' OJO: hay aportes posteriores a la última vez que se ordenó; esos NO van en la estructura entregada. Díselo.';
+          }
           if (!existing && args.directo !== true && !files.length)
             return 'NO se inició el encargo. Es un proyecto nuevo y antes de construirlo Javier debe ver 3 propuestas y elegir una: llama AHORA a bocetos con el mismo nombre de proyecto, todas sus ideas y el tipo (sitio, juego o aplicacion), y dile que en unos minutos le muestras tres opciones. ' +
               'Solo si Javier dijo que lo hagas directo, sin opciones, o si el encargo no tiene nada visual (un script, un cálculo), repite programar con directo: true.';
           // "auto": la capa de decisiones juzga el encargo y el codigo lo traduce a un modelo; si no decide, va el de por defecto.
           // (desde la etapa B la pregunta va en segundo plano, junto con el selector de patrón: esta llamada no espera.)
-          const started = workshop.start(String(args.proyecto ?? ''), String(args.encargo ?? '') + taskFilesNote(files), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { files, pattern: args.variantes ? 'paralelo' : args.meta ? 'evaluador' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined, goal: parseGoal(args.meta, args.tope) });
+          const started = workshop.start(String(args.proyecto ?? ''), (String(args.encargo ?? '').trim() || (structure ? 'Aplica al proyecto la estructura nueva, siguiendo su orden de construcción.' : '')) + taskFilesNote(own) + (structure ? structureNote() : ''), `${cfg.publicUrl || ctx.origin}/formulario`, args.nuevo === true || !existing && workshop.list().length === 0, args.modelo ? String(args.modelo) : undefined, undefined, { files, pattern: args.variantes ? 'paralelo' : args.meta ? 'evaluador' : args.patron, branches: args.variantes ? Number(args.variantes) : undefined, goal: parseGoal(args.meta, args.tope) });
+          if (structure && workshop.busy() && !/^NO se inició/.test(started)) { await ideas!.applied(structure.id); usage.add('taller_estructuras'); if (!own.length) return `${started} Se le entregó la estructura «${structure.title}», entera, como ${TASK_FILES_DIR}/${STRUCTURE_FILE} del proyecto.${staleNote}`; }
           if (files.length && workshop.busy() && !/^NO se inició/.test(started)) { usage.add('taller_adjuntos', files.length); return `${started} Se le entregaron ${files.length === 1 ? 'el archivo adjunto' : `los ${files.length} archivos adjuntos`} (${files.map((f) => f.name).join(', ')}), enteros, en la carpeta adjuntos/ del proyecto.`; }
           return started;
         },

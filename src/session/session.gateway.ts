@@ -523,7 +523,10 @@ export class SessionGateway implements OnGatewayConnection {
       : 'El revisor independiente no pudo revisar esta vez; no lo menciones salvo que Javier pregunte. ';
     // Agente ADK de una tarea de Plane: no hay sitio; el codigo se descarga del panel y se ofrece dejar el comentario.
     const adkTask = this.adk?.bySlug(slug);
-    const text = `(Aviso del taller, escrito por el sistema: Claude Code ${p.status === 'error' ? 'NO pudo terminar' : 'terminó'} el encargo del proyecto "${p.name}". ` +
+    // Estructura nueva que Javier ordenó mientras el taller trabajaba: se OFRECE; aplicarla exige su «sí» (este aviso no lanza nada).
+    const waiting = r && ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso', 'rondas', 'sin_mejora'].includes(r.stop) && !adkTask ? this.ideas?.pending(slug) : undefined;
+    const structNote = waiting ? `ADEMÁS: mientras el taller trabajaba, Javier ordenó contigo una ESTRUCTURA nueva para este proyecto («${waiting.title}», guardada en Ideas) que todavía NO se ha aplicado. Después de contarle el resultado, pregúntale si la aplicas ahora. SOLO si dice que sí, en su mensaje siguiente, llama programar con este proyecto y estructura: true. No la apliques por tu cuenta ni le leas la estructura. ` : '';
+    const text = `(Aviso del taller, escrito por el sistema: Claude Code ${p.status === 'error' ? 'NO pudo terminar' : 'terminó'} el encargo del proyecto "${p.name}". ${structNote}` +
       `${adkTask ? `Es el agente ADK de la tarea ${adkTask.key} de Plane: el código queda en el servidor y Javier lo descarga desde el panel, en Taller (no se subió a ningún repositorio ni se desplegó). ${p.status === 'error' ? '' : 'Después de contarle el resultado, pregúntale si quiere que dejes un comentario en la tarea de Plane (tareas_adk con accion comentar). '}` : card ? 'El sitio está publicado y su código QR se muestra en pantalla. ' : 'No hay sitio publicado para este proyecto. '}${review}${opinion}Informe de Claude Code: ${asData('el informe de Claude Code', (p.lastSummary ?? 'sin informe').slice(0, 1500))})`;
     // Si el encargo era de bocetos, van a la galeria (cada uno es una pagina en vivo) en vez de la tarjeta con el QR.
     const sk = (p.lastTask ?? '').startsWith('Encargo de BOCETOS') ? this.workshop.sketches(slug) : [];
@@ -1199,7 +1202,7 @@ export class SessionGateway implements OnGatewayConnection {
     const toolsUsed: string[] = [];
     // Sesion de ideas: lo que dice Javier queda anotado en la idea, y una nota recuerda el papel en cada turno.
     let ideaNote = '';
-    if (!auto && s.owner && s.idea?.id && this.ideas) { void this.ideas.note(s.idea.id, 'javier', userText); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${s.idea.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
+    if (!auto && s.owner && s.idea?.id && this.ideas) { void this.ideas.note(s.idea.id, 'javier', userText); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${s.idea.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si pide ordenar, organizar o estructurar lo hablado, llama ideas con accion ordenar (la sesión sigue). Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
     const userEntry = { role: 'user', content: auto ? userText : userMsg(userText, lang) + demoNote + ideaNote + (extra.note ?? '') };
     s.history.push(userEntry);
     // Lo mas viejo sale del historial; con el resumen encendido, lo que sale se resume en segundo plano (la voz no espera).

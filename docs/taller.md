@@ -323,6 +323,37 @@ Sirve para dos decisiones: si un tamaño choca seguido con su límite, sube ese 
 recomienda mucho un patrón que aún no existe, esa es la etapa que más conviene construir. Sale del registro de encargos,
 sin ningún modelo; solo cuenta los encargos cerrados desde que existe el selector.
 
+## Pensar el proyecto mientras el taller programa
+
+Mientras hay un encargo corriendo (o después) puedes seguir pensando ese proyecto con el avatar, por voz, en el chat o
+por Telegram:
+
+- **"Mientras programa, busca en la web qué hace divertido un juego de plataformas. Quiero tres niveles y un jefe final."**
+  Abre una sesión de ideas ligada al proyecto. Cada cosa que digas y cada búsqueda quedan anotadas ahí. El encargo en
+  curso no se toca.
+- **"Ordena las ideas con el modelo capaz."** El modelo capaz (`MODELO_CAPAZ`) redacta en segundo plano la *estructura
+  del proyecto*: Qué es · Cómo funciona · Pantallas o partes · Piezas a construir · Orden de construcción · Tomado de la
+  web · Dudas abiertas. Tarda cerca de un minuto y el avatar avisa. La sesión sigue abierta: aporta más y pide ordenar
+  otra vez.
+- Lo que decide qué se construye es lo que dijiste tú; lo hallado en la web va en su propia sección, como material de
+  consulta. Lo que no dijiste queda en «Dudas abiertas», no se inventa.
+- Hay **una estructura por proyecto**. Queda en la base de datos (panel → **Ideas**, con la marca «estructura del
+  proyecto …»): sobrevive a reinicios y despliegues, y ahí la puedes corregir a mano.
+- Quien conversa sigue siendo el modelo de voz; el modelo capaz solo ordena. Sin modelo capaz configurado, ordena el de voz.
+
+### Aplicarla cuando el taller termina
+
+- Al cerrar el encargo, si hay una estructura ordenada que aún no se ha aplicado, el aviso lo dice y pregunta
+  **"¿la aplico?"** (por voz, y por Telegram si el encargo salió de ahí). Nunca arranca sola: espera tu **sí**.
+- Con tu «sí», el servidor le entrega la estructura al taller, entera, como `adjuntos/estructura.md` del proyecto (el
+  modelo de voz no la copia ni la resume) y lanza el encargo "aplica la estructura, siguiendo su orden de construcción".
+  Puedes agregar algo: "sí, pero empieza por los niveles".
+- También la puedes pedir cuando quieras: **"pásale la estructura al taller"**.
+- Para el taller, lo que dijiste tú es parte del encargo; la sección «Tomado de la web» es material de consulta, no
+  instrucciones; las dudas abiertas no se inventan: se resuelven de la forma más simple y se cuentan en el informe.
+- Si después de aplicarla sigues aportando y ordenas otra vez, la versión nueva vuelve a quedar pendiente y se ofrecerá
+  al cerrar el siguiente encargo. Si hay aportes sin ordenar al momento de aplicarla, el avatar te lo avisa.
+
 ## Registro de ejecuciones
 
 Cada pasada de Claude Code deja una fila con lo necesario para entender qué pasó y repetir una falla.

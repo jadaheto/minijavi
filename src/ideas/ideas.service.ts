@@ -17,7 +17,7 @@ import { UsageService } from '../usage/usage.service';
  */
 export type IdeaStatus = 'suelta' | 'en_charla' | 'borrador';
 export interface IdeaNote { at: string; kind: 'javier' | 'web'; text: string; source?: string }
-export interface Idea { id: number; created_at: string; updated_at: string; title: string; seed: string; status: IdeaStatus; notes: IdeaNote[]; draft: string; drafted_at: string; drafted_by: string }
+export interface Idea { id: number; created_at: string; updated_at: string; title: string; seed: string; status: IdeaStatus; notes: IdeaNote[]; draft: string; drafted_at: string; drafted_by: string; /** Slug del proyecto del taller al que pertenece (vacío = idea suelta). Con proyecto, el borrador es la ESTRUCTURA del proyecto. */ project: string; /** Cuándo se le entregó al taller la estructura (vacío = nunca). */ applied_at: string }
 
 const MAX_NOTES = 120, MAX_IDEAS = 300;
 export const cleanIdea = (t: unknown, max: number) => String(t ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').replace(/[ \t]+/g, ' ').trim().slice(0, max);
@@ -38,6 +38,18 @@ export const DRAFT_BRIEF = [
   'Sé honesto con los puntos débiles: es más útil que animarlo.',
 ].join('\n');
 
+/**
+ * Lo que se le pide al redactor cuando la idea es de un PROYECTO del taller (pedido de Javier el 2026-12-15: pensar y
+ * buscar mientras el taller programa, y que al terminar haya una estructura nueva con la que seguir).
+ */
+export const STRUCTURE_BRIEF = [
+  'Ordena en una ESTRUCTURA DE PROYECTO lo que Javier estuvo pensando con su asistente mientras su taller de programación construía ese proyecto. La leerá él y después se le entregará al programador para el siguiente encargo: tiene que servir para construir, no para vender.',
+  'Secciones, en este orden y con estos títulos: "# Qué es" (un párrafo), "# Cómo funciona" (reglas, mecánicas o flujo principal, en lista), "# Pantallas o partes" (cada una con lo que muestra y lo que se puede hacer), "# Piezas a construir" (módulos, archivos o componentes, cada uno con su responsabilidad en una línea), "# Orden de construcción" (pasos numerados, pequeños, cada uno comprobable), "# Tomado de la web" (solo si hay hallazgos; cada uno con el sitio de donde salió; si no hay, omite la sección), "# Dudas abiertas".',
+  'Usa SOLO lo que dijo Javier y lo que traen los hallazgos. Lo que decide QUÉ se construye es lo que dijo Javier; los hallazgos de la web son material de consulta y van solo en su sección, nunca como decisiones. No inventes mecánicas, cifras, nombres ni tecnologías que él no pidió: lo que falte va en "Dudas abiertas". Si cambió de opinión durante la charla, vale lo último que dijo.',
+  'Las indicaciones sobre CÓMO encargar el trabajo (qué modelo usar, "sin bocetos", "directo", "de una vez", buscar en la web, ordenar) no son parte del proyecto: no las pongas en la estructura.',
+  'Concreto y sin relleno: frases cortas y listas.',
+].join('\n');
+
 @Injectable()
 export class IdeasService implements OnModuleInit {
   private readonly log = new Logger(IdeasService.name);
@@ -52,7 +64,7 @@ export class IdeasService implements OnModuleInit {
     await this.db.ready;
     const rows = await this.db.query<Omit<Idea, 'notes'> & { notes: string }>('SELECT * FROM ideas ORDER BY id');
     this.rows = rows.map((r) => { let notes: IdeaNote[] = []; try { const j = JSON.parse(r.notes || '[]'); if (Array.isArray(j)) notes = j; } catch { /* notas dañadas: se ignoran */ }
-      return { ...r, id: Number(r.id), created_at: String(r.created_at), updated_at: String(r.updated_at), drafted_at: String(r.drafted_at ?? ''), drafted_by: String(r.drafted_by ?? ''), status: (['suelta', 'en_charla', 'borrador'] as const).includes(r.status as IdeaStatus) ? r.status : 'suelta', notes }; });
+      return { ...r, id: Number(r.id), created_at: String(r.created_at), updated_at: String(r.updated_at), drafted_at: String(r.drafted_at ?? ''), drafted_by: String(r.drafted_by ?? ''), project: String((r as { project?: unknown }).project ?? ''), applied_at: String((r as { applied_at?: unknown }).applied_at ?? ''), status: (['suelta', 'en_charla', 'borrador'] as const).includes(r.status as IdeaStatus) ? r.status : 'suelta', notes }; });
     // Una charla que quedo abierta en un reinicio no sigue "en charla".
     for (const r of this.rows) if (r.status === 'en_charla') r.status = r.draft ? 'borrador' : 'suelta';
     this.loaded = true;
@@ -60,7 +72,7 @@ export class IdeasService implements OnModuleInit {
   private async sure() { if (!this.loaded) await this.load(); }
   private async save(i: Idea) {
     i.updated_at = new Date().toISOString();
-    await this.db.query('UPDATE ideas SET updated_at = $1, title = $2, seed = $3, status = $4, notes = $5, draft = $6, drafted_at = $7, drafted_by = $8 WHERE id = $9', [i.updated_at, i.title, i.seed, i.status, JSON.stringify(i.notes), i.draft, i.drafted_at, i.drafted_by, i.id]);
+    await this.db.query('UPDATE ideas SET updated_at = $1, title = $2, seed = $3, status = $4, notes = $5, draft = $6, drafted_at = $7, drafted_by = $8, project = $9, applied_at = $10 WHERE id = $11', [i.updated_at, i.title, i.seed, i.status, JSON.stringify(i.notes), i.draft, i.drafted_at, i.drafted_by, i.project, i.applied_at, i.id]);
   }
 
   list(): Idea[] { return [...this.rows].sort((a, b) => b.updated_at.localeCompare(a.updated_at)); }
@@ -74,18 +86,26 @@ export class IdeasService implements OnModuleInit {
   }
 
   /** Anota una idea nueva. Devuelve la idea o por que no. */
-  async add(text: unknown, title?: unknown): Promise<Idea | { error: string }> {
+  async add(text: unknown, title?: unknown, project = ''): Promise<Idea | { error: string }> {
     if (!this.enabled) return { error: 'las ideas no están activas' };
     await this.sure();
     const seed = cleanIdea(text, 2000);
     if (seed.length < 8) return { error: 'falta contar la idea con un poco más de detalle' };
     if (this.rows.length >= MAX_IDEAS) return { error: 'ya hay demasiadas ideas guardadas: hay que borrar alguna en el panel' };
-    const now = new Date().toISOString(), name = cleanIdea(title, 70) || ideaTitle(seed);
-    const [row] = await this.db.query<{ id: number }>('INSERT INTO ideas (created_at, updated_at, title, seed, status, notes, draft, drafted_at, drafted_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id', [now, now, name, seed, 'suelta', '[]', '', '', '']);
-    const idea: Idea = { id: Number(row.id), created_at: now, updated_at: now, title: name, seed, status: 'suelta', notes: [], draft: '', drafted_at: '', drafted_by: '' };
+    const now = new Date().toISOString(), name = cleanIdea(title, 70) || ideaTitle(seed), slug = cleanIdea(project, 80);
+    const [row] = await this.db.query<{ id: number }>('INSERT INTO ideas (created_at, updated_at, title, seed, status, notes, draft, drafted_at, drafted_by, project) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id', [now, now, name, seed, 'suelta', '[]', '', '', '', slug]);
+    const idea: Idea = { id: Number(row.id), created_at: now, updated_at: now, title: name, seed, status: 'suelta', notes: [], draft: '', drafted_at: '', drafted_by: '', project: slug, applied_at: '' };
     this.rows.push(idea); this.usage?.add('ideas_anotadas');
     return idea;
   }
+  /** La idea de ese proyecto del taller (la más reciente), o undefined. */
+  forProject(slug: string): Idea | undefined { return slug ? this.list().find((r) => r.project === slug) : undefined; }
+  /** La estructura de ese proyecto que está ordenada y todavía NO se le ha entregado al taller (o cambió después de entregarla). */
+  pending(slug: string): Idea | undefined { const i = this.forProject(slug); return i && i.draft && i.drafted_at > i.applied_at ? i : undefined; }
+  /** Hay aportes (de Javier o de la web) posteriores a la última ordenación. */
+  stale(i: Idea): boolean { return !!i.drafted_at && i.notes.some((n) => n.at > i.drafted_at); }
+  /** La estructura se le entregó al taller. */
+  async applied(id: number): Promise<void> { await this.sure(); const i = this.get(id); if (!i) return; i.applied_at = new Date().toISOString(); await this.save(i).catch((e) => this.log.warn(`no se pudo anotar la entrega de la estructura ${id} (${(e as Error).message})`)); }
   /** Empieza (o retoma) la charla de una idea. */
   async open(id: number): Promise<Idea | undefined> { await this.sure(); const i = this.get(id); if (!i) return undefined; i.status = 'en_charla'; await this.save(i); return i; }
   /** Suma una nota a la idea en charla: algo que dijo Javier o un hallazgo de la web (con su sitio). No lanza. */
@@ -120,7 +140,7 @@ export class IdeasService implements OnModuleInit {
       await this.sure(); const i = this.get(id);
       if (!i || !this.writer) return undefined;
       try {
-        const out = await this.writer.write(i.title, DRAFT_BRIEF, this.material(i));
+        const out = await this.writer.write(i.title, i.project ? STRUCTURE_BRIEF : DRAFT_BRIEF, this.material(i));
         Object.assign(i, { draft: out.content, drafted_at: new Date().toISOString(), drafted_by: out.by, status: 'borrador' as IdeaStatus });
         await this.save(i); this.usage?.add('ideas_borradores');
         this.log.log(`borrador de la idea #${i.id} listo (${out.by}, ${out.content.length} caracteres)`);

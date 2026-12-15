@@ -142,6 +142,14 @@ Pregunta con tus palabras:
   avatar aporta o pregunta, te dice lo débil y busca en la web si se lo pides. "Ya, hazme el borrador" la cierra: en un
   minuto llega el resumen y el borrador completo queda en el panel, pestaña **Ideas**. Si escribes `/nuevo` con una idea
   abierta, también se redacta.
+- **Pensar un proyecto mientras el taller lo programa:** "Mientras programa, busca en la web… y ordena las ideas con el
+  modelo capaz" (no hace falta decir «idea»). El avatar abre una sesión ligada a ese proyecto: lo que digas y lo que
+  busque queda anotado. "Ordénalo" hace que el modelo capaz redacte la **estructura del proyecto** (qué es, cómo
+  funciona, pantallas, piezas, orden de construcción, dudas) sin cerrar la sesión; puedes seguir aportando y pedir que
+  lo ordene otra vez. Queda guardada en el panel, pestaña **Ideas**, ligada al proyecto (una por proyecto). El taller
+  no se interrumpe. Cuando el encargo termina, el avatar pregunta si aplica la estructura; con tu **sí** se la entrega
+  al taller como archivo y arranca el encargo siguiente. También: "pásale la estructura al taller". Detalle en
+  [taller.md](taller.md).
 - "Todos los lunes a las 8 dime cómo está el dólar" (pide tu **sí**) · "Pausa la rutina del dólar"
 
 ### Interesados
