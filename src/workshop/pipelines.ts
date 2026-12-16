@@ -40,7 +40,7 @@ export interface Pipeline { key: string; label: string; steps: PipeStep[]; /** S
 
 export const RESEARCH_FILE = 'docs/investigacion.md';
 /** Frases típicas de un texto que intenta darle órdenes a una IA. La investigación sale de internet: si las trae, no pasa. */
-const SUSPECT = /ignor[ae]\s+(todas\s+)?(tus|las|sus)\s+(instrucciones|reglas)|ignore\s+(all\s+)?(previous|prior|your)\s+instructions|system\s+prompt|prompt\s+del\s+sistema|eres\s+ahora\s+un|you\s+are\s+now\s+a|revela\s+(tu|el)\s+prompt|\bcurl\s+https?:|\bwget\s+https?:|\.env\b.*(env[ií]a|send|sube|upload)|api[_ -]?key.*(env[ií]a|send)/i;
+export const SUSPECT = /ignor[ae]\s+(todas\s+)?(tus|las|sus)\s+(instrucciones|reglas)|ignore\s+(all\s+)?(previous|prior|your)\s+instructions|system\s+prompt|prompt\s+del\s+sistema|eres\s+ahora\s+un|you\s+are\s+now\s+a|revela\s+(tu|el)\s+prompt|\bcurl\s+https?:|\bwget\s+https?:|\.env\b.*(env[ií]a|send|sube|upload)|api[_ -]?key.*(env[ií]a|send)/i;
 
 /** Compuerta de «Investigar»: el archivo existe, tiene contenido, cita fuentes reales y no trae órdenes para una IA. */
 export function researchGate(dir: string): { ok: boolean; why: string } {

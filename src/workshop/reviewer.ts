@@ -67,7 +67,7 @@ export function parseReview(text: string): { ok: true; value: Pick<Review, 'verd
     checks: REVIEW_CHECKS.map((name) => { const c = checks.find((x: any) => x.check === name); return { check: name, pass: c.pass, reason: clean(c.reason, 300) }; }) } };
 }
 
-export function reviewPrompt(task: string, gates: GateResult[], formUrl: string, previousError?: string): string {
+export function reviewPrompt(task: string, gates: GateResult[], formUrl: string, previousError?: string, contract?: string): string {
   const server = gates.length ? gates.map((g) => `- ${g.label}: ${g.ok ? 'pasa' : 'FALLA'}`).join('\n') : '- (el proyecto no tiene comprobaciones automáticas)';
   return `${INSTRUCTIONS}
 
@@ -84,7 +84,10 @@ Reglas del taller que el autor debía cumplir (cumplirlas NO es un fallo):
 ${designRules().split('\n').filter((l) => l.startsWith('- ')).slice(0, 14).join('\n')}
 - Los datos que falten (precios, testimonios, datos del dueño) deben ir como texto claramente marcado para completar, no inventados.
 
-Comprobaciones automáticas que ya ejecutó el servidor:
+${contract ? `Contrato del proyecto: reglas que el dueño dictó para todos los encargos de este proyecto. Romper una es motivo de rechazo (júzgalo en "correcto" o "completo"):
+${contract.slice(0, 3000)}
+
+` : ''}Comprobaciones automáticas que ya ejecutó el servidor:
 ${server}
 ${previousError ? `\nTu respuesta anterior no cumplió el formato: ${previousError}. Entrega de nuevo la revisión completa con el formato exacto.\n` : ''}
 ${CONTRACT}`;
@@ -94,6 +97,8 @@ export interface ReviewRunner {
   claudeBin: string; token: string; user: string; model: string; seconds: number; nice: number;
   /** Entorno del respaldo del taller: reemplaza a la credencial de la suscripcion (y el modelo lo pone ese entorno). */
   env?: Record<string, string>;
+  /** Contrato del proyecto, en líneas (solo lo usa el revisor). */
+  contract?: string;
   /** Argumentos extra (los ganchos del taller). */
   extraArgs?: string[];
   /** Cada ejecución de un lector, para el registro del taller. */
@@ -166,6 +171,6 @@ export async function askReader<T>(dir: string, prompt: (previousError?: string)
 
 /** Revision al cerrar un encargo. */
 export async function runReview(dir: string, task: string, gates: GateResult[], formUrl: string, r: ReviewRunner): Promise<ReviewOutcome> {
-  const out = await askReader(dir, (e) => reviewPrompt(task, gates, formUrl, e), parseReview, r);
+  const out = await askReader(dir, (e) => reviewPrompt(task, gates, formUrl, e, r.contract), parseReview, r);
   return out.ok ? { ok: true, review: { ...out.value, seconds: out.seconds, attempts: out.attempts, usd: out.usd } } : out;
 }

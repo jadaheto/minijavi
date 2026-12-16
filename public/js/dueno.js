@@ -981,6 +981,49 @@ function runBox(p) {
 }
 const PATRONES = {};
 
+/** Contrato del proyecto (H3): reglas tuyas para todos sus encargos; las que se comprueban mirando los archivos son una comprobación más. */
+const CHECKS = { existe: 'debe existir', no_existe: 'no debe existir', contiene: 'debe contener', no_contiene: 'no debe contener' };
+function contractBox(p) {
+  const list = p.contract || [], msg = el('small', { textContent: '' });
+  const rows = list.map((c) => {
+    const del = el('button', { type: 'button', className: 'small danger', textContent: 'Quitar' });
+    del.addEventListener('click', async () => {
+      if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '¿Seguro? Quitar'; setTimeout(() => { del.dataset.sure = ''; del.textContent = 'Quitar'; }, 5000); return; }
+      del.disabled = true; await api(`projects/${p.slug}/contrato`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'quitar', numero: c.id }) }); loadProjects();
+    });
+    const chk = c.check ? ` · lo comprueba el servidor: ${c.check.path || 'todo el proyecto'} ${CHECKS[c.check.cls] || c.check.cls}${c.check.text ? ` «${c.check.text}»` : ''}` : '';
+    return el('div', { className: 'row between' }, el('div', {}, el('span', { className: 'tag', textContent: c.kind === 'listo' ? 'Listo cuando' : 'Nunca' }), ' ', el('span', { textContent: `#${c.id} ${c.text}` }), el('small', { style: 'display:block', textContent: `${fecha(c.at)} · ${c.origin}${chk}` })), del);
+  });
+  const kind = el('select', {}, el('option', { value: 'nunca', textContent: 'Nunca' }), el('option', { value: 'listo', textContent: 'Listo cuando' }));
+  const text = el('input', { type: 'text', placeholder: 'La regla, por ejemplo: no usar Google Fonts', maxLength: 240, style: 'flex:1;min-width:12rem' });
+  const cls = el('select', {}, el('option', { value: '', textContent: 'Sin comprobación automática' }), ...Object.entries(CHECKS).map(([v, t]) => el('option', { value: v, textContent: `La ruta ${t}…` })));
+  const path = el('input', { type: 'text', placeholder: 'Ruta, por ejemplo sitio', maxLength: 120 }), find = el('input', { type: 'text', placeholder: 'Texto, por ejemplo fonts.googleapis.com', maxLength: 120 });
+  const add = el('button', { type: 'button', className: 'small primary', textContent: 'Agregar regla' });
+  add.addEventListener('click', async () => {
+    add.disabled = true; msg.textContent = '';
+    const r = await api(`projects/${p.slug}/contrato`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'agregar', tipo: kind.value, texto: text.value, clase: cls.value, ruta: path.value, buscar: find.value }) });
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { msg.textContent = `No se agregó: ${j.error || 'error'}`; add.disabled = false; return; }
+    loadProjects();
+  });
+  return el('details', {}, el('summary', { textContent: list.length ? `Contrato del proyecto (${list.length} ${list.length === 1 ? 'regla' : 'reglas'})` : 'Contrato del proyecto (sin reglas)' }),
+    el('small', { style: 'display:block', textContent: 'Reglas tuyas para TODOS los encargos de este proyecto. Las que tienen comprobación las revisa el servidor en cada encargo y, si no se cumplen, el taller las corrige.' }),
+    ...rows, el('div', { className: 'row' }, kind, text), el('div', { className: 'row' }, cls, path, find), el('div', { className: 'row' }, add, msg));
+}
+
+/** Callejones sin salida (H2): lo que ya se probó en este proyecto y no funcionó; el taller lo recibe en cada encargo. */
+const CALLEJON = { persiste: 'siguió fallando', parada: 'encargo detenido', negado: 'negado por el servidor', descartado: 'descartado por el taller' };
+function deadEndsBox(p, working) {
+  const list = p.deadEnds || []; if (!list.length) return null;
+  const clear = el('button', { type: 'button', className: 'small', textContent: 'Olvidar la lista', disabled: working });
+  clear.addEventListener('click', async () => {
+    if (clear.dataset.sure !== '1') { clear.dataset.sure = '1'; clear.textContent = '¿Seguro? El taller podría repetir esos caminos. Toca otra vez'; setTimeout(() => { clear.dataset.sure = ''; clear.textContent = 'Olvidar la lista'; }, 6000); return; }
+    clear.disabled = true; await api(`projects/${p.slug}/callejones`, { method: 'DELETE' }); loadProjects();
+  });
+  return el('details', {}, el('summary', { textContent: `Callejones sin salida (${list.length}): lo que ya no se repite` }),
+    el('pre', { textContent: list.map((e) => `${fecha(e.at)} · ${CALLEJON[e.kind] || e.kind}${e.n > 1 ? ` ×${e.n}` : ''}\n  ${e.text}${e.task ? `\n  encargo: ${e.task}` : ''}`).join('\n') }), clear);
+}
+
 /** Patrón fijo del proyecto: sus encargos siguientes van con ese; "lo elige el selector" lo quita. */
 /** Variantes en paralelo: cómo le fue a cada una y, mientras esperen, verlas y elegir (doble toque). */
 function variantsBox(p, working) {
@@ -1072,6 +1115,21 @@ function showPatterns(m) {
     el('small', { textContent: `Por tamaño: ${sz.join(' · ') || 'sin datos'}.${sug.length ? ` El selector (o tú) habría preferido otro patrón en: ${sug.join(', ')} ${sug.length === 1 && Object.values(m.suggested)[0] === 1 ? 'encargo' : 'encargos'}; todos se hicieron con un solo agente.` : ' Ningún encargo pidió otro patrón.'}` }));
 }
 
+/** Huellas de fallos (H4): qué tipo de fallo se repite en el taller, en cuántos encargos y proyectos, y si lo arregla solo. */
+const GATE_NAME = { sitio: 'Sitio', diseno: 'Diseño', pruebas: 'Pruebas', lint: 'Lint', guardia: 'Pruebas protegidas', contrato: 'Contrato' };
+async function showPrints() {
+  const box = $('fail-prints'); if (!box) return;
+  const { days = 30, failures = 0, prints = [] } = await json('taller/huellas').catch(() => ({}));
+  if (!prints.length) { box.replaceChildren(el('small', { textContent: `Ningún fallo de las comprobaciones en los últimos ${days} días.` })); return; }
+  const shown = (sig) => sig.replace(/^(<ruta>|<archivo>):?\s*/, '');
+  const rows = prints.map((p) => el('li', {}, el('div', { className: 'row' }, el('span', { className: 'tag', textContent: GATE_NAME[p.gate] || p.gate }), el('strong', { textContent: shown(p.sig) }), p.fresh ? el('span', { className: 'tag', textContent: 'nuevo' }) : null),
+    el('small', { style: 'display:block', textContent: `${p.runs} ${p.runs === 1 ? 'encargo' : 'encargos'} · ${p.count} ${p.count === 1 ? 'vez' : 'veces'} · lo arregló solo en ${p.fixed} de ${p.runs} · ${p.projects.join(', ')} · última ${fecha(p.last)}` }),
+    el('details', {}, el('summary', { textContent: 'Ejemplo' }), el('pre', { textContent: p.example }))));
+  box.replaceChildren(el('h3', { textContent: `Fallos por tipo (${days} días)` }),
+    el('small', { style: 'display:block', textContent: `${failures} ${failures === 1 ? 'comprobación falló' : 'comprobaciones fallaron'} en ${days} días. Cada fila agrupa el mismo tipo de fallo sin importar el archivo o el valor concreto; «lo arregló solo» cuenta los encargos en que el taller lo corrigió en una pasada siguiente. Lo que más se repite es lo que conviene atacar con una regla del contrato o un cambio al taller.` }),
+    el('ul', { className: 'list' }, ...rows));
+}
+
 let projectTimer = null;
 async function loadProjects() {
   const { enabled, busy, progress, projects, metrics, canPublish, backup, patterns } = await json('projects');
@@ -1080,7 +1138,7 @@ async function loadProjects() {
   if (bk && backup) bk.textContent = backup.available
     ? `Respaldo si la suscripción de Claude no puede: ${backup.model} (se cobra por uso; hoy ${backup.usedToday} de ${backup.dailyMax || 'sin tope'}).`
     : `Sin modelo de respaldo para el taller: ${backup.problem}.`;
-  showMetrics(metrics);
+  showMetrics(metrics); showPrints();
   $('project-count').textContent = `(${projects.length})`;
   $('project-progress').textContent = !enabled ? 'El taller no está configurado en el servidor.' : busy ? progress : 'Sin encargos en curso.';
   $('project-list').replaceChildren(...projects.map((p) => {
@@ -1090,6 +1148,7 @@ async function loadProjects() {
       el('pre', { textContent: [...a.summaries.map((x) => `${x.focus}: ${x.text}`), '', ...a.findings.map((f) => `[${f.severity}] ${f.focus} · ${f.file || 'general'}\n  ${f.problem}${f.fix ? `\n  Arreglo: ${f.fix}` : ''}`)].join('\n') || 'Sin hallazgos.' }));
     const hist = !p.versions.length ? null : el('details', {}, el('summary', { textContent: `Versiones guardadas (${p.versions.length})` }), el('pre', { textContent: p.versions.map((v) => `${fecha(v.at)}  ${v.hash.slice(0, 7)}  ${v.message}`).join('\n') }));
     const pub = publishBox(p, canPublish, busy === p.slug);
+    const ends = deadEndsBox(p, busy === p.slug), contract = contractBox(p);
     const del = el('button', { type: 'button', className: 'small danger', textContent: 'Eliminar proyecto', disabled: busy === p.slug, title: busy === p.slug ? 'Tiene un encargo en curso' : '' });
     del.addEventListener('click', async () => {
       if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = '¿Seguro? Se borran el código y el sitio. Toca otra vez'; return; }
@@ -1101,7 +1160,7 @@ async function loadProjects() {
     const links = el('div', { className: 'row' }, p.url ? el('a', { href: p.url, target: '_blank', rel: 'noopener', textContent: 'Abrir sitio' }) : null, el('a', { href: `./owner/projects/${p.slug}/descargar`, textContent: 'Descargar código' }), del);
     const files = el('details', {}, el('summary', { textContent: `Archivos (${p.files.length})` }), el('pre', { textContent: p.files.join('\n') }));
     return el('li', {}, el('div', { className: 'row' }, el('strong', { textContent: p.name }), el('span', { className: 'tag', textContent: p.status })),
-      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, variantsBox(p, !!busy), patternBox(p, patterns, busy === p.slug), audit, hist, pub, links,
+      el('small', { textContent: `${fecha(p.updatedAt)} · ${p.jobs} ${p.jobs === 1 ? 'encargo' : 'encargos'} · último: ${p.lastTask || 'ninguno'}` }), sum, chk, variantsBox(p, !!busy), patternBox(p, patterns, busy === p.slug), contract, ends, audit, hist, pub, links,
       p.qr ? el('img', { src: p.qr, alt: `Código QR de ${p.name}`, width: 160, height: 160 }) : null, files);
   }));
   const { jobs, passes = [], promptDays = 0, hooks = '' } = await json('jobs');

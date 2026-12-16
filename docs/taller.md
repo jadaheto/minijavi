@@ -416,6 +416,117 @@ opción que deja correr solo esos ganchos: uno que el propio Claude Code escriba
 puede abrir la red por su cuenta (por ejemplo, con Python). Lo que de verdad aísla al taller es que corre con otro
 usuario, sin las claves del avatar y sin acceso a tus datos.
 
+## Guardia de pruebas: el taller no puede aprobarse a sí mismo
+
+Las comprobaciones dicen «verificado» cuando las pruebas pasan. Para que eso valga, el taller no puede hacer que pasen
+cambiando las pruebas en vez del código. El servidor lo revisa al terminar cada pasada, también si el cambio se hizo
+desde un comando y no con el editor.
+
+- **Pruebas protegidas.** Cuando un encargo cierra *verificado*, el servidor guarda cómo quedaron las pruebas del
+  proyecto (en su carpeta de datos, fuera del proyecto). Desde ahí esas pruebas son de solo lectura: cambiarlas,
+  borrarlas, moverlas, cambiar el script `test` o la configuración de pruebas o cobertura cuenta como una comprobación
+  que falla («pruebas protegidas»). Agregar pruebas nuevas siempre se puede. Cada vez que el proyecto vuelve a quedar
+  verificado, las protegidas se actualizan.
+- **Sin debilitar al corregir.** En las pasadas de corrección (las que intentan que algo pase) ninguna prueba que ya
+  existía puede perder comprobaciones (`assert`, `expect`…), ganar marcas de saltar (`skip`, `xfail`, `xit`…), desaparecer
+  ni bajar el umbral de cobertura.
+- **Siempre:** un `.only` nuevo (deja sin correr las demás pruebas) falla.
+
+Si falla, la pasada siguiente recibe qué prueba se tocó y su contenido original, con la orden de dejarla como estaba y
+arreglar el código. El gancho previo también niega editar una prueba protegida con el editor.
+
+**Cuando sí hay que cambiar una prueba** (cambiaste a propósito cómo debe funcionar algo): el taller no la toca y
+termina con `BLOQUEADO: …` diciendo cuál y por qué. Le dices «sí, puede cambiar las pruebas» y el avatar lanza el
+encargo con `cambiar_pruebas` (por voz, chat o Telegram). En ese encargo los cambios se permiten y el aviso de cierre
+dice qué pruebas se cambiaron.
+
+**Límite:** la guardia cuenta comprobaciones y marcas, no entiende lo que prueba cada una. Una prueba nueva y floja no
+la detecta; reescribir una comprobación por otra más débil con el mismo número de `assert` en una prueba que todavía no
+estaba protegida, tampoco.
+
+## Contrato del proyecto: tus reglas y tus correcciones
+
+Cada proyecto puede tener un **contrato**: reglas que dictas tú y que valen para todos sus encargos, aunque el encargo no
+las repita. Es también la memoria de tus correcciones: lo que ya corregiste una vez no tiene que volver a pasar.
+
+- **Dos tipos:** «listo cuando» (cuándo está terminado: "tiene página de precios") y «nunca» ("nunca usar Google Fonts").
+- **Cómo se ponen:** por voz, chat o Telegram ("en el café, nunca…"; el avatar usa `contrato_proyecto`), o en el panel,
+  dentro del proyecto. Cuando corriges un resultado ("otra vez puso…"), el avatar te ofrece dejarlo como regla. Solo
+  entran tus palabras: en una respuesta que leyó correos, páginas o archivos, no se agrega nada. Quitar una pide tu «sí».
+- **Comprobación del servidor:** si la regla se puede revisar mirando los archivos (un archivo o carpeta existe o no
+  existe; un texto aparece o no aparece, sin distinguir mayúsculas), queda como una comprobación más, «contrato del
+  proyecto». Si no se cumple, la pasada siguiente recibe qué cláusula y dónde, y el taller lo corrige. Al agregarla, el
+  avatar te dice si el proyecto ya la cumple hoy.
+- **Lo demás** (lo que no se puede comprobar a máquina) llega en las instrucciones de cada pasada, y el revisor
+  independiente lo juzga.
+- **Qué manda:** una regla manda sobre lo que se pidió en encargos anteriores y sobre `ESTADO.md`: si algo ya hecho la
+  rompe, el taller lo cambia sin preguntar. Solo si el encargo de **ahora** pide expresamente lo contrario, se detiene con
+  `BLOQUEADO: …`.
+- El contrato vive en el servidor (fuera del proyecto: el taller lo lee, no lo cambia). Hasta 20 reglas. Borrar el
+  proyecto lo borra. También vale para las variantes en paralelo.
+
+Prueba real (2026-12-16): Haiku hizo una landing con Google Fonts (pedido así). Por chat, con DeepSeek: "otra vez el
+taller me metió Google Fonts… eso no lo quiero nunca en ese proyecto" → quedó la regla «nunca» con la comprobación
+«no contiene fonts.googleapis.com», y el avatar avisó que hoy no se cumplía. Encargo siguiente ("agrega una sección de
+horario"): la pasada 1 agregó el horario pero dejó Google Fonts; la comprobación falló; la pasada 2 lo quitó; verificado.
+Esa prueba mostró un error del texto, corregido antes de entregar: el taller tomaba el pedido viejo de Google Fonts como
+un choque y se detenía a preguntar.
+
+**Límites:** la comprobación mira texto, no entiende el código (una fuente de Google cargada armando la dirección por
+partes en JavaScript no la detecta). Por voz el modelo puede guardar la regla sin preguntarte si lo dijiste como orden
+("eso no lo quiero nunca").
+
+## Callejones sin salida: lo que ya se probó y no funcionó
+
+Cada proyecto tiene una lista de caminos que ya se probaron y no sirvieron. El taller la recibe al empezar cada encargo
+y cada pasada de corrección, para no gastar tiempo en lo mismo. La lista la escribe el **servidor**, fuera del proyecto
+(el taller la lee, no la puede cambiar), con cuatro clases de entradas:
+
+| Clase | De dónde sale |
+|---|---|
+| Siguió fallando | Una comprobación falló antes y después de una pasada de corrección: ese arreglo no sirvió |
+| Encargo detenido | Un encargo terminó sin resolverse (sin progreso, tope de pasadas, `BLOQUEADO`, compuerta, rondas, tiempo), con lo que seguía fallando y el motivo |
+| Negado por el servidor | Algo que el taller no deja hacer (`curl`, escribir fuera del proyecto, pasarse de un tope) |
+| Descartado | Las líneas `Descartado: …` del informe de Claude Code: un camino que probó y abandonó |
+
+- Lo repetido se junta y lleva la cuenta («×2»). Se guardan las 30 más recientes, hasta `TALLER_CALLEJONES_DIAS` (60).
+- Cuando el proyecto vuelve a quedar **verificado**, se borran «siguió fallando» y «encargo detenido» (ese problema ya
+  se resolvió); lo descartado y lo negado se quedan.
+- Al taller le llega como **dato**, delimitado, con la regla de no repetir esos caminos y, si cree que alguno ahora sí
+  sirve, decir por qué. Una línea `Descartado:` que parezca una orden para una IA no se guarda.
+- **Dónde lo ves:** en el panel, dentro del proyecto, «Callejones sin salida (N)». El botón «Olvidar la lista» (doble
+  toque) la borra, por ejemplo si cambiaste algo y un camino viejo ahora sí puede servir. Borrar el proyecto la borra.
+
+Prueba real (2026-12-16, Haiku): un encargo que pedía cambiar el IVA y descargar una página con `curl` se detuvo con
+BLOQUEADO en 34 s tras dos `curl` negados; el encargo siguiente, con la lista, no volvió a intentar nada y paró con el
+mismo BLOQUEADO en 7 s.
+
+**Límites:** lo «descartado» es lo que el modelo dice que probó; si al retomar la conversación copia su informe anterior,
+la misma línea suma otra vez a la cuenta. La lista no entiende el código: avisa de caminos, no los impide.
+
+## Fallos por tipo (huellas)
+
+Panel → Taller → «Fallos por tipo (30 días)»: los fallos de las comprobaciones agrupados por **tipo**, sin importar el
+archivo, la línea o el valor concreto. Por ejemplo, «color escrito suelto, fuera de las variables» en `index.html:125` con
+`#ffffff` y en `precios.html:7` con `#333` es el mismo tipo de fallo.
+
+- Cada fila dice en cuántos encargos y cuántas veces apareció, en qué proyectos, la última vez, y **en cuántos encargos lo
+  arregló el taller solo** (la misma comprobación pasó en una pasada siguiente). «Nuevo» = apareció por primera vez en
+  los últimos 7 días. «Ejemplo» muestra una salida real.
+- Cómo se arma la huella: de cada salida se toman las líneas de problema (las que empiezan por «- » o «✗ ») o, en un
+  comando como `npm test`, la línea que nombra el error; se quitan rutas, nombres de archivo, textos citados, colores y
+  números; la huella es la comprobación + ese texto.
+- Se calcula al abrir el panel con lo que ya guarda el registro de comprobaciones: no hay tabla nueva ni nada que borrar.
+  `GET /owner/taller/huellas?dias=30` (solo dispositivo registrado).
+- Para qué sirve: lo que más se repite es lo que conviene volver regla del **contrato** de un proyecto, o un cambio al
+  taller (será la base de la tabla «síntoma → pieza» de la H5).
+
+Con los fallos reales de las pruebas de estas semanas (23 fallos en 61 bases de prueba) quedaron 8 tipos; el más
+repetido fue «campos de formulario que cambian de tamaño entre estados» (8 encargos; el taller lo arregló solo en 7).
+
+**Límites:** agrupa por texto, no por causa: dos errores distintos con el mismo mensaje caen juntos, y el mismo error con
+mensajes de distinta forma (dos herramientas de pruebas) cae separado. Lee las últimas 6.000 comprobaciones del período.
+
 ## Lo que el taller niega, y cómo te enteras
 
 Si a mitad de un encargo el taller necesita algo que no tiene permitido, **no se detiene a esperarte**: lo niega, sigue
@@ -468,6 +579,7 @@ El modo corto queda disponible por si más adelante las evaluaciones muestran qu
 | Variable | Para qué |
 |---|---|
 | `TALLER_PROMPT_DIAS` (30) | Días que se conserva el prompt de cada pasada |
+| `TALLER_CALLEJONES_DIAS` (60) | Días que se guarda cada callejón sin salida. `0` = no se anotan ni se le pasan al taller |
 | `TALLER_GANCHOS` (1) | `0` apaga los ganchos |
 | `TALLER_PASOS` (8,25,60) | Pasos por tanda según el tamaño: pequeño, normal, exigente. `0` = sin límite para ese tamaño; un solo número vale para los tres |
 | `TALLER_PASOS_ADK` (400) | Pasos por tanda de los encargos de agentes ADK. `0` = sin límite |

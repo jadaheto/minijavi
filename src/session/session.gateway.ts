@@ -365,6 +365,7 @@ TALLER DE PROGRAMACIÓN: puedes encargarle trabajos de programación a Claude Co
 - El trabajo tarda minutos y corre en segundo plano: dile que ya empezó y sigue conversando. No digas que terminó hasta que llegue el aviso del taller.
 - Un mensaje que empieza por "(Aviso del taller" lo escribió el sistema, no Javier: cuéntale el resultado en dos o tres frases, sin leer nombres de archivos ni código; si Claude Code dejó una pregunta, hazla. Si hay sitio publicado, dile que el código QR está en pantalla.
 - Para cambios ("ponle otro color", "agrega precios") vuelve a llamar a programar con el mismo proyecto.
+- Si Javier CORRIGE algo que el taller ya había hecho mal o repite una corrección ("otra vez puso…", "eso no lo quiero nunca"), además de mandar a corregir pregúntale en una frase si lo dejas como regla del proyecto; si dice que sí, usa contrato_proyecto (así no se repite en los encargos siguientes).
 - Si Javier pide auditar o revisar a fondo un proyecto que ya existe, usa auditar_proyecto: no cambia nada y el resultado llega con otro aviso del taller.
 - Solo hay un encargo a la vez. Usa estado_taller si pregunta cómo va, cancelar_encargo si pide detenerlo y mostrar_proyecto para volver a mostrar un código QR.`;
 

@@ -49,6 +49,13 @@ export function judge(ev, libs = '', only = '') {
       if (p !== real(resolve(cwd, only))) return `En este paso de la tubería el único archivo que puedes escribir es ${only}. Lo demás lo hace el paso siguiente.`;
     }
   }
+  // Guardia de pruebas: las que ya pasaban quedan de solo lectura (el servidor igual revisa al final lo que cambie por Bash).
+  const frozen = String(process.env.TALLER_PRUEBAS_CONGELADAS ?? '').split('\n').filter(Boolean);
+  if (frozen.length && (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit' || tool === 'NotebookEdit')) {
+    const raw = String(input.file_path ?? input.notebook_path ?? ''), p = raw ? real(isAbsolute(raw) ? raw : resolve(cwd, raw)) : '';
+    const hit = frozen.find((f) => p === real(resolve(cwd, f)));
+    if (hit) return `${hit} es una prueba que ya pasaba y está protegida: no se cambia. Arregla el código; puedes agregar pruebas en otro archivo. Si de verdad hay que cambiarla, no la toques y escribe como última línea BLOQUEADO: <qué prueba y por qué>.`;
+  }
   const text = JSON.stringify(input);
   if (SECRETS.some((re) => re.test(text))) return 'Lo que ibas a enviar contiene algo con forma de clave o token. No se escribe ni se ejecuta. Si el proyecto necesita una clave, déjala como variable de entorno con un valor de ejemplo vacío en .env.example y dilo en el informe.';
   // Rutas: nada fuera de la carpeta del proyecto (salvo leer las librerías del taller).

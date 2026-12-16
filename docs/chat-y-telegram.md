@@ -198,6 +198,16 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
   dice si la meta se cumplió y cómo fue bajando ("2 → 1 → 0 puntos sin aprobar"). Solo corre si lo pides.
 - "Hazlo con agente único" fija la forma de trabajo de ese encargo. Si no dices nada, la elige el selector
   (empieza siempre por la más simple). Detalle en [taller.md](taller.md#forma-de-trabajo-el-selector-de-patrón).
+- Las pruebas que ya pasaban están **protegidas**: el taller no las cambia para que algo pase. Si tu encargo cambia a
+  propósito cómo funciona algo, el taller se detiene con «BLOQUEADO: …» diciendo qué prueba; respondes "sí, puede cambiar
+  las pruebas" y el encargo va con ese permiso (el mensaje de cierre dice cuáles cambió). Detalle en
+  [taller.md](taller.md#guardia-de-pruebas-el-taller-no-puede-aprobarse-a-sí-mismo).
+- **Reglas del proyecto (contrato):** "en el café, nunca uses Google Fonts" o "está listo cuando tenga página de
+  precios" quedan como regla para TODOS los encargos de ese proyecto. Si corriges algo que el taller hizo mal ("otra vez
+  puso…"), el avatar te ofrece dejarlo como regla. Las que se pueden comprobar mirando los archivos (un archivo existe,
+  un texto aparece o no) las revisa el servidor y, si no se cumplen, el taller las corrige solo. "¿Qué reglas tiene el
+  café?" las lista; "quita la regla 2" pide tu «sí». Detalle en
+  [taller.md](taller.md#contrato-del-proyecto-tus-reglas-y-tus-correcciones).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.
 - Si el encargo llega a su **límite de pasos**, el mensaje dice que se detuvo y pregunta «¿Sigo?». Responde «sí, sigue»
   y retoma donde quedó (no pide otra confirmación). Por voz o por escrito en la página funciona igual.

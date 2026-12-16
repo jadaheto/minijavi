@@ -47,7 +47,7 @@ const ADK_GATES: [string, string, string][] = [['adk-pruebas', 'pruebas', 'pytes
 /** ¿La carpeta es un agente ADK de la plantilla? (pyproject + agents/ + tests/). */
 export function isAdkProject(dir: string): boolean { try { return lstatSync(join(dir, 'pyproject.toml')).isFile() && lstatSync(join(dir, 'agents')).isDirectory() && lstatSync(join(dir, 'tests')).isDirectory(); } catch { return false; } }
 export interface GateResult {
-  id: string; kind: 'sitio' | 'diseno' | 'comando'; label: string; ok: boolean;
+  id: string; kind: 'sitio' | 'diseno' | 'comando' | 'guardia' | 'contrato'; label: string; ok: boolean;
   exit: number | null;   // codigo de salida del comando (null: no es un comando, no llego a ejecutarse o se corto)
   seconds: number;
   output: string;        // salida literal (recortada)

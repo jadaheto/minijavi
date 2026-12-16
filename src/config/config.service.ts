@@ -264,6 +264,8 @@ export class ConfigService {
   readonly tallerStepsAdk: number;
   /** Días que se conserva el prompt exacto de cada pasada del taller (0 = no se guarda). */
   readonly tallerPromptDays: number;
+  /** Días que se guarda un callejón sin salida del taller (H2); 0 = no se anotan ni se le pasan al taller. */
+  readonly tallerDeadEndDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
   /** npm con el que el servidor ejecuta las comprobaciones (en Docker, la ruta exacta que permite sudo). */
@@ -546,6 +548,7 @@ export class ConfigService {
       this.tallerSteps = raw.length === 1 ? [raw[0], raw[0], raw[0]] : raw.length >= 3 ? raw.slice(0, 3) : [8, 25, 60]; }
     this.tallerStepsAdk = int('TALLER_PASOS_ADK', 400, 0);
     this.tallerPromptDays = Math.min(365, int('TALLER_PROMPT_DIAS', 30, 0));
+    this.tallerDeadEndDays = Math.min(365, int('TALLER_CALLEJONES_DIAS', 60, 0));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');
     this.tallerReview = process.env.TALLER_REVIEW !== '0';

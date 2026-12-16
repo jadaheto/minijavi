@@ -168,6 +168,10 @@ export class OwnerController {
   @Delete('portfolio/:id/image')
   async removeCaseImage(@Req() req: Request, @Param('id') id: string) { this.require(req); return { ok: await this.portfolio.clearImage(Number(id)) }; }
 
+  /** Fallos del taller agrupados por tipo (huellas, H4). */
+  @Get('taller/huellas')
+  async failPrints(@Req() req: Request, @Query('dias') dias?: string) { this.require(req); return this.workshop.failPrints(Math.min(180, Math.max(1, Number(dias) || 30))); }
+
   @Get('jobs')
   async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays, hooks: this.workshop.hooks.mode }; }
   /** El prompt exacto que recibió Claude Code en una pasada (para repetir una falla). */
@@ -361,7 +365,7 @@ export class OwnerController {
     const projects = await Promise.all(this.workshop.list().map(async (p) => {
       const url = this.workshop.siteUrl(p.slug, origin);
       return {
-        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', pattern: p.pattern ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, variants: p.variants?.items.map((i) => i.n) ?? [], audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
+        slug: p.slug, name: p.name, status: p.status, updatedAt: p.updatedAt, jobs: p.jobs, lastTask: p.lastTask ?? '', lastSummary: p.lastSummary ?? '', pattern: p.pattern ?? '', check: p.check ?? null, repaired: !!p.repaired, run: p.run ?? null, variants: p.variants?.items.map((i) => i.n) ?? [], deadEnds: this.workshop.deadEnds(p.slug), contract: this.workshop.contract(p.slug).clauses, audit: p.audit ?? null, github: p.github ?? null, versions: await this.workshop.versions(p.slug),
         url, qr: url ? await QRCode.toDataURL(url, { margin: 1, width: 240 }) : '', files: this.workshop.files(p.slug, 60),
       };
     }));
@@ -385,6 +389,27 @@ export class OwnerController {
     const r = this.workshop.setPattern(slug, body?.patron ?? '');
     if (!r) throw new HttpException({ error: 'proyecto o patrón desconocido' }, 400);
     return { ok: true, ...r };
+  }
+
+  /** Contrato del proyecto (H3): Javier agrega o quita reglas desde el panel. */
+  @Post('projects/:slug/contrato')
+  projectContract(@Req() req: Request, @Param('slug') slug: string, @Body() body: { accion?: unknown; tipo?: unknown; texto?: unknown; clase?: unknown; ruta?: unknown; buscar?: unknown; numero?: unknown }) {
+    this.require(req);
+    if (body?.accion === 'quitar') {
+      if (!this.workshop.removeClause(slug, Math.round(Number(body.numero)))) throw new HttpException({ error: 'no existe esa cláusula' }, 404);
+      return { ok: true };
+    }
+    const r = this.workshop.addClause(slug, { kind: body?.tipo, text: body?.texto, check: body?.clase ? { clase: body.clase, ruta: body.ruta, texto: body.buscar } : undefined }, 'panel');
+    if (typeof r === 'string') throw new HttpException({ error: r }, 400);
+    return { ok: true, ...r };
+  }
+
+  /** Javier olvida los callejones sin salida de un proyecto (el taller deja de recibirlos). */
+  @Delete('projects/:slug/callejones')
+  clearDeadEnds(@Req() req: Request, @Param('slug') slug: string) {
+    this.require(req);
+    if (!this.workshop.clearDeadEnds(slug)) throw new HttpException({ error: 'no_existe' }, 404);
+    return { ok: true };
   }
 
   /** Borra el proyecto con su codigo y su sitio publicado. No se puede deshacer. */

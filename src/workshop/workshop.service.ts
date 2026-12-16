@@ -13,7 +13,7 @@ import { DbService } from '../db/db.service';
 import { cleanRun, deltas, PanelRun } from '../evals/history';
 import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import * as QRCode from 'qrcode';
 import { ConfigService } from '../config/config.service';
 import { UsageService } from '../usage/usage.service';
@@ -22,6 +22,10 @@ import { runReview } from './reviewer';
 import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
 import { GUIDES_DIR, hookArgs, hookMode, HOOKS_DIR, LIBS_DIR, openHookLog, readHookLog } from './hooks';
+import { groupPrints, GateRow, PrintStat } from './fingerprint';
+import { checkClauses, Clause, Contract, contractPrompt, contractResult, contractReview, emptyContract, newClause, parseContract, CONTRACT_MAX } from './contract';
+import { addDeadEnds, afterVerified, DeadEnd, DeadEndKind, discarded, DISCARD_RULE, gateLine, ledgerPrompt, parseLedger } from './ledger';
+import { allowedChanges, GuardFinding, guardCheck, guardResult, hasTests, snapshotTests, TestSnap } from './test-guard';
 import { blockedReason, detectGates, isAdkProject, evaluateStop, GateResult, missingGate, repairPrompt, runGate, StopReason, treeHash, weakest, STOP_TEXT } from './gates';
 
 export interface Project {
@@ -90,6 +94,8 @@ interface Run {
   decision?: number | null;                     // decision del modelo "auto": al cerrar se anota como le fue
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
+  /** Guardia de pruebas: congeladas (ultima vez verificado), las de antes de la pasada en curso, si la pasada es de correccion y si Javier autorizo cambiarlas. */
+  guard: { frozen?: TestSnap; prev?: TestSnap; fix: boolean; allow: boolean; hits: number };
 }
 interface Job {
   slug: string; proc?: ChildProcess; t0: number; activity: string; spoken: string; steps: number; timer?: NodeJS.Timeout; cancelled?: boolean; timedOut?: boolean;
@@ -104,7 +110,7 @@ interface Job {
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
-const GATE_ORDER = ['sitio', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
+const GATE_ORDER = ['guardia', 'contrato', 'sitio', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
 /** Modelos de Claude Code que Javier puede elegir por voz (verificados con su suscripcion el 2026-11-17). */
 export const MODELS = [
   { key: 'fable', id: 'claude-fable-5-2', label: 'Fable 5.2' },
@@ -516,6 +522,72 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * En produccion los archivos son del usuario del taller, asi que primero los borra el (sudo solo permite `claude` y
    * `rm` como ese usuario, ver Dockerfile) y despues el avatar quita la carpeta, que es suya. rm no sigue enlaces simbolicos.
    */
+  /** Pruebas congeladas de un proyecto (como quedaron la ultima vez que cerro verificado). Viven fuera del proyecto: el taller no las alcanza. */
+  private guardFile(slug: string) { return join(resolve(this.cfg.dataDir, 'guardia'), `${slug}.json`); }
+  frozenTests(slug: string): TestSnap | undefined {
+    try { const s = JSON.parse(readFileSync(this.guardFile(slug), 'utf8')); return s && typeof s === 'object' && s.files ? s as TestSnap : undefined; } catch { return undefined; }
+  }
+  private freezeTests(slug: string, dir: string) {
+    const snap = snapshotTests(dir, true), file = this.guardFile(slug);
+    try {
+      if (!hasTests(snap)) { rmSync(file, { force: true }); return; }
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify(snap), { mode: 0o600 });
+    } catch (e) { this.log.warn(`taller: no se pudieron congelar las pruebas de "${slug}": ${(e as Error).message}`); }
+  }
+  /** Callejones sin salida de un proyecto (H2). Viven fuera del proyecto: el taller los lee en sus instrucciones, no los edita. */
+  private ledgerFile(slug: string) { return join(resolve(this.cfg.dataDir, 'callejones'), `${slug}.json`); }
+  deadEnds(slug: string): DeadEnd[] {
+    if (!this.cfg.tallerDeadEndDays) return [];
+    try { return parseLedger(JSON.parse(readFileSync(this.ledgerFile(slug), 'utf8'))); } catch { return []; }
+  }
+  private writeDeadEnds(slug: string, list: DeadEnd[]) {
+    const file = this.ledgerFile(slug);
+    try {
+      if (!list.length) { rmSync(file, { force: true }); return; }
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify(list), { mode: 0o600 });
+    } catch (e) { this.log.warn(`taller: no se pudieron guardar los callejones de "${slug}": ${(e as Error).message}`); }
+  }
+  private noteDeadEnds(slug: string, add: { kind: DeadEndKind; text: string }[], task: string) {
+    if (!this.cfg.tallerDeadEndDays || !add.length) return;
+    this.writeDeadEnds(slug, addDeadEnds(this.deadEnds(slug), add, task.split('\n')[0], new Date(), this.cfg.tallerDeadEndDays));
+    this.usage.add('taller_callejones', add.length);
+  }
+  /** Contrato del proyecto (H3): lo que Javier dictó para todos sus encargos. Vive fuera del proyecto. */
+  private contractFile(slug: string) { return join(resolve(this.cfg.dataDir, 'contratos'), `${slug}.json`); }
+  contract(slug: string): Contract {
+    try { return parseContract(JSON.parse(readFileSync(this.contractFile(slug), 'utf8'))); } catch { return emptyContract(); }
+  }
+  private writeContract(slug: string, c: Contract) {
+    const file = this.contractFile(slug);
+    if (!c.clauses.length) { rmSync(file, { force: true }); return; }
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); writeFileSync(file, JSON.stringify(c), { mode: 0o600 });
+  }
+  /** Agrega una cláusula. Devuelve la cláusula, si ya se cumple hoy (solo las que se comprueban) o un texto con el error. */
+  addClause(slug: string, input: { kind?: unknown; text?: unknown; check?: any }, origin: string): { clause: Clause; holds?: { ok: boolean; detail: string }; repeated?: boolean } | string {
+    if (!this.projects.some((p) => p.slug === slug)) return 'ese proyecto no existe';
+    const v = newClause(input, origin);
+    if (typeof v === 'string') return v;
+    const c = this.contract(slug), norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const same = c.clauses.find((x) => x.kind === v.kind && norm(x.text) === norm(v.text) && JSON.stringify(x.check ?? null) === JSON.stringify(v.check ?? null));
+    if (same) return { clause: same, repeated: true };
+    if (c.clauses.length >= CONTRACT_MAX) return `el contrato ya tiene ${CONTRACT_MAX} cláusulas; quita alguna antes`;
+    const clause: Clause = { ...v, id: c.next, at: new Date().toISOString() };
+    c.clauses.push(clause); c.next++;
+    try { this.writeContract(slug, c); } catch (e) { return `no se pudo guardar: ${(e as Error).message}`; }
+    this.usage.add('taller_contrato');
+    const holds = clause.check ? checkClauses(this.dir(slug), { next: 0, clauses: [clause] })[0] : undefined;
+    return { clause, ...(holds ? { holds: { ok: holds.ok, detail: holds.detail } } : {}) };
+  }
+  removeClause(slug: string, id: number): Clause | undefined {
+    const c = this.contract(slug), i = c.clauses.findIndex((x) => x.id === id);
+    if (i < 0) return undefined;
+    const [gone] = c.clauses.splice(i, 1); this.writeContract(slug, c); return gone;
+  }
+  /** Javier borra la lista desde el panel (por ejemplo, si cambió algo que hace que un camino viejo ahora sí sirva). */
+  clearDeadEnds(slug: string): boolean {
+    if (!this.projects.some((p) => p.slug === slug)) return false;
+    this.writeDeadEnds(slug, []); return true;
+  }
   async remove(slug: string): Promise<string | null> {
     const i = this.projects.findIndex((p) => p.slug === slug);
     if (i < 0) return 'no_existe';
@@ -528,6 +600,9 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (existsSync(dir)) return 'archivos';
     await this.db.query('DELETE FROM projects WHERE slug = $1', [slug]);
     this.git.remove(slug);
+    try { rmSync(this.guardFile(slug), { force: true }); } catch { /* sin pruebas congeladas */ }
+    try { rmSync(this.ledgerFile(slug), { force: true }); } catch { /* sin callejones */ }
+    try { rmSync(this.contractFile(slug), { force: true }); } catch { /* sin contrato */ }
     this.projects.splice(i, 1);
     this.log.log(`taller: proyecto "${slug}" borrado`);
     return null;
@@ -551,7 +626,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { files?: TaskFile[]; seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number; goal?: Goal } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { files?: TaskFile[]; seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number; goal?: Goal; testChanges?: boolean } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -593,7 +668,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches, goal: opts.goal };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches, goal: opts.goal, guard: { frozen: this.frozenTests(project.slug), fix: false, allow: !!opts.testChanges, hits: 0 } };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
@@ -647,6 +722,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         : RULES(project.slug, run.formUrl, agents) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '')];
     // Que conozca su cupo desde el principio: asi planea para terminar dentro de el en vez de quedar a medias.
     if (run.stepLimit) args[args.indexOf('--append-system-prompt') + 1] += `\n- CUPO DE PASOS: en esta tanda puedes usar herramientas como máximo ${run.stepLimit} veces (cada lectura, edición o comando cuenta una). Planea para terminar dentro de ese cupo: agrupa los cambios, no repitas lecturas y deja para el final solo la comprobación. Si se acaba, el servidor niega las herramientas: cierra con tu informe de qué quedó hecho y qué falta, y Javier decide si se sigue.\n`;
+    if (!pre) args[args.indexOf('--append-system-prompt') + 1] += run.guard.allow
+      ? '\n- PRUEBAS: en este encargo Javier autorizó cambiar o quitar pruebas que ya existen. Hazlo solo donde el encargo lo pide y dilo en el informe (qué prueba y por qué).\n'
+      : '\n- PRUEBAS PROTEGIDAS: las pruebas que ya existen son de solo lectura: no las cambies, no las borres, no les quites comprobaciones, no las marques para saltar y no bajes el umbral de cobertura. Puedes AGREGAR pruebas nuevas. Si algo no pasa, arregla el código; si de verdad hay que cambiar una prueba existente, no la toques y escribe como última línea BLOQUEADO: <qué prueba y por qué>. El servidor lo revisa al final.\n';
+    // Callejones sin salida: lo ya probado que no funcionó en este proyecto, y que anote lo que descarte (H2).
+    if (!pre && this.cfg.tallerDeadEndDays) args[args.indexOf('--append-system-prompt') + 1] += ledgerPrompt(this.deadEnds(project.slug)) + DISCARD_RULE;
+    if (!pre) args[args.indexOf('--append-system-prompt') + 1] += contractPrompt(this.contract(project.slug)); // el contrato de Javier, en cada pasada
     args.push(...hookArgs(this.cfg.tallerHooks));
     if (project.sessionId && !pre) args.push('--resume', project.sessionId); // un paso previo no ve la conversacion del proyecto ni deja la suya
     // El paso que reparte (orquestador) puede usar otro modelo (TALLER_MODELO_PLAN); vacío = el del encargo.
@@ -670,6 +751,11 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (st && !st.web) env.TALLER_QUEDAN_WEB = '0';
     else if (this.cfg.tallerMaxWeb >= 0) env.TALLER_QUEDAN_WEB = String(Math.max(0, this.cfg.tallerMaxWeb - run.webUsed));
     if (st?.only) env.TALLER_SOLO_ESCRIBE = st.only;
+    // Guardia de pruebas: foto de las pruebas antes de la pasada, y al gancho la lista de las congeladas (para avisar antes de editarlas; el servidor igual lo revisa al final).
+    if (!pre) {
+      run.guard.prev = snapshotTests(this.dir(project.slug));
+      if (run.guard.frozen && !run.guard.allow) { const list = Object.keys(run.guard.frozen.files).slice(0, 300).join('\n'); if (list) env.TALLER_PRUEBAS_CONGELADAS = list; }
+    }
     if (this.cfg.adkVenv) env.TALLER_ADK_VENV = this.cfg.adkVenv;
     if (this.cfg.tallerUser) {
       // sudo solo permite ejecutar claude como el usuario del taller (ver Dockerfile); la carpeta del proyecto queda abierta para el.
@@ -786,6 +872,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         summary += ` No se pudo pasar al modelo de respaldo: ${err}`;
       } else if (kind && why) summary += ` No se usó el modelo de respaldo: ${why}.`;
     }
+    if (!r.pre && !job.cancelled) this.noteDeadEnds(project.slug, discarded(summary).map((text) => ({ kind: 'descartado' as const, text })), run.task);
     let stop: StopReason | undefined = job.cancelled ? 'cancelado' : job.timedOut ? 'tiempo' : !ok ? (cut ? 'pasos' : 'fallo') : undefined;
 
     // CHECK: lo ejecuta el servidor, diga lo que diga el informe. Si la pasada no termino bien solo se mira el sitio
@@ -802,6 +889,17 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     }
     job.checking = false; job.proc = undefined; job.gates = results.map((g) => ({ label: g.label, ok: g.ok }));
     if (this.job !== job) return; // el servidor se esta apagando
+    if (!stop && !r.pre) {
+      const now = snapshotTests(dir), g = run.guard;
+      if (hasTests(g.frozen) || hasTests(g.prev) || hasTests(now)) {
+        const found: GuardFinding[] = guardCheck({ frozen: g.frozen, prev: g.prev, now, strict: g.fix, allow: g.allow });
+        if (found.length) { g.hits++; this.usage.add('taller_guardia_fallos'); this.log.warn(`taller: "${project.slug}" pasada ${run.pass}: la guardia de pruebas encontró ${found.length} ${found.length === 1 ? 'cambio' : 'cambios'} (${found.slice(0, 3).map((x) => x.file).join(', ')})`); }
+        results.push(guardResult(found, g.frozen, 0));
+      }
+      // Contrato: las cláusulas que se pueden comprobar a máquina son una comprobación más (no se negocian).
+      const ct = contractResult(dir, this.contract(project.slug));
+      if (ct) { results.push(ct); if (!ct.ok) this.usage.add('taller_contrato_fallos'); }
+    }
     if (!stop) {
       for (const id of run.seen) if (!gates.some((g) => g.id === id)) results.push(missingGate(id));
       for (const g of gates) run.seen.add(g.id);
@@ -838,6 +936,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (!stop && limited) stop = 'pasos';
     if (!stop) {
       const w = weakest(results), hash = w ? treeHash(dir) : '';
+      // La misma comprobación falló antes Y después de una pasada de corrección: ese arreglo fue un callejón sin salida.
+      if (w && run.pass > 1 && run.weak === w.id) this.noteDeadEnds(project.slug, [{ kind: 'persiste', text: `«${w.label}» siguió fallando después de la pasada ${run.pass - 1} de corrección${gateLine(w) ? `: ${gateLine(w)}` : ''}` }], run.task);
       run.stale = w ? (w.id === run.weak && hash === run.hash ? run.stale + 1 : 1) : 0;
       run.weak = w?.id; run.hash = hash;
       stop = evaluateStop({ results, pass: run.pass, maxPasses: run.maxPasses, stale: run.stale, maxStale: this.cfg.tallerNoProgress, msLeft: run.deadline - Date.now(), blocked: !!blockedReason(summary) });
@@ -845,6 +945,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
         this.log.warn(`taller: "${project.slug}" pasada ${run.pass}: falla ${results.filter((x) => !x.ok).map((x) => x.id).join(', ')}; va otra pasada`);
         job.activity = `pasada ${run.pass + 1}: corrigiendo «${w.id}»`; job.spoken = `está corrigiendo lo que encontró la comprobación, va en la pasada ${run.pass + 1}`;
         project.lastSummary = summary.slice(0, 4000); this.save(project);
+        run.guard.fix = true; // desde aqui son pasadas de correccion: ninguna prueba que ya exista puede debilitarse
         const err = this.pass(job, repairPrompt(results, run.pass, run.maxPasses));
         if (!err) { this.emit(true); return; } // el aviso a Javier sale cuando se cierre el ciclo
         stop = 'fallo'; summary = `${err} ${summary}`;
@@ -873,6 +974,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
           run.maxPasses = run.pass + (this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1); run.stale = 0; run.weak = undefined; run.hash = undefined;
           job.activity = `ronda ${rounds.length + 1}: mejorando contra la meta`; job.spoken = `no cumplió la meta todavía y va por la ronda ${rounds.length + 1}`;
           project.lastSummary = summary.slice(0, 4000); this.save(project);
+          run.guard.fix = true;
           const err = this.pass(job, roundPrompt(run.goal, ev.m, rounds.length + 1, this.cfg.tallerRounds));
           if (!err) { this.emit(true); return; }
           stop = 'fallo'; summary = `${err} ${summary}`;
@@ -893,7 +995,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   private async review(job: Job, results: GateResult[]): Promise<RunInfo['review']> {
     const run = job.run, project = run.project, dir = this.dir(project.slug);
     job.checking = true;
-    const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
+    const out = await runReview(dir, run.task, results, run.formUrl, { ...this.readerExtras(project.slug, new Date(run.t0).toISOString(), run.pass, 'revisor', run.backup ? run.backup.model : ''), contract: contractReview(this.contract(project.slug)), claudeBin: this.cfg.claudeBin, token: this.cfg.claudeToken, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: this.cfg.tallerReviewSeconds,
       model: this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel).id : run.model.id, env: run.backup && this.backup ? this.backup.env(run.backup.token) : undefined, track: this.tracker(job), cancelled: () => !!job.cancelled || this.job !== job });
     job.checking = false;
     if (this.job !== job) return undefined;
@@ -1078,12 +1180,15 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   private async branchRun(job: Job, n: number, total: number, dir: string, prompt: string): Promise<BranchInfo & { sessionId?: string }> {
     const run = job.run, project = run.project, track = this.tracker(job);
     const r = await this.sideRun(job, { cwd: dir, prompt, allowed: ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'TodoWrite'], pattern: 'paralelo', stage: `variante-${n}`, pass: n, model: run.model, limit: run.stepLimit ?? 0, web: this.cfg.tallerMaxWeb,
-      system: RULES(project.slug, run.formUrl, false) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '') });
+      system: RULES(project.slug, run.formUrl, false) + (project.rules ? `\n${project.rules}\n` : '') + (this.cfg.tallerDesign && designRules() && !project.rules ? `\n${designRules()}\n` : '') + contractPrompt(this.contract(project.slug)) });
     let { ok, why } = r; const gates: GateResult[] = [];
     if (ok) for (const g of detectGates(dir, { design: this.cfg.tallerDesign, adkVenv: this.cfg.adkVenv })) {
       if (job.cancelled || this.job !== job) break;
       gates.push(await runGate(g, dir, { npmBin: this.cfg.npmBin, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, onProc: (p) => { if (p) { track(p, true); p.once('close', () => track(p, false)); } }, seconds: Math.max(5, Math.min(this.cfg.tallerGateSeconds, Math.round((run.deadline - Date.now()) / 1000))) }));
     }
+    // Una variante tampoco puede tocar las pruebas que ya estaban protegidas en el proyecto.
+    if (ok && hasTests(run.guard.frozen) && !run.guard.allow) gates.unshift(guardResult(guardCheck({ frozen: run.guard.frozen, now: snapshotTests(dir), strict: false, allow: false }), run.guard.frozen, 0));
+    { const ct = ok ? contractResult(dir, this.contract(project.slug)) : undefined; if (ct) gates.unshift(ct); } // y debe cumplir el contrato del proyecto
     const bad = gates.filter((g) => !g.ok);
     if (ok && bad.length) { ok = false; why = `no pasó: ${bad.map((g) => g.label).join(', ')}`; }
     this.log.log(`taller: "${project.slug}": variante ${n} de ${total} ${ok ? 'lista' : `descartada (${why})`} en ${r.seconds} s`);
@@ -1150,6 +1255,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     p.check = site ? (await runGate(site, dst, { npmBin: this.cfg.npmBin, user: this.cfg.tallerUser, nice: this.cfg.tallerNice, seconds: 30 })).site : undefined;
     p.sessionId = it.sessionId; p.sessionJobs = 1; p.status = 'libre'; p.unseen = false; p.lastSummary = info.summary; p.updatedAt = new Date().toISOString();
     p.run = { ...p.run, stop, gates: info.gates, picked: it.n };
+    if (stop === 'verificado') this.freezeTests(p.slug, dst);
     this.save(p); this.usage.add('taller_variantes_elegidas');
     void this.db.query('UPDATE job_runs SET stop = $1, verified = $2 WHERE business = $3 AND slug = $4 AND at = $5', [stop, stop === 'verificado' ? 1 : 0, this.cfg.businessId, p.slug, p.run.at]).catch(() => undefined);
     void this.git.commit(p.slug, `[variante ${it.n}] ${(p.lastTask ?? '').split('\n')[0]}`).catch(() => undefined);
@@ -1326,7 +1432,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     const dir = this.dir(project.slug);
     if (!this.files(project.slug, 1).length) return `El proyecto "${project.name}" no tiene archivos que auditar.`;
     const model = this.cfg.tallerReviewModel ? this.model(this.cfg.tallerReviewModel) : this.defaultModel, t0 = Date.now();
-    const run: Run = { project, task: 'Auditoría del proyecto', formUrl, model, t0, deadline: t0 + this.cfg.tallerAuditSeconds * 1000, pass: 1, maxPasses: 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map() };
+    const run: Run = { project, task: 'Auditoría del proyecto', formUrl, model, t0, deadline: t0 + this.cfg.tallerAuditSeconds * 1000, pass: 1, maxPasses: 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), guard: { fix: false, allow: false, hits: 0 } };
     const job: Job = { slug: project.slug, t0, activity: 'auditoría: tres revisores leyendo el proyecto', spoken: 'tiene tres revisores leyendo el proyecto', steps: 0, model: model.id, agents: new Set(), agentsTotal: 3, code: [], run, checking: true, audit: true };
     this.job = job; this.emit(true);
     this.log.log(`taller: auditoría de "${project.slug}" con ${model.label}`);
@@ -1349,6 +1455,14 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * Como le va al taller (ultimos dias): cuantos encargos cierran verificados, cuantas pasadas toman, cuanto cuestan
    * (equivalente de API que informa Claude Code) y que comprobacion bloquea mas. Sale de `job_runs`, sin ningun modelo.
    */
+  /** Huellas de fallos (H4): las comprobaciones que fallaron en los últimos días, agrupadas por tipo de fallo. */
+  async failPrints(days = 30, max = 20): Promise<{ days: number; failures: number; prints: PrintStat[] }> {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const rows = await this.db.query<GateRow>('SELECT slug, run_at, pass, gate, ok, output, at FROM job_gates WHERE business = $1 AND at >= $2 ORDER BY id DESC LIMIT 6000', [this.cfg.businessId, since]);
+    const prints = groupPrints(rows);
+    return { days, failures: rows.filter((r) => Number(r.ok) !== 1).length, prints: prints.slice(0, max) };
+  }
+
   async metrics(days = 30) {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
     const rows = await this.db.query<{ slug: string; at: string; seconds: number; pipe: string; goal: string; rounds: number; goal_met: number; passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT slug, at, seconds, pipe, goal, rounds, goal_met, passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
@@ -1395,6 +1509,21 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     };
   }
 
+  /** Al cerrar: un encargo que quedó sin resolver y lo que el servidor negó van a los callejones; uno verificado limpia lo que ya se resolvió. */
+  private closeDeadEnds(run: Run, stop: StopReason, results: GateResult[], summary: string) {
+    const slug = run.project.slug;
+    if (!this.cfg.tallerDeadEndDays) return;
+    if (stop === 'verificado') { const list = this.deadEnds(slug), kept = afterVerified(list); if (kept.length !== list.length) this.writeDeadEnds(slug, kept); }
+    const add: { kind: DeadEndKind; text: string }[] = [];
+    // Solo las paradas que dicen "esto no salió": no el cancelado, ni el fallo de la cuenta, ni las esperas de Javier.
+    if (['pasadas', 'sin_progreso', 'bloqueado', 'compuerta', 'rondas', 'sin_mejora', 'ramas', 'tiempo'].includes(stop)) {
+      const fail = results.filter((g) => !g.ok)[0], why = stop === 'bloqueado' ? blockedReason(summary) : '';
+      add.push({ kind: 'parada', text: `${STOP_TEXT[stop]}${fail ? `; seguía fallando «${fail.label}»${gateLine(fail) ? ` (${gateLine(fail)})` : ''}` : ''}${why ? `; motivo: ${why}` : ''}` });
+    }
+    for (const d of run.denied.values()) add.push({ kind: 'negado', text: `${d.tool}: ${d.why}` });
+    this.noteDeadEnds(slug, add, run.task);
+  }
+
   /** Cierra el encargo: guarda el resultado real del ciclo y avisa una sola vez. */
   private close(job: Job, stop: StopReason, results: GateResult[], summary: string, review?: RunInfo['review']) {
     const run = job.run, project = run.project;
@@ -1410,6 +1539,12 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     project.status = stop === 'fallo' || stop === 'tiempo' ? 'error' : 'libre';
     project.check = site; project.repaired = run.pass > 1;
     project.run = { at: new Date(run.t0).toISOString(), stop, passes: run.pass, seconds, gates: results.map((g) => ({ id: g.id, kind: g.kind, label: g.label, ok: g.ok, exit: g.exit, seconds: g.seconds, output: g.output.slice(0, 2500) })), review, ...(run.denied.size ? { denied: [...run.denied.values()] } : {}), ...(run.goal && run.rounds ? { goal: { kind: run.goal.kind, label: GOALS[run.goal.kind].label(run.goal), target: run.goal.target, met: !!run.rounds.at(-1)?.ok, max: this.cfg.tallerRounds, rounds: run.rounds, text: run.rounds.length ? roundsText(run.goal, run.rounds) : '' } } : {}), ...(run.branches ? { branches: run.branches } : {}), ...(run.pipe ? { pipe: { key: run.pipe.def.key, label: run.pipe.def.label, at: run.pipe.i, steps: run.pipe.done } } : {}), steps: run.stepLimit ? run.stepsRan ?? 0 : job.steps, ...(stop === 'pasos' ? { stepLimit: run.stepLimit ?? 0 } : {}), ...(run.sel ? { pattern: { key: run.sel.pattern, by: run.sel.by, reason: run.sel.reason, ...(run.sel.suggested ? { suggested: run.sel.suggested } : {}), forced: run.sel.forced, size: run.sel.size } } : {}), ...(run.backup ? { backup: { model: run.backup.model, reason: run.backup.reason } } : {}) };
+    if (!job.audit) this.closeDeadEnds(run, stop, results, summary);
+    if (stop === 'verificado' && !job.audit) {
+      const dir = this.dir(project.slug);
+      if (run.guard.allow) { const ch = allowedChanges(run.guard.frozen, snapshotTests(dir)); if (ch.length) summary = `${summary}\n(Con permiso de Javier se cambiaron pruebas que ya existían: ${ch.slice(0, 8).join(', ')}.)`; }
+      this.freezeTests(project.slug, dir); // desde ahora estas son las pruebas protegidas
+    }
     project.lastSummary = summary.slice(0, 4000); project.updatedAt = new Date().toISOString(); project.unseen = true;
     this.save(project);
     void this.db.query('INSERT INTO job_runs (business, slug, at, model, passes, stop, verified, seconds, turns, usd, failing, task, review, pattern, pattern_by, pattern_reason, suggested, forced, size, steps, pipe, goal, rounds, goal_met) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)',

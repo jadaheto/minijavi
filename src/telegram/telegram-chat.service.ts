@@ -57,7 +57,7 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   noticias: { guard: only('ver', 'abrir', 'leer', 'leer_completa', 'seguir', 'siguiente', 'anterior') },
   buscar_web: {}, leer_pagina: {}, agenda: {}, correo: {}, drive: {},
   ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {},
-  tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {},
+  tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {}, contrato_proyecto: {},
   consumo: {}, estado_servicios: {}, que_hiciste: {}, resumen_del_dia: {},
   memoria: {}, rutinas: {}, conversaciones: {},
   // Conocimiento: el documento llega al chat como archivo; guardar sigue pidiendo que Javier diga el alcance.
