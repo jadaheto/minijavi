@@ -504,6 +504,13 @@ mismo BLOQUEADO en 7 s.
 **Límites:** lo «descartado» es lo que el modelo dice que probó; si al retomar la conversación copia su informe anterior,
 la misma línea suma otra vez a la cuenta. La lista no entiende el código: avisa de caminos, no los impide.
 
+## Si se pierde la conversación anterior del proyecto
+
+Claude Code guarda cada conversación en la carpeta del usuario del taller, que en Docker no está en el volumen: **cada
+despliegue la borra**. Antes, el encargo siguiente de un proyecto viejo fallaba sin hacer nada («perdió la sesión
+anterior»). Ahora el taller lo reconoce y repite esa misma pasada en una **sesión nueva**: Claude Code lee `ESTADO.md` y
+los archivos, y recibe otra vez el encargo original. Lo hace una vez por encargo, y los archivos del proyecto no se tocan.
+
 ## Cola del taller: lo que sigue, siempre con tu «sí»
 
 Al terminar un encargo, el taller puede **proponer** tareas siguientes (algo que quedó pendiente o una mejora clara) en

@@ -97,6 +97,7 @@ interface Run {
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
   queue?: { id: number; depth: number; via?: string }; // encargo que salió de la cola del taller (H6)
+  freshTried?: boolean;                         // ya se repitió una pasada en sesión nueva porque la anterior no existía
   /** Guardia de pruebas: congeladas (ultima vez verificado), las de antes de la pasada en curso, si la pasada es de correccion y si Javier autorizo cambiarlas. */
   guard: { frozen?: TestSnap; prev?: TestSnap; fix: boolean; allow: boolean; hits: number };
 }
@@ -193,6 +194,10 @@ export function deniedText(denied?: { tool: string; why: string; n: number }[]):
   if (!denied?.length) return '';
   const total = denied.reduce((n, d) => n + d.n, 0);
   return `El taller negó ${total} ${total === 1 ? 'acción' : 'acciones'} y siguió sin ${total === 1 ? 'ella' : 'ellas'}: ${denied.slice(0, 4).map((d) => `${d.tool}${d.n > 1 ? ` ×${d.n}` : ''} (${d.why.split(/[.:]/)[0].slice(0, 70)})`).join('; ')}.`;
+}
+/** ¿La pasada falló porque la conversación que se quería retomar ya no existe? (Claude Code 2.1.x; comprobado el 2026-12-17) */
+export function lostSession(result: any, text = ''): boolean {
+  return result?.startup_failure_reason === 'resume_target_not_found' || /No conversation found with session ID/i.test(`${JSON.stringify(result?.errors ?? '')} ${String(result?.result ?? '')} ${text}`);
 }
 /** Anota algo que el taller negó (agrupa lo repetido; como mucho 12 distintos). */
 function deny(run: { denied: Map<string, { tool: string; why: string; n: number }> }, tool: string, why: string) {
@@ -906,6 +911,17 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     else if (!ok) {
       const raw = `${summary} ${r.stderr}`, known = explainClaudeError(raw);
       summary = known ? `Claude Code no pudo trabajar: ${known}.` : `Claude Code falló${r.err ? `: ${r.err.message}` : ''}. ${summary || r.stderr.replace(/\s+/g, ' ').slice(-300) || `código ${r.code}`}`;
+    }
+    // SESIÓN PERDIDA: Claude Code guarda sus conversaciones en la carpeta personal del usuario del taller, que en Docker NO está
+    // en el volumen: cada despliegue las borra y `--resume` falla sin hacer nada ("No conversation found with session ID",
+    // visto en producción el 2026-12-17). La misma pasada se repite en sesión nueva, leyendo ESTADO.md. Una vez por encargo.
+    if (!ok && r.resumed && !job.cancelled && !job.timedOut && !run.freshTried && lostSession(result, `${r.stderr} ${lastText}`)) {
+      run.freshTried = true; project.sessionId = undefined; project.sessionJobs = 0; run.pass--;
+      job.activity = 'la conversación anterior ya no existe: sigue en una sesión nueva'; job.spoken = 'empieza una sesión nueva porque la conversación anterior del proyecto se borró';
+      this.usage.add('taller_sesion_perdida'); this.log.warn(`taller: "${project.slug}": la sesión anterior ya no existe (se borra al redesplegar); la pasada se repite en sesión nueva`);
+      const err = this.pass(job, `(Mensaje del servidor. Empiezas una sesión nueva sobre un proyecto que ya existe: la conversación anterior se perdió y no la recuerdas. Lee primero ESTADO.md si existe y revisa los archivos que haga falta antes de cambiar nada.${r.prompt === run.task ? '' : ` El encargo original de Javier era: «${run.task.slice(0, 3000)}».`})\n\n${r.prompt}`);
+      if (!err) { this.save(project); this.emit(true); return; }
+      run.pass++; summary = `${err} ${summary}`;
     }
     // ESCALON previo (pedido por Javier el 2026-11-21): si el encargo iba con Fable 5.2 y fallo por limite o cuenta, la
     // misma pasada se repite con Opus 5.5 (misma suscripcion, misma sesion). Si Opus tampoco puede, sigue el relevo al respaldo.

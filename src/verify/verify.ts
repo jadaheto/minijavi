@@ -700,6 +700,8 @@ if (args.includes('--no-session-persistence')) { // es el revisor: contexto fres
 fs.appendFileSync(path.join(here, 'env-' + slug + '.txt'), JSON.stringify(process.env) + '\\n');
 const lim = path.join(here, 'limite-' + slug);
 if (fs.existsSync(lim) && process.env.CLAUDE_CODE_OAUTH_TOKEN) { fs.writeFileSync(nf, String(n)); console.log(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, result: fs.readFileSync(lim, 'utf8'), num_turns: 0 })); process.exit(1); }
+// Sesión perdida (como en Docker tras redesplegar): con \`perdida-<slug>\` y --resume responde lo mismo que Claude Code 2.1.x y no avanza el guion.
+if (fs.existsSync(path.join(here, 'perdida-' + slug)) && args.includes('--resume')) { fs.writeFileSync(nf, String(n)); fs.appendFileSync(path.join(here, 'perdida-intentos-' + slug + '.txt'), 'x'); const id = args[args.indexOf('--resume') + 1]; console.error('No conversation found with session ID: ' + id); console.log(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0, session_id: id, errors: ['No conversation found with session ID: ' + id], startup_failure_reason: 'resume_target_not_found' })); process.exit(1); }
 const step = plan[Math.min(n, plan.length - 1)];
 fs.appendFileSync(path.join(here, 'prompts-' + slug + '.txt'), args[args.indexOf('-p') + 1] + '\\n=====\\n');
 // Paso con \`byOnly\`: si la tanda solo puede escribir UN archivo (TALLER_SOLO_ESCRIBE), escribe el contenido previsto para ese archivo (o nada).
@@ -940,6 +942,25 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const octl = readFileSync(join(__dirname, '..', '..', 'src', 'owner', 'owner.controller.ts'), 'utf8');
     must(/@Get\('taller\/sintomas'\)\s+async symptoms\(@Req\(\) req: Request[^\n]*\{ this\.require\(req\);/.test(octl), 'solo con dispositivo registrado');
     return `base + variantes de una pieza, rotando el orden; posiciones por verificados y luego costo (recalculadas en el servidor); síntomas con su pieza; en la base de la verificación: ${live.symptoms.length} recomendaciones`;
+  });
+
+  await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
+    const { lostSession } = await import('../workshop/workshop.service');
+    must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');
+    const site = { 'sitio/index.html': '<title>Cuentos</title>' };
+    const plan: Step[] = [{ write: site, say: 'Hice el juego.' }, {}, { write: { 'sitio/x.html': '<title>X</title>' }, say: 'Agregué las pruebas.' }, {}];
+    const a = await job('sesion-perdida', plan);
+    must(a.run.stop === 'verificado' && a.d.project.sessionId === 's-sesion-perdida', 'primer encargo con su sesión');
+    writeFileSync(join(fakeDir, 'perdida-sesion-perdida'), '1');
+    const b = await job('sesion-perdida', plan);
+    const tries = readFileSync(join(fakeDir, 'perdida-intentos-sesion-perdida.txt'), 'utf8').length, last = readFileSync(join(fakeDir, 'argv-sesion-perdida.txt'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)).at(-1), prompt = readFileSync(join(fakeDir, 'prompts-sesion-perdida.txt'), 'utf8').split('\n=====\n').filter(Boolean).at(-1)!;
+    must(b.run.stop === 'verificado' && tries === 1 && !last.includes('--resume') && /la conversación anterior se perdió/.test(prompt) && /Encargo de prueba/.test(prompt) && existsSync(join(ws.dir('sesion-perdida'), 'sitio', 'x.html')), `se repitió en sesión nueva y terminó: ${b.run.stop}, intentos ${tries}`);
+    // Si la sesión nueva TAMBIÉN fallara por lo mismo, no se repite sin fin (una vez por encargo).
+    rmSync(join(fakeDir, 'perdida-intentos-sesion-perdida.txt'));
+    const c = await job('sesion-perdida', plan);
+    must(readFileSync(join(fakeDir, 'perdida-intentos-sesion-perdida.txt'), 'utf8').length === 1 && c.run.stop === 'verificado', 'una sola vez');
+    rmSync(join(fakeDir, 'perdida-sesion-perdida')); await ws.remove('sesion-perdida');
+    return 'el error se reconoce; la misma pasada se repite sin --resume, con el encargo original y el aviso de leer ESTADO.md; una vez por encargo';
   });
 
   await check('Taller, cola con tope: el taller propone tareas siguientes, ninguna corre sin el «sí» de Javier y las propuestas no se encadenan sin fin', async () => {
