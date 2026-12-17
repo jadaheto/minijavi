@@ -23,6 +23,8 @@ import { ACCOUNT_FAILURE, accountFailure, explainClaudeError } from './errors';
 import { WorkshopBackupService } from './backup.service';
 import { GUIDES_DIR, hookArgs, hookMode, HOOKS_DIR, LIBS_DIR, openHookLog, readHookLog } from './hooks';
 import { groupPrints, GateRow, PrintStat } from './fingerprint';
+import { diagnose, Symptom } from './symptoms';
+import { addItems, cleanTask, emptyQueue, expire, isOpen, nextApproved, NEXT_RULE, parseQueue, proposals, QItem, Queue } from './queue';
 import { checkClauses, Clause, Contract, contractPrompt, contractResult, contractReview, emptyContract, newClause, parseContract, CONTRACT_MAX } from './contract';
 import { addDeadEnds, afterVerified, DeadEnd, DeadEndKind, discarded, DISCARD_RULE, gateLine, ledgerPrompt, parseLedger } from './ledger';
 import { allowedChanges, GuardFinding, guardCheck, guardResult, hasTests, snapshotTests, TestSnap } from './test-guard';
@@ -94,6 +96,7 @@ interface Run {
   decision?: number | null;                     // decision del modelo "auto": al cerrar se anota como le fue
   backup?: { token: string; model: string; reason: string }; // el encargo siguio con el modelo de respaldo
   steppedDown?: boolean;                        // Fable no pudo (limite o cuenta): ya se intento con Opus
+  queue?: { id: number; depth: number; via?: string }; // encargo que salió de la cola del taller (H6)
   /** Guardia de pruebas: congeladas (ultima vez verificado), las de antes de la pasada en curso, si la pasada es de correccion y si Javier autorizo cambiarlas. */
   guard: { frozen?: TestSnap; prev?: TestSnap; fix: boolean; allow: boolean; hits: number };
 }
@@ -204,7 +207,7 @@ export function passTokens(result: any): { in: number; out: number; cache: numbe
   const u = result?.usage ?? {}, n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.round(Number(v)) : 0);
   return { in: n(u.input_tokens) + n(u.cache_creation_input_tokens), out: n(u.output_tokens), cache: n(u.cache_read_input_tokens) };
 }
-export interface JobDone { project: Project; ok: boolean; summary: string; seconds: number; site: boolean; check?: SiteCheck; stop: StopReason; }
+export interface JobDone { project: Project; ok: boolean; summary: string; seconds: number; site: boolean; check?: SiteCheck; stop: StopReason; proposals?: { id: number; text: string }[]; queued?: { id: number; via?: string }; }
 
 /** Nombre de carpeta seguro: minusculas, digitos y guiones. */
 export function slugify(name: string): string {
@@ -330,6 +333,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     for (const r of await this.db.query<{ data: string }>('SELECT data FROM projects ORDER BY updated_at')) try { this.projects.push(JSON.parse(r.data)); } catch { /* registro dañado */ }
     for (const p of this.projects) if (p.status === 'trabajando') { p.status = 'error'; p.lastSummary = 'El servidor se reinició mientras trabajaba; el encargo quedó a medias y no se reanudó solo.'; p.unseen = true; this.save(p); }
     void this.purgePrompts(); setInterval(() => { void this.purgePrompts(); this.purgeVariants(); }, 12 * 3600_000).unref();
+    if (this.cfg.tallerQueue) setInterval(() => { this.expireQueue(); this.pumpQueue(); }, 30_000).unref(); // cola del taller: lo aprobado corre cuando el taller está libre
     this.log.log(`taller activo: ${this.projects.length} proyectos${this.cfg.tallerUser ? `, usuario ${this.cfg.tallerUser}` : ' (sin usuario separado)'}; ganchos ${hookMode(this.cfg.tallerHooks)}; instrucciones en modo ${this.cfg.tallerContext}`);
   }
 
@@ -552,6 +556,64 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     this.writeDeadEnds(slug, addDeadEnds(this.deadEnds(slug), add, task.split('\n')[0], new Date(), this.cfg.tallerDeadEndDays));
     this.usage.add('taller_callejones', add.length);
   }
+  // ---------- Cola del taller con tope (H6) ----------
+  private queueFile() { return join(resolve(this.cfg.dataDir), 'cola.json'); }
+  private readQueue(): Queue { try { return parseQueue(JSON.parse(readFileSync(this.queueFile(), 'utf8'))); } catch { return emptyQueue(); } }
+  private writeQueue(q: Queue) { try { mkdirSync(dirname(this.queueFile()), { recursive: true }); writeFileSync(this.queueFile(), JSON.stringify(q), { mode: 0o600 }); } catch (e) { this.log.warn(`taller: no se pudo guardar la cola: ${(e as Error).message}`); } }
+  /** ¿Este encargo todavía puede proponer tareas? (tope de profundidad: una tarea nacida de propuestas no propone sin fin) */
+  private canPropose(run: Run): boolean { return this.cfg.tallerQueue && this.cfg.tallerQueuePer > 0 && !run.task.startsWith('Encargo de BOCETOS') && (run.queue?.depth ?? 0) < this.cfg.tallerQueueDepth; }
+  queueList(): QItem[] { const q = this.readQueue(); return q.items.slice().sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || (isOpen(a) ? a.id - b.id : b.id - a.id)); } // pendientes en el orden en que correrían; cerradas, la más nueva primero
+  /** Javier aprueba propuestas (por número). Corren una tras otra cuando el taller queda libre. */
+  queueApprove(ids: number[], via: string): { approved: QItem[]; missing: number[] } {
+    const q = this.readQueue(), approved: QItem[] = [], missing: number[] = [];
+    for (const id of ids) { const i = q.items.find((x) => x.id === id && x.status === 'propuesta'); if (!i) { missing.push(id); continue; } i.status = 'aprobada'; i.decidedAt = new Date().toISOString(); i.via = via; approved.push(i); }
+    if (approved.length) { this.writeQueue(q); this.usage.add('taller_cola_aprobadas', approved.length); setTimeout(() => this.pumpQueue(), 500).unref(); }
+    return { approved, missing };
+  }
+  queueDiscard(ids: number[]): QItem[] {
+    const q = this.readQueue(), out: QItem[] = [];
+    for (const id of ids) { const i = q.items.find((x) => x.id === id && (x.status === 'propuesta' || x.status === 'aprobada')); if (i) { i.status = 'descartada'; i.decidedAt = new Date().toISOString(); out.push(i); } }
+    if (out.length) this.writeQueue(q);
+    return out;
+  }
+  /** Javier agrega una tarea suya: ya va aprobada (la dijo él). */
+  queueAdd(projectName: string, text: unknown, via: string): QItem | string {
+    if (!this.cfg.tallerQueue) return 'la cola del taller está apagada';
+    const p = this.find(projectName); if (!p) return `no hay un proyecto parecido a «${String(projectName).slice(0, 60)}»`;
+    const t = cleanTask(text); if (typeof t !== 'string') return t.error;
+    const q = this.readQueue(), r = addItems(q, [{ slug: p.slug, project: p.name, text: t, origin: 'javier', depth: 0, status: 'aprobada', decidedAt: new Date().toISOString(), via }]);
+    if (!r.added.length) return r.skipped[0] ?? 'no se pudo agregar';
+    this.writeQueue(q); setTimeout(() => this.pumpQueue(), 500).unref();
+    return r.added[0];
+  }
+  private expireQueue() { const q = this.readQueue(); if (expire(q, this.cfg.tallerQueueDays)) this.writeQueue(q); }
+  /** Al cerrar: la tarea de la cola queda hecha o fallida, y lo que el taller propone entra como PROPUESTA (espera el «sí» de Javier). */
+  private closeQueue(run: Run, stop: StopReason, summary: string): { proposals?: { id: number; text: string }[]; queued?: { id: number; via?: string } } {
+    if (!this.cfg.tallerQueue) return {};
+    const q = this.readQueue(); let changed = false;
+    if (run.queue) { const i = q.items.find((x) => x.id === run.queue!.id); if (i) { i.status = stop === 'verificado' || stop === 'sin_comprobar' ? 'hecha' : stop === 'cancelado' ? 'descartada' : 'fallida'; i.result = STOP_TEXT[stop] ?? stop; i.decidedAt = new Date().toISOString(); changed = true; } }
+    let added: QItem[] = [];
+    if (this.canPropose(run) && !['cancelado', 'fallo', 'tiempo', 'aprobacion', 'eleccion'].includes(stop)) {
+      const list = proposals(summary, this.cfg.tallerQueuePer).map((text) => ({ slug: run.project.slug, project: run.project.name, text, origin: 'taller' as const, depth: (run.queue?.depth ?? 0) + 1, status: 'propuesta' as const, parent: new Date(run.t0).toISOString() }));
+      added = addItems(q, list).added; if (added.length) { changed = true; this.usage.add('taller_cola_propuestas', added.length); }
+    }
+    if (changed) this.writeQueue(q);
+    return { proposals: added.map((i) => ({ id: i.id, text: i.text })), ...(run.queue ? { queued: { id: run.queue.id, via: run.queue.via } } : {}) };
+  }
+  /** Si el taller está libre, lanza la próxima tarea aprobada (de un proyecto que no espere una decisión de Javier). */
+  pumpQueue(): string | undefined {
+    if (!this.cfg.tallerQueue || !this.enabled || this.job) return;
+    const q = this.readQueue(), waiting = (slug: string) => { const p = this.projects.find((x) => x.slug === slug); return !p || ['pasos', 'aprobacion', 'eleccion'].includes(p.run?.stop ?? ''); };
+    const item = nextApproved(q, waiting); if (!item) return;
+    const p = this.projects.find((x) => x.slug === item.slug)!;
+    item.status = 'en_curso'; this.writeQueue(q);
+    const text = `${item.text}\n\n(Tarea de la cola del taller${item.origin === 'taller' ? ', propuesta por el taller al cerrar un encargo anterior y aprobada por Javier' : ', dictada por Javier'}.)`;
+    const r = this.start(p.name, text, `${this.cfg.publicUrl || 'http://localhost'}/formulario`, false, undefined, undefined, { queue: { id: item.id, depth: item.depth, via: item.via } });
+    if (!/Encargo iniciado/.test(r)) { const q2 = this.readQueue(), i = q2.items.find((x) => x.id === item.id); if (i) { i.status = 'fallida'; i.result = r.slice(0, 300); i.decidedAt = new Date().toISOString(); this.writeQueue(q2); } this.log.warn(`taller: la tarea #${item.id} de la cola no arrancó: ${r.slice(0, 200)}`); return r; }
+    this.usage.add('taller_cola_lanzadas'); this.log.log(`taller: arrancó la tarea #${item.id} de la cola en "${p.slug}"`);
+    return r;
+  }
+
   /** Contrato del proyecto (H3): lo que Javier dictó para todos sus encargos. Vive fuera del proyecto. */
   private contractFile(slug: string) { return join(resolve(this.cfg.dataDir, 'contratos'), `${slug}.json`); }
   contract(slug: string): Contract {
@@ -626,7 +688,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
    * pasada en la misma sesion con la salida literal del gate mas debil. Se detiene cuando todo pasa o por un limite
    * (pasadas, sin progreso, tiempo). A Javier se le avisa UNA vez, al cerrar el ciclo, con el resultado real.
    */
-  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { files?: TaskFile[]; seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number; goal?: Goal; testChanges?: boolean } = {}): string {
+  start(projectName: string, task: string, formUrl: string, createIfMissing: boolean, modelName?: string, decision?: number | null, opts: { files?: TaskFile[]; seed?: (dir: string) => void; rules?: string; minutes?: number; pattern?: unknown; kind?: 'adk'; sel?: Selection; pipeAt?: number; pipeKey?: string; branches?: number; goal?: Goal; testChanges?: boolean; queue?: { id: number; depth: number; via?: string } } = {}): string {
     if (!this.enabled) return 'El taller no está configurado (falta CLAUDE_CODE_OAUTH_TOKEN).';
     task = task.trim();
     if (task.length < 8) return 'Falta describir el encargo con más detalle.';
@@ -668,7 +730,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (opts.rules) project.rules = opts.rules.slice(0, 4000);
 
     const t0 = Date.now();
-    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches, goal: opts.goal, guard: { frozen: this.frozenTests(project.slug), fix: false, allow: !!opts.testChanges, hits: 0 } };
+    const run: Run = { project, task, formUrl, model, t0, deadline: t0 + (opts.minutes && opts.minutes > 0 ? opts.minutes : this.cfg.tallerMaxMinutes) * 60_000, pass: 0, maxPasses: this.cfg.tallerAutoFix ? this.cfg.tallerMaxPasses : 1, stale: 0, seen: new Set(), usd: 0, turns: 0, agentsUsed: 0, webUsed: 0, denied: new Map(), decision, kind: opts.kind, basePrompt: prompt, wantBranches: opts.branches, goal: opts.goal, queue: opts.queue, guard: { frozen: this.frozenTests(project.slug), fix: false, allow: !!opts.testChanges, hits: 0 } };
     const job: Job = { slug: project.slug, t0, activity: 'empezando', spoken: 'está empezando', steps: 0, model: model.id, agents: new Set(), agentsTotal: 0, code: [], run };
     this.job = job;
     // Selector de patron (etapa B): primero lo que no necesita preguntar (lo que pidio Javier, el patron fijo del proyecto,
@@ -728,6 +790,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     // Callejones sin salida: lo ya probado que no funcionó en este proyecto, y que anote lo que descarte (H2).
     if (!pre && this.cfg.tallerDeadEndDays) args[args.indexOf('--append-system-prompt') + 1] += ledgerPrompt(this.deadEnds(project.slug)) + DISCARD_RULE;
     if (!pre) args[args.indexOf('--append-system-prompt') + 1] += contractPrompt(this.contract(project.slug)); // el contrato de Javier, en cada pasada
+    if (!pre && this.canPropose(run)) args[args.indexOf('--append-system-prompt') + 1] += NEXT_RULE(this.cfg.tallerQueuePer); // puede proponer tareas siguientes (cola, H6)
     args.push(...hookArgs(this.cfg.tallerHooks));
     if (project.sessionId && !pre) args.push('--resume', project.sessionId); // un paso previo no ve la conversacion del proyecto ni deja la suya
     // El paso que reparte (orquestador) puede usar otro modelo (TALLER_MODELO_PLAN); vacío = el del encargo.
@@ -1463,6 +1526,14 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     return { days, failures: rows.filter((r) => Number(r.ok) !== 1).length, prints: prints.slice(0, max) };
   }
 
+  /** Síntoma → pieza (H5): qué pieza del arnés conviene ajustar según lo que pasó en los últimos días. Solo informa. */
+  async symptoms(days = 30): Promise<{ days: number; runs: number; symptoms: Symptom[] }> {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const [m, fp, hooks] = await Promise.all([this.metrics(days), this.failPrints(days, 200), this.db.query<{ hooks: string }>("SELECT hooks FROM job_passes WHERE business = $1 AND at >= $2 AND hooks <> ''", [this.cfg.businessId, since])]);
+    let denied = 0; for (const h of hooks) try { const j = JSON.parse(h.hooks); denied += (Number(j.blocked) || 0) + (Number(j.capped) || 0); } catch { /* registro viejo */ }
+    return { days, runs: m.runs, symptoms: diagnose({ runs: m.runs, stops: m.stops as Record<string, number>, reviews: m.reviews as Record<string, number>, prints: fp.prints, denied }) };
+  }
+
   async metrics(days = 30) {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
     const rows = await this.db.query<{ slug: string; at: string; seconds: number; pipe: string; goal: string; rounds: number; goal_met: number; passes: number; stop: string; verified: number; usd: number; failing: string; review: string; pattern: string; suggested: string; forced: number; size: number; steps: number }>('SELECT slug, at, seconds, pipe, goal, rounds, goal_met, passes, stop, verified, usd, failing, review, pattern, suggested, forced, size, steps FROM job_runs WHERE business = $1 AND at >= $2', [this.cfg.businessId, since]);
@@ -1556,9 +1627,11 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (run.sel?.decision) void this.decisions?.outcome(run.sel.decision, `${PATTERNS[run.sel.pattern].label}${run.sel.suggested ? ` (recomendaba ${run.sel.suggested})` : ''}: ${stop} en ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}, ${job.steps} pasos`);
     if (run.decision) void this.decisions?.outcome(run.decision, `${run.model.label}: ${stop} en ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}`);
     this.log.log(`taller: "${project.slug}" cerró en ${seconds} s, ${run.pass} ${run.pass === 1 ? 'pasada' : 'pasadas'}, ${job.steps} pasos: ${stop}${results.length ? ` (${results.map((g) => `${g.id} ${g.ok ? 'pasa' : 'FALLA'}`).join(', ')})` : ''}${review?.verdict ? `; el revisor recomienda ${review.verdict}` : ''}`);
-    const done: JobDone = { project, ok: stop === 'verificado' || stop === 'sin_comprobar', summary: project.lastSummary, seconds, site: this.hasSite(project.slug), check: site, stop };
+    const q = job.audit ? { proposals: undefined, queued: undefined } : this.closeQueue(run, stop, summary);
+    const done: JobDone = { project, ok: stop === 'verificado' || stop === 'sin_comprobar', summary: project.lastSummary, seconds, site: this.hasSite(project.slug), check: site, stop, ...(q.proposals?.length ? { proposals: q.proposals } : {}), ...(q.queued ? { queued: q.queued } : {}) };
     emitNotice({ source: 'taller', title: done.ok ? 'El taller terminó' : 'El taller se detuvo', body: project.slug, word: done.ok ? 'Listo' : 'Paró', tone: done.ok ? 'ok' : 'warn', ref: { kind: 'proyecto', id: project.slug } });
     for (const fn of this.listeners) try { fn(done); } catch (e) { this.log.error(`aviso del taller: ${(e as Error).message}`); }
+    if (this.cfg.tallerQueue) setTimeout(() => this.pumpQueue(), 2000).unref(); // si hay tareas aprobadas en la cola, sigue la próxima
   }
 
   /**

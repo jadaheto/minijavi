@@ -172,6 +172,23 @@ export class OwnerController {
   @Get('taller/huellas')
   async failPrints(@Req() req: Request, @Query('dias') dias?: string) { this.require(req); return this.workshop.failPrints(Math.min(180, Math.max(1, Number(dias) || 30))); }
 
+  /** Síntoma → pieza (H5): qué ajustar del arnés según lo que pasó. */
+  @Get('taller/sintomas')
+  async symptoms(@Req() req: Request, @Query('dias') dias?: string) { this.require(req); return this.workshop.symptoms(Math.min(180, Math.max(1, Number(dias) || 30))); }
+
+  /** Cola del taller (H6): ver, aprobar, descartar y agregar. Nada corre sin un «sí» de Javier (este clic lo es). */
+  @Get('taller/cola')
+  queue(@Req() req: Request) { this.require(req); return { enabled: this.cfg.tallerQueue, busy: this.workshop.busy() ?? null, items: this.workshop.queueList(), projects: this.workshop.list().map((p) => p.name) }; }
+  @Post('taller/cola')
+  queueAct(@Req() req: Request, @Body() body: { accion?: unknown; id?: unknown; proyecto?: unknown; texto?: unknown }) {
+    this.require(req);
+    const id = Math.round(Number(body?.id));
+    if (body?.accion === 'aprobar') { const r = this.workshop.queueApprove([id], 'panel'); if (!r.approved.length) throw new HttpException({ error: 'esa tarea ya no está pendiente' }, 409); return { ok: true }; }
+    if (body?.accion === 'descartar') { if (!this.workshop.queueDiscard([id]).length) throw new HttpException({ error: 'esa tarea ya no está pendiente' }, 409); return { ok: true }; }
+    if (body?.accion === 'agregar') { const r = this.workshop.queueAdd(String(body.proyecto ?? ''), body.texto, 'panel'); if (typeof r === 'string') throw new HttpException({ error: r }, 400); return { ok: true, item: r }; }
+    throw new HttpException({ error: 'acción desconocida' }, 400);
+  }
+
   @Get('jobs')
   async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays, hooks: this.workshop.hooks.mode }; }
   /** El prompt exacto que recibió Claude Code en una pasada (para repetir una falla). */

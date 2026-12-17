@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { spawnSync } from 'node:child_process';
-import { panelCompare, panelRun } from './history';
+import { panelBoard, panelCompare, panelRun } from './history';
 import { EvalCase, parseCases, seedCases } from './cases';
-import { compareReport, compareSummary, fewCasesNote, HELP, makeRunner, parseArgs, parseSide, pickCases, report, runCompare, runEval, SideConfig, sideText, summarize } from './runner';
+import { boardReport, boardSides, boardSummary, runMany, compareReport, compareSummary, fewCasesNote, HELP, makeRunner, parseArgs, parseSide, pickCases, report, runCompare, runEval, SideConfig, sideText, summarize } from './runner';
 
 /**
  * `npm run evaluar`: corre los casos de evaluación del taller en una carpeta y una base TEMPORALES. No toca los proyectos
@@ -25,7 +25,12 @@ async function main() {
   }
   const cases = pickCases(all, a);
   if (!cases.length) { console.error('No hay casos que correr con esas opciones.'); process.exit(2); }
-  let sides: [SideConfig, SideConfig] | undefined;
+  let sides: [SideConfig, SideConfig] | undefined, board: SideConfig[] | undefined;
+  if (a.board) {
+    if (a.compare) { console.error('Usa --posiciones o --comparar, no los dos.'); process.exit(2); }
+    const b = boardSides(a); if (typeof b === 'string') { console.error(b); process.exit(2); }
+    board = b; if (!a.repsSet) a.reps = 3; // tres intentos por caso y variante, salvo que se diga otra cosa
+  } else if (a.variants.length || a.without.length) { console.error('--variante y --sin solo se usan con --posiciones.'); process.exit(2); }
   if (a.compare) {
     if (!a.a.trim() && !a.b.trim()) { console.error('Para comparar hacen falta --a "<config>" y --b "<config>" (al menos una distinta). Mira --ayuda.'); process.exit(2); }
     const sa = parseSide('A', a.a, a.model), sb = parseSide('B', a.b, a.model);
@@ -33,8 +38,9 @@ async function main() {
     sides = [sa as SideConfig, sb as SideConfig];
     if (sideText(sides[0]) === sideText(sides[1])) { console.error('Las dos configuraciones son iguales: no hay nada que comparar.'); process.exit(2); }
   } else if (a.a || a.b) { console.error('--a y --b solo se usan con --comparar.'); process.exit(2); }
-  const total = cases.length * a.reps * (sides ? 2 : 1);
-  if (sides) console.log(`Comparación sobre ${cases.length} ${cases.length === 1 ? 'caso' : 'casos'} (${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps}\n  A: ${sideText(sides[0])}\n  B: ${sideText(sides[1])}`);
+  const total = cases.length * a.reps * (board ? board.length : sides ? 2 : 1);
+  if (board) console.log(`Tabla de posiciones sobre ${cases.length} ${cases.length === 1 ? 'caso' : 'casos'} · ${a.reps} ${a.reps === 1 ? 'intento' : 'intentos'} por caso y variante · modelo base: ${a.model}\n${board.map((s) => `  ${s.label}${s.text ? ` (${sideText(s)})` : ''}`).join('\n')}`);
+  else if (sides) console.log(`Comparación sobre ${cases.length} ${cases.length === 1 ? 'caso' : 'casos'} (${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps}\n  A: ${sideText(sides[0])}\n  B: ${sideText(sides[1])}`);
   else console.log(`Casos: ${cases.length} (${cases.filter((c) => c.source === 'ejemplo').length} de ejemplo, ${cases.filter((c) => c.source === 'panel').length} tuyos) · repeticiones: ${a.reps} · modelo: ${a.model} · forma: ${a.pattern || 'la que elija el selector'} · revisor: ${a.review ? 'sí' : 'no'}`);
   const few = fewCasesNote(cases.length); if (few) console.log(few);
   if (sides && a.reps < 2) console.log('Con una sola repetición, una diferencia de un caso puede ser azar.');
@@ -70,7 +76,14 @@ async function main() {
   const rev = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }), version = rev.status === 0 ? rev.stdout.trim() : '';
   const meta = () => ({ at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), version, reps: a.reps });
   let file: string;
-  if (sides) {
+  if (board) {
+    const opened: { ws: any; db: any }[] = [];
+    for (const s of board) opened.push(await open(s.model, s.review, s.env));
+    const res = await runMany(board.map((s, i) => makeRunner(opened[i].ws, opened[i].db, { model: s.model, pattern: s.pattern || undefined, reps: a.reps, formUrl, waitMinutes }, (l) => console.log(l), s.label)), cases, a.reps);
+    console.log(`\n${boardReport(cases, board, res)}`);
+    file = join(outDir, `posiciones-${stamp}.json`);
+    writeFileSync(file, JSON.stringify({ kind: 'posiciones', at: new Date().toISOString(), minutes: +((Date.now() - t0) / 60_000).toFixed(1), reps: a.reps, sides: board.map((s, i) => ({ label: s.label, config: sideText(s), results: res[i] })), summary: boardSummary(cases, board, res), panel: panelBoard(cases, board, res, meta()) }, null, 1));
+  } else if (sides) {
     const [sa, sb] = sides, ta = await open(sa.model, sa.review, sa.env), tb = await open(sb.model, sb.review, sb.env);
     const run = (s: SideConfig, t: { ws: any; db: any }) => makeRunner(t.ws, t.db, { model: s.model, pattern: s.pattern || undefined, reps: a.reps, formUrl, waitMinutes }, (l) => console.log(l), s.label);
     const res = await runCompare(run(sa, ta), run(sb, tb), cases, a.reps);

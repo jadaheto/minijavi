@@ -57,7 +57,7 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   noticias: { guard: only('ver', 'abrir', 'leer', 'leer_completa', 'seguir', 'siguiente', 'anterior') },
   buscar_web: {}, leer_pagina: {}, agenda: {}, correo: {}, drive: {},
   ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {},
-  tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {}, contrato_proyecto: {},
+  tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {}, contrato_proyecto: {}, cola_taller: {},
   consumo: {}, estado_servicios: {}, que_hiciste: {}, resumen_del_dia: {},
   memoria: {}, rutinas: {}, conversaciones: {},
   // Conocimiento: el documento llega al chat como archivo; guardar sigue pidiendo que Javier diga el alcance.
@@ -241,13 +241,16 @@ export class TelegramChatService implements OnModuleInit {
     @Optional() private readonly ideas?: IdeasService, @Optional() private readonly music?: MusicService, @Optional() private readonly files?: AttachmentsService) {
     this.st = this.fresh(); // ahora que `music` ya existe (los campos se crean antes que las dependencias)
     // Un encargo que se mandó desde este chat avisa aquí al terminar.
-    if (this.enabled) this.workshop?.onDone((d) => { if (!this.watching) return; this.watching = false; let text = doneText(d, this.cfg.publicUrl);
+    // También avisa aquí al terminar una tarea de la cola que Javier aprobó por Telegram.
+    if (this.enabled) this.workshop?.onDone((d) => { if (!this.watching && d.queued?.via !== 'telegram') return; this.watching = false; let text = doneText(d, this.cfg.publicUrl);
       // Estructura que Javier ordenó mientras tanto: se ofrece; su «sí» del mensaje siguiente basta.
       const waiting = ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso', 'rondas', 'sin_mejora'].includes(d.stop) ? this.ideas?.pending(d.project.slug) : undefined;
       if (waiting) { text += `\n\n🧩 Mientras tanto ordenamos una estructura nueva para este proyecto («${waiting.title}») y todavía no se ha aplicado. ¿Se la paso al taller ahora?`; this.st.confirm = { key: 'programar', turn: this.turn }; this.watching = true; this.structureAsk = d.project.name; }
       // Límite de pasos: el aviso ya ES la pregunta; el «sí» del mensaje siguiente basta (sin pedir otra confirmación).
       if (d.stop === 'pasos' || d.stop === 'aprobacion') { this.st.confirm = { key: 'programar-seguir', turn: this.turn }; this.watching = true; }
       if (d.stop === 'eleccion') this.st.confirm = { key: 'programar-elegir', turn: this.turn }; // el número que responda Javier es su elección: no hace falta otro «sí»
+      // Tareas que propuso el taller: entran a la cola como propuestas; ninguna corre sin su «sí».
+      if (d.proposals?.length) text += `\n\n📋 El taller propone ${d.proposals.length === 1 ? 'una tarea siguiente' : `${d.proposals.length} tareas siguientes`} (quedan en la cola, sin correr):\n${d.proposals.map((x) => `#${x.id} ${x.text.slice(0, 200)}`).join('\n')}\n¿Apruebo alguna? Dime el número.`;
       // Queda también en el hilo: si no, en el mensaje siguiente el modelo cree que el taller sigue trabajando (visto en la prueba real).
       void this.store('assistant', text); void this.tg.say(text).catch(() => undefined); });
     // Se registra al construirse: TelegramService decide al arrancar si escucha, y para entonces ya debe saber que hay quien atienda.

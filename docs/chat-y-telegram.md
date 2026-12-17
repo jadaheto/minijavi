@@ -208,6 +208,10 @@ Para ver una tarea ya hecha: "¿Qué comentarios tiene AGENTESADK-62?"
   un texto aparece o no) las revisa el servidor y, si no se cumplen, el taller las corrige solo. "¿Qué reglas tiene el
   café?" las lista; "quita la regla 2" pide tu «sí». Detalle en
   [taller.md](taller.md#contrato-del-proyecto-tus-reglas-y-tus-correcciones).
+- **Cola del taller:** si el taller propone tareas siguientes, el mensaje de cierre las trae con su número («📋 El taller
+  propone…»); responde «sí, la 1» para aprobarla. Ninguna corre sin tu «sí»; las aprobadas corren solas cuando el taller
+  queda libre y te avisan aquí al terminar. «Cuando termine, haz X en el proyecto Y» deja una tarea tuya en la cola;
+  «¿qué hay en la cola?» la lista. Detalle en [taller.md](taller.md#cola-del-taller-lo-que-sigue-siempre-con-tu-sí).
 - Al terminar llega un mensaje con el resultado, las comprobaciones y el enlace del sitio.
 - Si el encargo llega a su **límite de pasos**, el mensaje dice que se detuvo y pregunta «¿Sigo?». Responde «sí, sigue»
   y retoma donde quedó (no pide otra confirmación). Por voz o por escrito en la página funciona igual.

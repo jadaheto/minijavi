@@ -1130,6 +1130,40 @@ async function showPrints() {
     el('ul', { className: 'list' }, ...rows));
 }
 
+/** Síntoma → pieza (H5): qué pieza del arnés conviene ajustar según lo que pasó. Solo informa; no cambia nada. */
+async function showSymptoms() {
+  const box = $('symptoms'); if (!box) return;
+  const { days = 30, runs = 0, symptoms = [] } = await json('taller/sintomas').catch(() => ({}));
+  box.replaceChildren(el('h3', { textContent: `Qué ajustar del taller (${days} días)` }),
+    el('small', { style: 'display:block', textContent: symptoms.length ? `Con ${runs} encargos cerrados, esto es lo que se repite y la pieza del taller que lo atiende. Solo es una recomendación: no cambia nada solo.` : `Con ${runs} encargos cerrados no hay nada que se repita lo suficiente como para recomendar un ajuste.` }),
+    ...(symptoms.length ? [el('ul', { className: 'list' }, ...symptoms.map((x) => el('li', {}, el('div', {}, el('span', { className: 'tag', textContent: x.piece_label }), ' ', el('span', { className: 'tag', textContent: `×${x.count}` })), el('strong', { style: 'display:block;overflow-wrap:anywhere', textContent: x.symptom }),
+      el('small', { style: 'display:block', textContent: x.detail }), el('small', { style: 'display:block', textContent: `Qué hacer: ${x.action}` }))))] : []));
+}
+
+/** Cola del taller (H6): lo que el taller propone y lo que tú dejas en espera. Nada corre sin tu «sí» (aprobar es ese «sí»). */
+const COLA = { propuesta: 'Propuesta', aprobada: 'Aprobada', en_curso: 'Corriendo', hecha: 'Hecha', fallida: 'Falló', descartada: 'Descartada', vencida: 'Vencida' };
+async function showQueue() {
+  const box = $('queue-box'); if (!box) return;
+  const { enabled = false, busy = null, items = [], projects = [] } = await json('taller/cola').catch(() => ({}));
+  if (!enabled) { box.replaceChildren(); return; }
+  const act = async (body, btn) => { if (btn) btn.disabled = true; const r = await api('taller/cola', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); if (!r || !r.ok) { const j = r ? await r.json().catch(() => ({})) : {}; msg.textContent = `No se pudo: ${j.error || 'error'}`; if (btn) btn.disabled = false; return; } loadProjects(); };
+  const msg = el('small', { textContent: '' }), open = items.filter((i) => ['propuesta', 'aprobada', 'en_curso'].includes(i.status)), closed = items.filter((i) => !open.includes(i)).slice(0, 8);
+  const row = (i) => {
+    const ok = i.status === 'propuesta' ? el('button', { type: 'button', className: 'small primary', textContent: 'Aprobar' }) : null, no = ['propuesta', 'aprobada'].includes(i.status) ? el('button', { type: 'button', className: 'small danger', textContent: 'Descartar' }) : null;
+    if (ok) ok.addEventListener('click', () => act({ accion: 'aprobar', id: i.id }, ok));
+    if (no) no.addEventListener('click', () => { if (no.dataset.sure !== '1') { no.dataset.sure = '1'; no.textContent = '¿Seguro?'; setTimeout(() => { no.dataset.sure = ''; no.textContent = 'Descartar'; }, 5000); return; } act({ accion: 'descartar', id: i.id }, no); });
+    return el('li', {}, el('div', {}, el('span', { className: 'tag', textContent: COLA[i.status] || i.status }), ' ', el('span', { className: 'tag', textContent: i.origin === 'taller' ? 'la propuso el taller' : 'tuya' }), ' ', el('small', { textContent: `#${i.id} · ${i.project} · ${fecha(i.at)}` })),
+      el('div', { style: 'overflow-wrap:anywhere', textContent: i.text }), i.result ? el('small', { style: 'display:block', textContent: i.result }) : null, ok || no ? el('div', { className: 'row' }, ok, no) : null);
+  };
+  const proj = el('select', {}, ...projects.map((n) => el('option', { value: n, textContent: n }))), text = el('input', { type: 'text', placeholder: 'Qué debe hacer, con los detalles', maxLength: 1500, style: 'flex:1;min-width:12rem' });
+  const add = el('button', { type: 'button', className: 'small', textContent: 'Agregar a la cola' }); add.addEventListener('click', () => act({ accion: 'agregar', proyecto: proj.value, texto: text.value }, add));
+  box.replaceChildren(el('h3', { textContent: `Cola del taller${open.length ? ` (${open.length})` : ''}` }),
+    el('small', { style: 'display:block', textContent: `Al terminar un encargo, el taller puede proponer tareas siguientes; ninguna corre sin tu «sí». Las aprobadas corren una tras otra cuando el taller queda libre${busy ? ' (ahora está trabajando)' : ''}.` }),
+    el('ul', { className: 'list' }, ...(open.length ? open.map(row) : [el('li', {}, el('small', { textContent: 'No hay nada pendiente.' }))])),
+    ...(projects.length ? [el('div', { className: 'row' }, proj, text, add)] : []), msg,
+    ...(closed.length ? [el('details', {}, el('summary', { textContent: `Ya cerradas (${closed.length})` }), el('ul', { className: 'list' }, ...closed.map(row)))] : []));
+}
+
 let projectTimer = null;
 async function loadProjects() {
   const { enabled, busy, progress, projects, metrics, canPublish, backup, patterns } = await json('projects');
@@ -1138,7 +1172,7 @@ async function loadProjects() {
   if (bk && backup) bk.textContent = backup.available
     ? `Respaldo si la suscripción de Claude no puede: ${backup.model} (se cobra por uso; hoy ${backup.usedToday} de ${backup.dailyMax || 'sin tope'}).`
     : `Sin modelo de respaldo para el taller: ${backup.problem}.`;
-  showMetrics(metrics); showPrints();
+  showMetrics(metrics); showPrints(); showSymptoms(); showQueue();
   $('project-count').textContent = `(${projects.length})`;
   $('project-progress').textContent = !enabled ? 'El taller no está configurado en el servidor.' : busy ? progress : 'Sin encargos en curso.';
   $('project-list').replaceChildren(...projects.map((p) => {
@@ -1183,13 +1217,15 @@ async function loadProjects() {
   $('eval-runs').replaceChildren(...(runs.length ? runs.map((r) => {
     const del = el('button', { className: 'small danger', type: 'button', textContent: 'Quitar' });
     del.onclick = async () => { if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '¿Seguro? Quitar'; setTimeout(() => { del.dataset.sure = ''; del.textContent = 'Quitar'; }, 5000); return; } del.disabled = true; await api(`evaluacion/corridas/${r.id}`, { method: 'DELETE' }); loadProjects(); };
-    const head = `${r.kind === 'comparacion' ? 'Comparación' : 'Corrida'} · ${fecha(r.at)} · ${r.cases.length} ${r.cases.length === 1 ? 'caso' : 'casos'}${r.reps > 1 ? ` × ${r.reps}` : ''}${r.version ? ` · versión ${r.version}` : ''} · ${dec(r.minutes)} min`;
-    const body = r.kind === 'comparacion'
+    const head = `${r.kind === 'comparacion' ? 'Comparación' : r.kind === 'posiciones' ? 'Tabla de posiciones' : 'Corrida'} · ${fecha(r.at)} · ${r.cases.length} ${r.cases.length === 1 ? 'caso' : 'casos'}${r.reps > 1 ? ` × ${r.reps}` : ''}${r.version ? ` · versión ${r.version}` : ''} · ${dec(r.minutes)} min`;
+    const body = r.kind === 'posiciones'
+      ? r.sides.map((x, i) => el('small', { style: 'display:block', textContent: `${i + 1}. ${x.config}: ${sideLine(x)}` }))
+      : r.kind === 'comparacion'
       ? [el('small', { style: 'display:block', textContent: `A (${r.sides[0].config}): ${sideLine(r.sides[0])}` }), el('small', { style: 'display:block', textContent: `B (${r.sides[1].config}): ${sideLine(r.sides[1])}` }), el('small', { style: 'display:block', textContent: `Por casos: A mejor en ${r.wins.a}, B mejor en ${r.wins.b}, empate en ${r.wins.ties}.` })]
       : [el('small', { style: 'display:block', textContent: `${r.sides[0].config}: ${sideLine(r.sides[0])}` })];
     const d = r.delta, chip = d ? el('span', { className: `chip ${d.worse.length ? 'bad' : d.better.length ? 'ok' : ''}`, textContent: d.worse.length ? `Bajó en ${d.worse.length}` : d.better.length ? `Subió en ${d.better.length}` : 'Igual que la anterior' }) : null;
     const change = d ? el('small', { style: 'display:block', textContent: `Frente a la del ${fecha(d.previousAt)} (misma configuración): ${d.rate === 0 ? 'mismo porcentaje' : `${d.rate > 0 ? '+' : '−'}${Math.abs(Math.round(d.rate * 100))} puntos`}${d.worse.length ? ` · peor en: ${d.worse.join(', ')}` : ''}${d.better.length ? ` · mejor en: ${d.better.join(', ')}` : ''}.` }) : null;
-    const failed = r.cases.filter((c) => c.ok.some((v) => v < c.n)), detail = failed.length ? el('details', {}, el('summary', { textContent: `Casos que no pasaron siempre (${failed.length})` }), ...failed.map((c) => el('small', { style: 'display:block', textContent: `${c.name}: ${c.ok.map((v, i) => `${r.kind === 'comparacion' ? (i ? 'B ' : 'A ') : ''}${v} de ${c.n}`).join(' · ')}` }))) : null;
+    const failed = r.cases.filter((c) => c.ok.some((v) => v < c.n)), detail = failed.length ? el('details', {}, el('summary', { textContent: `Casos que no pasaron siempre (${failed.length})` }), ...failed.map((c) => el('small', { style: 'display:block', textContent: `${c.name}: ${c.ok.map((v, i) => `${r.kind === 'comparacion' ? (i ? 'B ' : 'A ') : r.kind === 'posiciones' ? `${r.sides[i].config.split(' · ')[0]} ` : ''}${v} de ${c.n}`).join(' · ')}` }))) : null;
     return el('li', {}, el('div', { className: 'row between' }, el('div', {}, el('strong', { textContent: head }), chip ? document.createTextNode(' ') : null, chip, ...body, change, detail), del));
   }) : [el('li', {}, el('small', { textContent: 'Aún no has subido ningún resultado.' }))]));
   $('eval-pick').onclick = () => $('eval-file').click();

@@ -123,6 +123,7 @@ label.row > input[type="checkbox"] { flex: none; margin-top: 4px; }
 /* Bloques. Una sola capa: un bloque dentro de otro pierde su caja y queda separado por una línea */
 .card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: var(--space-5); display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
 .card p { color: var(--ink-2); }
+.card > * { min-width: 0; } /* una tabla ancha (con su .scroll) no debe ensanchar la tarjeta en el celular */
 .card .card { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: transparent; padding: var(--space-4) 0 0; }
 .grid { display: grid; gap: var(--space-5); grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 .grid.quad { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }

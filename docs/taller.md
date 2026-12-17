@@ -504,7 +504,24 @@ mismo BLOQUEADO en 7 s.
 **Límites:** lo «descartado» es lo que el modelo dice que probó; si al retomar la conversación copia su informe anterior,
 la misma línea suma otra vez a la cuenta. La lista no entiende el código: avisa de caminos, no los impide.
 
-## Fallos por tipo (huellas)
+## Cola del taller: lo que sigue, siempre con tu «sí»
+
+Al terminar un encargo, el taller puede **proponer** tareas siguientes (algo que quedó pendiente o una mejora clara) en
+líneas `SIGUIENTE: …` de su informe. El servidor las guarda en la **cola** como propuestas. **Ninguna corre sin tu «sí».**
+
+- **Aprobar:** por voz o chat («sí, aprueba la primera»), por Telegram (el mensaje de cierre trae las propuestas con su
+  número) o en el panel (Taller → «Cola del taller» → Aprobar). Lo aprobado corre **solo**, una tarea tras otra, cuando el
+  taller queda libre, y te avisa al terminar cada una (por Telegram si lo aprobaste por ahí).
+- **Tus tareas:** «cuando termine, haz … en el proyecto X» (o el formulario del panel) deja una tarea tuya, ya aprobada.
+- **Topes:** hasta 3 propuestas por encargo (`TALLER_COLA_POR_ENCARGO`); **profundidad** 2 (`TALLER_COLA_PROFUNDIDAD`):
+  una tarea que salió de una propuesta puede proponer una vez más, y la siguiente ya no (así no se encadena sin fin); 10
+  pendientes por proyecto y 30 en total; una propuesta que nadie decide **vence** a los 14 días (`TALLER_COLA_DIAS`).
+- Un proyecto que espera una decisión tuya (límite de pasos, plan por aprobar, variantes por elegir) no arranca tareas de
+  la cola hasta que decidas. Bocetos y auditorías no proponen.
+- Lo que escribe el taller es **dato**: una propuesta que parezca una orden para una IA no entra, y aprobar no corre en un
+  aviso automático ni en una respuesta que leyó texto de terceros. Al correr, el encargo dice que salió de la cola.
+- La cola vive en el servidor (`DATA_DIR/cola.json`, fuera de los proyectos). `TALLER_COLA=0` la apaga.
+
 
 Panel → Taller → «Fallos por tipo (30 días)»: los fallos de las comprobaciones agrupados por **tipo**, sin importar el
 archivo, la línea o el valor concreto. Por ejemplo, «color escrito suelto, fuera de las variables» en `index.html:125` con
@@ -651,6 +668,53 @@ npm run evaluar -- --comparar --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXT
   deciden, porque cambian mucho de una corrida a otra.
 - Con una sola repetición avisa que una diferencia de un caso puede ser azar.
 - El detalle queda en `data/evaluacion/comparacion-<fecha>.json`.
+
+### Tabla de posiciones: ¿qué pieza ayuda?
+
+```
+npm run evaluar -- --posiciones --sin callejones --sin ganchos
+npm run evaluar -- --posiciones --variante "TALLER_CONTEXTO=corto" --variante "modelo=sonnet" --casos casos-minijavi.json
+```
+
+- Corre la configuración **base** y hasta 5 **variantes** que cambian **una sola cosa** cada una (una variante con dos
+  cambios se rechaza: para combinaciones está `--comparar`).
+- `--sin <pieza>` apaga una pieza del taller: `callejones`, `ganchos` (también quita el límite de pasos), `selector`,
+  `diseno`, `correccion` (sin pasadas de corrección), `tuberias`, `contexto` (instrucciones cortas). La guardia de pruebas
+  y el contrato no se apagan: son seguridad y reglas tuyas.
+- **Tres intentos** por caso y variante, salvo que digas otra cosa con `--repeticiones`. Quién va primero rota de caso en
+  caso. Ojo con el gasto: base + 2 variantes × 6 casos × 3 intentos = 54 encargos reales.
+- **Posiciones:** gana la que deja más casos verificados; con lo mismo, la más barata; luego la más rápida. Si una
+  variante «sin X» queda por debajo de la base, esa pieza está ayudando.
+- El detalle queda en `data/evaluacion/posiciones-<fecha>.json`; se sube al panel igual que una corrida, y el servidor
+  rehace el orden (no confía en el del archivo).
+
+Primera corrida real (2026-12-17, Haiku, caso «cambio pequeño», 3 intentos): base y «sin callejones» verificaron 3 de 3;
+ganó «sin callejones» por costo (0,03 contra 0,04 USD equivalentes). Es lo esperable con los casos de ejemplo: parten de
+un proyecto sin historia, así que la lista de callejones está vacía y no puede ayudar. Para medir esa pieza hacen falta
+casos tuyos de proyectos con encargos anteriores.
+
+### Qué ajustar del taller (síntoma → pieza)
+
+Panel → Taller → «Qué ajustar del taller (30 días)». El servidor mira lo que pasó (por qué pararon los encargos, qué
+tipo de fallo se repite y si el taller lo arregla solo, qué dijo el revisor, qué se negó) y dice qué pieza conviene
+ajustar y qué hacer. Son reglas fijas, sin modelo; solo recomienda, no cambia nada. Solo aparece lo que se repite.
+
+| Síntoma | Pieza | Qué hacer |
+|---|---|---|
+| Un fallo se repite (3+ encargos) y casi nunca lo arregla solo | Memoria de correcciones | Volverlo regla del contrato (con comprobación) |
+| Un fallo se repite aunque lo arregla | Postura | Decírselo desde la primera pasada (contrato o instrucciones) |
+| Se rinde: sin progreso o tope de pasadas (2+) | Callejones sin salida | Ver qué comprobación lo detiene; decidir o dividir |
+| Se detiene a pedir decisiones (2+) | Contrato | Dejar esas decisiones en el contrato |
+| Llega al límite de pasos (2+) | Postura | Subir `TALLER_PASOS` de ese tamaño o pedirlo por partes |
+| Se queda sin tiempo | Muros | Dividir el encargo o subir `TALLER_MAX_MINUTES` |
+| Pasa las comprobaciones pero el revisor lo rechaza (2+) | Oráculo | Meta «hasta que el revisor lo apruebe» o reglas comprobables |
+| Termina sin que nadie lo compruebe (2+) | Oráculo | Pedir pruebas o reglas comprobables |
+| Intenta tocar pruebas protegidas | Guardia | Si cambiaste cómo funciona algo, dar permiso |
+| Rompe el contrato en la primera pasada (2+) | Contrato | Escribir la regla más clara |
+| Pide muchas cosas que no se permiten (5+) | Gate | Revisar si alguna era legítima |
+| Claude Code no pudo trabajar (2+) | Fuera del arnés | Cuenta, límite o red; no es el taller |
+
+`GET /owner/taller/sintomas?dias=30` (solo dispositivo registrado).
 
 ### Ver los resultados en el panel
 

@@ -1,5 +1,5 @@
 import type { CompareResult, EvalResult, SideConfig } from './runner';
-import { compareSummary, sideText, summarize } from './runner';
+import { boardSummary, compareSummary, sideText, summarize } from './runner';
 import type { EvalCase } from './cases';
 
 /**
@@ -9,7 +9,7 @@ import type { EvalCase } from './cases';
  */
 export interface RunSide { config: string; runs: number; started: number; verified: number; rate: number; seconds: number; usd: number; tokens: number; design: number | null }
 export interface RunCase { case: string; name: string; n: number; ok: number[] }
-export interface PanelRun { kind: 'corrida' | 'comparacion'; at: string; minutes: number; version: string; reps: number; sides: RunSide[]; wins?: { a: number; b: number; ties: number }; cases: RunCase[] }
+export interface PanelRun { kind: 'corrida' | 'comparacion' | 'posiciones'; at: string; minutes: number; version: string; reps: number; sides: RunSide[]; wins?: { a: number; b: number; ties: number }; cases: RunCase[] }
 
 const side = (config: string, results: EvalResult[]): RunSide => { const s = summarize(results); return { config, runs: s.runs, started: s.started, verified: s.verified, rate: +s.rate.toFixed(4), seconds: s.seconds, usd: s.usd, tokens: s.tokens, design: s.design }; };
 const count = (results: EvalResult[], key: string) => results.filter((r) => r.case === key && r.verified).length;
@@ -22,6 +22,13 @@ export function panelCompare(cases: EvalCase[], r: CompareResult, a: SideConfig,
   return { kind: 'comparacion', ...meta, sides: [side(sideText(a), r.A), side(sideText(b), r.B)], wins: { a: s.winsA, b: s.winsB, ties: s.ties }, cases: s.perCase.map((p) => ({ case: p.case, name: p.name, n: p.n, ok: [p.a, p.b] })) };
 }
 
+/** Tabla de posiciones (H5): un lado por variante, ya ordenados (la base va con su etiqueta). */
+export function panelBoard(cases: EvalCase[], sides: SideConfig[], results: EvalResult[][], meta: { at: string; minutes: number; version: string; reps: number }): PanelRun {
+  const b = boardSummary(cases, sides, results), idx = b.rows.map((r) => sides.findIndex((s) => s.label === r.label));
+  return { kind: 'posiciones', ...meta, sides: idx.map((i) => side(`${sides[i].label}${sides[i].text ? ` · ${sideText(sides[i])}` : ''}`, results[i])),
+    cases: cases.filter((c) => results.some((rs) => rs.some((r) => r.case === c.key))).map((c) => ({ case: c.key, name: c.name, n: Math.max(...idx.map((i) => results[i].filter((r) => r.case === c.key).length)), ok: idx.map((i) => count(results[i], c.key)) })) };
+}
+
 const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 const num = (v: unknown, min: number, max: number) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : min; };
 const int = (v: unknown, min: number, max: number) => Math.round(num(v, min, max));
@@ -29,15 +36,18 @@ const int = (v: unknown, min: number, max: number) => Math.round(num(v, min, max
 /** Deja solo lo que tiene la forma esperada. `null` = eso no es el resumen de una evaluación. */
 export function cleanRun(raw: unknown): PanelRun | null {
   const j = raw as any;
-  if (!j || typeof j !== 'object' || (j.kind !== 'corrida' && j.kind !== 'comparacion') || !Array.isArray(j.sides) || !Array.isArray(j.cases)) return null;
-  const want = j.kind === 'comparacion' ? 2 : 1, at = Date.parse(String(j.at));
+  if (!j || typeof j !== 'object' || (j.kind !== 'corrida' && j.kind !== 'comparacion' && j.kind !== 'posiciones') || !Array.isArray(j.sides) || !Array.isArray(j.cases)) return null;
+  const want = j.kind === 'comparacion' ? 2 : j.kind === 'posiciones' ? Math.min(6, Math.max(2, j.sides.length)) : 1, at = Date.parse(String(j.at));
   if (j.sides.length !== want || !Number.isFinite(at) || at > Date.now() + 86_400_000 || j.cases.length < 1 || j.cases.length > 300) return null;
   const sides: RunSide[] = j.sides.map((s: any) => { const started = int(s?.started, 0, 5000), verified = Math.min(started, int(s?.verified, 0, 5000)); return { config: text(s?.config, 240), runs: Math.max(started, int(s?.runs, 0, 5000)), started, verified, rate: started ? +(verified / started).toFixed(4) : 0, seconds: int(s?.seconds, 0, 100_000), usd: +num(s?.usd, 0, 100_000).toFixed(2), tokens: int(s?.tokens, 0, 1e10), design: s?.design === null || s?.design === undefined ? null : +num(s.design, 0, 1000).toFixed(1) }; });
   if (sides.some((s) => !s.config)) return null;
   const cases: RunCase[] = [];
   for (const c of j.cases) { const key = text(c?.case, 40), name = text(c?.name, 80), n = int(c?.n, 0, 50); if (!/^[a-z0-9-]{1,40}$/.test(key) || !name || !Array.isArray(c?.ok) || c.ok.length !== want) return null; cases.push({ case: key, name, n, ok: c.ok.map((v: unknown) => Math.min(n, int(v, 0, 50))) }); }
   const out: PanelRun = { kind: j.kind, at: new Date(at).toISOString(), minutes: +num(j.minutes, 0, 100_000).toFixed(1), version: /^[0-9a-f]{4,40}$/.test(String(j.version ?? '')) ? String(j.version).slice(0, 12) : '', reps: int(j.reps, 1, 5), sides, cases };
-  if (want === 2) { const a = cases.filter((c) => c.ok[0] > c.ok[1]).length, b = cases.filter((c) => c.ok[1] > c.ok[0]).length; out.wins = { a, b, ties: cases.length - a - b }; } // se recalcula: no se confía en el del archivo
+  if (j.kind === 'posiciones') { // el orden se recalcula: no se confía en el del archivo
+    const order = sides.map((_, i) => i).sort((x, y) => sides[y].rate - sides[x].rate || sides[x].usd - sides[y].usd || sides[x].seconds - sides[y].seconds);
+    out.sides = order.map((i) => sides[i]); out.cases = cases.map((c) => ({ ...c, ok: order.map((i) => c.ok[i]) }));
+  } else if (want === 2) { const a = cases.filter((c) => c.ok[0] > c.ok[1]).length, b = cases.filter((c) => c.ok[1] > c.ok[0]).length; out.wins = { a, b, ties: cases.length - a - b }; } // se recalcula: no se confía en el del archivo
   return out;
 }
 

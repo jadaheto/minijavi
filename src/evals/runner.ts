@@ -13,7 +13,7 @@ export interface EvalResult {
   case: string; name: string; rep: number; slug: string; started: boolean; stop: string; verified: boolean; seconds: number; passes: number; steps: number;
   pattern: string; suggested: string; model: string; usd: number; tokens: number; failing: string[]; denied: number; review: string; design: number | null; kb: number | null; backup: boolean; note?: string;
 }
-export interface EvalArgs { files: string[]; seeds: boolean; only: string; model: string; pattern: string; reps: number; review: boolean; yes: boolean; max: number; keep: boolean; help: boolean; bad: string[]; compare: boolean; a: string; b: string }
+export interface EvalArgs { files: string[]; seeds: boolean; only: string; model: string; pattern: string; reps: number; repsSet: boolean; review: boolean; yes: boolean; max: number; keep: boolean; help: boolean; bad: string[]; compare: boolean; a: string; b: string; board: boolean; variants: string[]; without: string[] }
 
 /** Lo mínimo que el comando necesita del taller y de la base (así se puede probar con un taller simulado). */
 export interface EvalWorkshop {
@@ -23,13 +23,14 @@ export interface EvalWorkshop {
 export interface EvalDb { query<T = any>(sql: string, params?: unknown[]): Promise<T[]> }
 
 export function parseArgs(argv: string[]): EvalArgs {
-  const a: EvalArgs = { files: [], seeds: true, only: '', model: 'haiku', pattern: '', reps: 1, review: false, yes: false, max: 0, keep: false, help: false, bad: [], compare: false, a: '', b: '' };
+  const a: EvalArgs = { files: [], seeds: true, only: '', model: 'haiku', pattern: '', reps: 1, repsSet: false, review: false, yes: false, max: 0, keep: false, help: false, bad: [], compare: false, a: '', b: '', board: false, variants: [], without: [] };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i], next = () => argv[++i] ?? '';
     if (k === '--casos') a.files.push(next()); else if (k === '--sin-ejemplos') a.seeds = false; else if (k === '--solo') a.only = next().toLowerCase();
     else if (k === '--modelo') a.model = next() || 'haiku'; else if (k === '--patron') a.pattern = next();
-    else if (k === '--repeticiones') a.reps = Math.max(1, Math.min(5, Math.round(Number(next())) || 1)); else if (k === '--max') a.max = Math.max(0, Math.round(Number(next())) || 0);
+    else if (k === '--repeticiones') { a.reps = Math.max(1, Math.min(5, Math.round(Number(next())) || 1)); a.repsSet = true; } else if (k === '--max') a.max = Math.max(0, Math.round(Number(next())) || 0);
     else if (k === '--comparar') a.compare = true; else if (k === '--a') a.a = next(); else if (k === '--b') a.b = next();
+    else if (k === '--posiciones') a.board = true; else if (k === '--variante') a.variants.push(next()); else if (k === '--sin') a.without.push(...next().split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
     else if (k === '--revisor') a.review = true; else if (k === '--si') a.yes = true; else if (k === '--conservar') a.keep = true; else if (k === '--ayuda' || k === '-h' || k === '--help') a.help = true;
     else a.bad.push(k);
   }
@@ -55,7 +56,14 @@ export const HELP = `npm run evaluar -- [opciones]
       funcionamiento. Ejemplos:
         --a "modelo=haiku" --b "modelo=sonnet"
         --a "patron=agente_unico" --b "patron=tuberia"
-        --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXTO=corto"`;
+        --a "TALLER_CONTEXTO=completo" --b "TALLER_CONTEXTO=corto"
+  --posiciones [--sin <pieza>] [--variante "<clave=valor>"]
+                        Tabla de posiciones: la configuración base contra variantes que cambian UNA pieza cada una
+                        (hasta 5). Cada caso se corre 3 veces por variante (cambia con --repeticiones). Gana quien deja
+                        más casos verificados; con lo mismo, la más barata; luego la más rápida.
+                        Piezas que se pueden apagar con --sin: callejones, ganchos, selector, diseno, correccion, tuberias, contexto.
+        --posiciones --sin callejones --sin ganchos
+        --posiciones --variante "TALLER_CONTEXTO=corto" --variante "modelo=sonnet"`;
 
 export function pickCases(all: EvalCase[], a: Pick<EvalArgs, 'only' | 'max'>): EvalCase[] {
   let list = a.only ? all.filter((c) => c.key.includes(a.only) || c.name.toLowerCase().includes(a.only)) : all.slice();
@@ -107,11 +115,11 @@ export async function runEval(ws: EvalWorkshop, db: EvalDb, cases: EvalCase[], o
 }
 
 // ---- Comparar dos configuraciones (F2): los mismos casos con A y con B, alternando quién va primero ----
-export interface SideConfig { label: 'A' | 'B'; model: string; pattern: string; review: boolean; env: Record<string, string>; text: string }
+export interface SideConfig { label: string; model: string; pattern: string; review: boolean; env: Record<string, string>; text: string }
 /** Variables del taller que una configuración puede cambiar. Nada de claves, rutas, usuario ni límites de tiempo del comando. */
-const SIDE_ENV = /^TALLER_(CONTEXTO|SELECTOR|TUBERIAS|TUBERIAS_A_PEDIDO|PATRONES_A_PEDIDO|GANCHOS|DISENO|AUTO_FIX|MAX_PASSES|NO_PROGRESS|PASOS|MAX_WEB|MAX_SUBAGENTES|MAX_PARTES|MAX_RAMAS|RAMAS|RONDAS|SESSION_JOBS|REVIEW_MODEL|MODELO_PLAN|MODELO_PARTES|AUTO_MODELS)$/;
+const SIDE_ENV = /^TALLER_(CALLEJONES_DIAS|CONTEXTO|SELECTOR|TUBERIAS|TUBERIAS_A_PEDIDO|PATRONES_A_PEDIDO|GANCHOS|DISENO|AUTO_FIX|MAX_PASSES|NO_PROGRESS|PASOS|MAX_WEB|MAX_SUBAGENTES|MAX_PARTES|MAX_RAMAS|RAMAS|RONDAS|SESSION_JOBS|REVIEW_MODEL|MODELO_PLAN|MODELO_PARTES|AUTO_MODELS)$/;
 /** "modelo=sonnet,patron=tuberia,revisor=si,TALLER_CONTEXTO=corto" → la configuración de un lado. Devuelve un texto si algo no se entiende. */
-export function parseSide(label: 'A' | 'B', text: string, fallbackModel: string): SideConfig | string {
+export function parseSide(label: string, text: string, fallbackModel: string): SideConfig | string {
   const side: SideConfig = { label, model: fallbackModel, pattern: '', review: false, env: {}, text: text.trim() };
   for (const part of text.split(',').map((x) => x.trim()).filter(Boolean)) {
     const eq = part.indexOf('='); if (eq < 1) return `En la configuración ${label}, «${part}» no tiene la forma clave=valor.`;
@@ -125,6 +133,71 @@ export function parseSide(label: 'A' | 'B', text: string, fallbackModel: string)
   return side;
 }
 export function sideText(s: SideConfig): string { return [`modelo ${s.model}`, s.pattern ? `forma ${s.pattern}` : 'forma según el selector', s.review ? 'con revisor' : '', ...Object.entries(s.env).map(([k, v]) => `${k}=${v}`)].filter(Boolean).join(' · '); }
+
+/**
+ * Piezas del arnés que se pueden APAGAR en la tabla de posiciones (H5), cada una con la variable que lo hace. La guardia de
+ * pruebas y el contrato no se apagan: son seguridad y reglas de Javier, no algo que se mida para quitarlo.
+ */
+export const PIECES: Record<string, { env: string; value: string; text: string }> = {
+  callejones: { env: 'TALLER_CALLEJONES_DIAS', value: '0', text: 'sin callejones sin salida' },
+  ganchos: { env: 'TALLER_GANCHOS', value: '0', text: 'sin ganchos (también quita el límite de pasos)' },
+  selector: { env: 'TALLER_SELECTOR', value: '0', text: 'sin selector de patrón (todo como agente único)' },
+  diseno: { env: 'TALLER_DISENO', value: '0', text: 'sin revisión de diseño' },
+  correccion: { env: 'TALLER_AUTO_FIX', value: '0', text: 'sin pasadas de corrección (una sola pasada)' },
+  tuberias: { env: 'TALLER_TUBERIAS', value: '0', text: 'sin tuberías' },
+  contexto: { env: 'TALLER_CONTEXTO', value: 'corto', text: 'instrucciones en modo corto' },
+};
+export const BOARD_MAX = 5;
+/** Las variantes de la tabla de posiciones: base + una por --sin y por --variante. Cada variante cambia UNA cosa. Devuelve un texto si algo está mal. */
+export function boardSides(a: Pick<EvalArgs, 'variants' | 'without' | 'model'>): SideConfig[] | string {
+  const out: SideConfig[] = [{ label: 'base', model: a.model, pattern: '', review: false, env: {}, text: '' }];
+  for (const name of a.without) {
+    const p = PIECES[name]; if (!p) return `No conozco la pieza «${name}». Se pueden apagar: ${Object.keys(PIECES).join(', ')}.`;
+    out.push({ label: `sin ${name}`, model: a.model, pattern: '', review: false, env: { [p.env]: p.value }, text: `${p.env}=${p.value}` });
+  }
+  for (const v of a.variants) {
+    if (v.split(',').map((x) => x.trim()).filter(Boolean).length !== 1) return `La variante «${v}» debe cambiar UNA sola cosa (clave=valor). Para comparar combinaciones usa --comparar.`;
+    const s = parseSide(v.trim(), v, a.model); if (typeof s === 'string') return s;
+    out.push(s);
+  }
+  if (out.length < 2) return 'La tabla de posiciones necesita al menos una variante: --sin <pieza> o --variante "<clave=valor>".';
+  if (out.length - 1 > BOARD_MAX) return `Como mucho ${BOARD_MAX} variantes además de la base (cada una multiplica los encargos).`;
+  const seen = new Set<string>(); for (const s of out) { const k = sideText(s); if (seen.has(k)) return `Hay dos variantes iguales: ${s.label}.`; seen.add(k); }
+  return out;
+}
+/** Corre cada caso con todas las configuraciones; quién va primero rota de caso en caso (un mal rato de red no cae siempre en la misma). */
+export async function runMany(runs: RunOne[], cases: EvalCase[], reps: number): Promise<EvalResult[][]> {
+  const out: EvalResult[][] = runs.map(() => []);
+  let turn = 0;
+  for (let rep = 1; rep <= reps; rep++) for (const c of cases) {
+    const start = turn++ % runs.length;
+    for (let k = 0; k < runs.length; k++) { const i = (start + k) % runs.length; out[i].push(await runs[i](c, rep)); }
+  }
+  return out;
+}
+export interface BoardRow { label: string; config: string; rank: number; s: EvalSummary; perCase: { case: string; ok: number; n: number }[] }
+/** Posiciones: más verificados primero; con lo mismo, la más barata; luego la más rápida. */
+export function boardSummary(cases: EvalCase[], sides: SideConfig[], results: EvalResult[][]): { rows: BoardRow[]; note: string } {
+  const rows = sides.map((sd, i) => ({ label: sd.label, config: sideText(sd), rank: 0, s: summarize(results[i]), perCase: cases.map((c) => ({ case: c.key, ok: results[i].filter((r) => r.case === c.key && r.verified).length, n: results[i].filter((r) => r.case === c.key).length })).filter((x) => x.n) }));
+  rows.sort((x, y) => y.s.rate - x.s.rate || x.s.usd - y.s.usd || x.s.seconds - y.s.seconds);
+  rows.forEach((r, i) => { r.rank = i > 0 && r.s.rate === rows[i - 1].s.rate && r.s.usd === rows[i - 1].s.usd && r.s.seconds === rows[i - 1].s.seconds ? rows[i - 1].rank : i + 1; });
+  const notes: string[] = [], reps = Math.max(0, ...rows.flatMap((r) => r.perCase.map((p) => p.n)));
+  if (reps < 3) notes.push(`Con ${reps === 1 ? 'una sola repetición' : `${reps} repeticiones`} por caso, una diferencia pequeña puede ser azar.`);
+  const few = fewCasesNote(new Set(rows[0]?.perCase.map((p) => p.case)).size); if (few) notes.push(few);
+  return { rows, note: notes.join(' ') };
+}
+export function boardReport(cases: EvalCase[], sides: SideConfig[], results: EvalResult[][]): string {
+  const b = boardSummary(cases, sides, results), pad = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t.padEnd(n));
+  const base = b.rows.find((r) => r.label === 'base');
+  const lines = [`${pad('#', 3)} ${pad('Variante', 30)} ${pad('Verificados', 16)} ${pad('USD eq.', 8)} ${pad('Tiempo', 8)} ${pad('Tokens', 9)} Diseño`];
+  for (const r of b.rows) lines.push(`${pad(String(r.rank), 3)} ${pad(r.label, 30)} ${pad(`${r.s.verified} de ${r.s.started} (${Math.round(r.s.rate * 100)} %)`, 16)} ${pad(r.s.usd.toFixed(2), 8)} ${pad(`${r.s.seconds} s`, 8)} ${pad(`${Math.round(r.s.tokens / 1000)} mil`, 9)} ${r.s.design ?? '—'}`);
+  lines.push('');
+  for (const c of cases) { const cells = b.rows.map((r) => { const p = r.perCase.find((x) => x.case === c.key); return p ? `${r.label}: ${p.ok}/${p.n}` : ''; }).filter(Boolean); if (cells.length) lines.push(`${pad(c.name, 34)} ${cells.join(' · ')}`); }
+  if (base) for (const r of b.rows) if (r !== base && r.s.rate < base.s.rate) lines.push(`«${r.label}» quedó por debajo de la base: esa pieza está ayudando.`);
+  lines.push('', 'Gana quien deja más casos verificados; con lo mismo, la más barata y luego la más rápida.');
+  if (b.note) lines.push(b.note);
+  return lines.join('\n');
+}
 
 export interface CompareResult { A: EvalResult[]; B: EvalResult[] }
 export type RunOne = (c: EvalCase, rep: number) => Promise<EvalResult>;
