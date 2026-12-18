@@ -106,6 +106,8 @@ export class ConfigService {
   readonly claudeModel: string;
   /** Usuario del sistema con el que corre Claude Code (via sudo). Vacio = el mismo usuario del avatar (solo para local). */
   readonly tallerUser: string;
+  /** Dónde guarda Claude Code sus sesiones (CLAUDE_CONFIG_DIR). Con el usuario `taller`, en el volumen; vacío = su carpeta personal. */
+  readonly tallerClaudeDir: string;
   readonly tallerMaxMinutes: number;
   readonly tallerMaxTurns: number;
   readonly tallerMaxProjects: number;
@@ -480,6 +482,7 @@ export class ConfigService {
     this.claudeBin = str('CLAUDE_BIN', 'claude');
     this.claudeModel = str('CLAUDE_MODEL', 'claude-opus-5-5');
     this.tallerUser = str('TALLER_USER');
+    { const v = str('TALLER_CLAUDE_DIR'); this.tallerClaudeDir = v === '0' ? '' : v || (this.tallerUser ? require('node:path').resolve(this.dataDir, 'claude-taller') : ''); }
     this.tallerMaxMinutes = int('TALLER_MAX_MINUTES', 30, 1);
     this.tallerStatusSeconds = int('TALLER_STATUS_SECONDS', 90, 0);
     this.tallerMaxTurns = int('TALLER_MAX_TURNS', 200, 1);

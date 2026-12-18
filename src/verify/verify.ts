@@ -1243,6 +1243,28 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'solo dueño; pedido → panel en vivo → decisión guardada → papel en la bandeja → aprobado en el panel (401 sin cookie) → revisión de 24 h → rug y ranking → pérdida en papel';
   });
 
+
+  await check('Taller: las conversaciones de Claude Code se guardan en el volumen (no se pierden al redesplegar) y por nombre de proyecto', async () => {
+    const { WorkshopService } = await import('../workshop/workshop.service');
+    const keep = { u: process.env.TALLER_USER, d: process.env.TALLER_CLAUDE_DIR };
+    const restore = () => { for (const [k, v] of [['TALLER_USER', keep.u], ['TALLER_CLAUDE_DIR', keep.d]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+    try {
+      process.env.TALLER_USER = 'taller'; delete process.env.TALLER_CLAUDE_DIR;
+      const c1 = new ConfigService(); must(c1.tallerClaudeDir === resolve(c1.dataDir, 'claude-taller'), `con el usuario del taller, en el volumen: ${c1.tallerClaudeDir}`);
+      process.env.TALLER_CLAUDE_DIR = '0'; must(new ConfigService().tallerClaudeDir === '', 'TALLER_CLAUDE_DIR=0 lo apaga');
+      process.env.TALLER_USER = ''; delete process.env.TALLER_CLAUDE_DIR; must(new ConfigService().tallerClaudeDir === '', 'sin usuario del taller (local) no cambia nada');
+      const dir = join(mkdtempSync(join(tmpdir(), 'sesiones-')), 'claude-taller'); process.env.TALLER_CLAUDE_DIR = dir;
+      const ws: any = new WorkshopService(new ConfigService(), usage, P.db);
+      must(existsSync(dir) && ws.claudeDir === dir, 'crea la carpeta');
+      const env: any = {}; ws.sessionEnv(env, 'tienda-luz--v2');
+      must(env.CLAUDE_CONFIG_DIR === dir && env.CLAUDE_CODE_PROJECT_DIR_NAME === 'tienda-luz', 'cada encargo lleva la carpeta y el nombre del proyecto (una variante usa el del proyecto)');
+      const off: any = new WorkshopService(Object.assign(Object.create(Object.getPrototypeOf(ws.cfg)), ws.cfg, { tallerClaudeDir: '' }), usage, P.db); const e2: any = {}; off.sessionEnv(e2, 'x');
+      must(!('CLAUDE_CONFIG_DIR' in e2), 'apagado: el entorno no cambia');
+      const src = readFileSync(join(__dirname, '..', '..', 'src', 'workshop', 'workshop.service.ts'), 'utf8');
+      must((src.match(/this\.sessionEnv\(env, project\.slug\);/g) ?? []).length === 2, 'las pasadas y las tandas al lado (variantes, partes) usan la misma carpeta');
+      return 'en el volumen (DATA_DIR/claude-taller) cuando hay usuario del taller; carpeta por nombre de proyecto; se apaga con TALLER_CLAUDE_DIR=0';
+    } finally { restore(); }
+  });
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
     const { lostSession } = await import('../workshop/workshop.service');
     must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');

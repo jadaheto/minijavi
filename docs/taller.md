@@ -504,12 +504,25 @@ mismo BLOQUEADO en 7 s.
 **Límites:** lo «descartado» es lo que el modelo dice que probó; si al retomar la conversación copia su informe anterior,
 la misma línea suma otra vez a la cuenta. La lista no entiende el código: avisa de caminos, no los impide.
 
-## Si se pierde la conversación anterior del proyecto
+## Las conversaciones del taller se guardan en el volumen
 
-Claude Code guarda cada conversación en la carpeta del usuario del taller, que en Docker no está en el volumen: **cada
-despliegue la borra**. Antes, el encargo siguiente de un proyecto viejo fallaba sin hacer nada («perdió la sesión
-anterior»). Ahora el taller lo reconoce y repite esa misma pasada en una **sesión nueva**: Claude Code lee `ESTADO.md` y
-los archivos, y recibe otra vez el encargo original. Lo hace una vez por encargo, y los archivos del proyecto no se tocan.
+Claude Code guarda cada conversación en su carpeta de configuración. En Docker esa carpeta ahora está **en el volumen**:
+`DATA_DIR/claude-taller` (variable `CLAUDE_CONFIG_DIR`, leída en su documentación el 2026-12-18), así que **un despliegue
+ya no la borra** y el encargo siguiente retoma la conversación del proyecto. Cada proyecto guarda sus conversaciones con
+su propio nombre (`CLAUDE_CODE_PROJECT_DIR_NAME`), no con la ruta: una variante elegida sigue encontrando la suya.
+
+- La carpeta la crea el avatar con los mismos permisos que la de proyectos; lo de adentro lo escribe el usuario `taller`.
+  Ahí no va la credencial de la suscripción (entra por el entorno de cada encargo).
+- Claude Code borra solo las conversaciones de más de 30 días (su valor por defecto, `cleanupPeriodDays`).
+- `TALLER_CLAUDE_DIR` cambia la carpeta; `TALLER_CLAUDE_DIR=0` vuelve a como era antes. En local (sin usuario del taller)
+  no cambia nada.
+- El primer despliegue con esto no recupera las conversaciones de antes (ya estaban fuera del volumen).
+
+### Si aun así se pierde la conversación anterior
+
+Si la conversación no está (por ejemplo, en el primer despliegue, o pasados 30 días), el taller lo reconoce y repite esa
+misma pasada en una **sesión nueva**: Claude Code lee `ESTADO.md` y los archivos, y recibe otra vez el encargo original. Lo
+hace una vez por encargo, y los archivos del proyecto no se tocan.
 
 ## Cola del taller: lo que sigue, siempre con tu «sí»
 

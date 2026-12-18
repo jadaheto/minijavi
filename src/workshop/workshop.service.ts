@@ -330,6 +330,22 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     mkdirSync(this.root, { recursive: true });
     // El usuario del taller debe poder crear archivos aqui; lo demas de DATA_DIR queda solo para el avatar.
     if (cfg.tallerUser) try { chmodSync(this.root, 0o1777); } catch { /* volumen de otro dueño */ }
+    // Sesiones de Claude Code en el volumen (CLAUDE_CONFIG_DIR): así un despliegue no borra la conversación de cada proyecto.
+    // Misma regla que la carpeta de proyectos: el usuario del taller crea ahí lo suyo. Si no se puede, quedan en su carpeta
+    // personal (como antes) y el arreglo de "sesión perdida" sigue cubriendo el despliegue.
+    if (cfg.tallerClaudeDir) {
+      try { mkdirSync(cfg.tallerClaudeDir, { recursive: true }); if (cfg.tallerUser) chmodSync(cfg.tallerClaudeDir, 0o1777); this.claudeDir = cfg.tallerClaudeDir; }
+      catch (e) { this.log.warn(`las sesiones del taller no se pueden guardar en ${cfg.tallerClaudeDir} (${(e as Error).message}); quedan en la carpeta del usuario del taller`); }
+    }
+  }
+  /** Carpeta de las sesiones de Claude Code ('' = la de siempre, que se pierde al redesplegar). */
+  private claudeDir = '';
+  /** Las sesiones van al volumen y, por proyecto, a una carpeta con el nombre del proyecto (no de la ruta): una variante
+   * elegida cambia de carpeta y aun así su conversación sigue encontrándose (CLAUDE_CODE_PROJECT_DIR_NAME, Claude Code ≥ 2.1.234). */
+  private sessionEnv(env: NodeJS.ProcessEnv, slug: string) {
+    if (!this.claudeDir) return;
+    env.CLAUDE_CONFIG_DIR = this.claudeDir;
+    env.CLAUDE_CODE_PROJECT_DIR_NAME = slug.replace(/--v\d+$/, '').replace(/[^a-z0-9-]/g, '-').slice(0, 80) || 'proyecto';
   }
 
   /** Los proyectos se cargan de la base al arrancar y se mantienen en memoria; cada cambio se guarda en la base. */
@@ -825,6 +841,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
       if (run.guard.frozen && !run.guard.allow) { const list = Object.keys(run.guard.frozen.files).slice(0, 300).join('\n'); if (list) env.TALLER_PRUEBAS_CONGELADAS = list; }
     }
     if (this.cfg.adkVenv) env.TALLER_ADK_VENV = this.cfg.adkVenv;
+    this.sessionEnv(env, project.slug);
     if (this.cfg.tallerUser) {
       // sudo solo permite ejecutar claude como el usuario del taller (ver Dockerfile); la carpeta del proyecto queda abierta para el.
       argv = ['-n', '-H', '-u', this.cfg.tallerUser, `--preserve-env=${Object.keys(env).join(',')}`, this.cfg.claudeBin, ...args];
@@ -1205,6 +1222,7 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
     if (o.limit) env.TALLER_PASOS = String(o.limit);
     if (o.web >= 0) env.TALLER_QUEDAN_WEB = String(o.web);
     if (o.only) env.TALLER_SOLO_ESCRIBE = o.only;
+    this.sessionEnv(env, project.slug);
     let cmd = this.cfg.claudeBin, argv = args;
     if (this.cfg.tallerUser) { argv = ['-n', '-H', '-u', this.cfg.tallerUser, `--preserve-env=${Object.keys(env).join(',')}`, this.cfg.claudeBin, ...args]; cmd = 'sudo'; } else env.HOME = process.env.HOME;
     return new Promise((done) => {
