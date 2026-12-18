@@ -275,6 +275,10 @@ export class ConfigService {
   readonly criptoTimeoutS: number; readonly geckoMinute: number;
   /** Comité (fase 2): análisis por día y modelo de Claude Code del comité (vacío = el del taller). */
   readonly criptoPerDay: number; readonly criptoClaudeModel: string;
+  /** Escucha (X1) y papel automático (X2), aprobados el 2026-12-18: cada cuánto mira, el filtro y las reglas del papel. */
+  readonly criptoListen: boolean; readonly criptoListenMin: number; readonly criptoListenPerDay: number;
+  readonly criptoListenRules: { minLiq: number; minHours: number; maxDays: number; maxTop10: number };
+  readonly criptoPaperAuto: boolean; readonly criptoPaperRules: { usd: number; stopPct: number; takePct: number; hours: number; maxOpen: number }; readonly criptoReadyTrades: number;
   readonly tallerQueue: boolean; readonly tallerQueuePer: number; readonly tallerQueueDepth: number; readonly tallerQueueDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
@@ -565,6 +569,11 @@ export class ConfigService {
     this.deskGatewayTokens = Object.fromEntries(['scout', 'rug', 'whale'].map((k) => [k, str(`DESK_GATEWAY_TOKEN_${k.toUpperCase()}`)]).filter(([, v]) => v));
     this.criptoTimeoutS = Math.min(600, int('CRIPTO_TIEMPO_S', 120, 20)); this.geckoMinute = Math.min(30, int('CRIPTO_GECKO_POR_MINUTO', 8, 1));
     this.criptoPerDay = Math.min(500, int('CRIPTO_ANALISIS_DIA', 30, 0)); this.criptoClaudeModel = str('CRIPTO_MODELO_CLAUDE');
+    this.criptoListen = this.cripto && process.env.CRIPTO_ESCUCHA !== '0'; this.criptoListenMin = Math.min(120, int('CRIPTO_ESCUCHA_MIN', 5, 2)); this.criptoListenPerDay = Math.min(200, int('CRIPTO_ESCUCHA_DIA', 20, 0));
+    this.criptoListenRules = { minLiq: int('CRIPTO_ESCUCHA_LIQUIDEZ', 20000, 0), minHours: Math.min(720, int('CRIPTO_ESCUCHA_HORAS', 6, 0)), maxDays: Math.min(90, int('CRIPTO_ESCUCHA_MAX_DIAS', 7, 1)), maxTop10: Math.min(100, int('CRIPTO_ESCUCHA_TOP10', 40, 1)) };
+    this.criptoPaperAuto = this.cripto && process.env.CRIPTO_PAPEL_AUTO !== '0';
+    this.criptoPaperRules = { usd: Math.min(100000, int('CRIPTO_PAPEL_USD', 100, 1)), stopPct: Math.min(99, int('CRIPTO_PAPEL_PERDIDA', 30, 1)), takePct: Math.min(10000, int('CRIPTO_PAPEL_GANANCIA', 50, 1)), hours: Math.min(720, int('CRIPTO_PAPEL_HORAS', 48, 1)), maxOpen: Math.min(20, int('CRIPTO_PAPEL_MAX', 3, 1)) };
+    this.criptoReadyTrades = Math.min(1000, int('CRIPTO_LISTO_OPERACIONES', 50, 1));
     this.tallerQueue = process.env.TALLER_COLA !== '0'; this.tallerQueuePer = Math.min(5, int('TALLER_COLA_POR_ENCARGO', 3, 0)); this.tallerQueueDepth = Math.min(4, int('TALLER_COLA_PROFUNDIDAD', 2, 0)); this.tallerQueueDays = Math.min(90, int('TALLER_COLA_DIAS', 14, 1));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');

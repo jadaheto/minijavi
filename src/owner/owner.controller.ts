@@ -210,6 +210,15 @@ export class OwnerController {
     const r = d === 'cerrar' ? await this.cripto.paperClose(Number(id), 'panel') : d === 'aprobar' || d === 'descartar' ? await this.cripto.paperDecide(Number(id), d === 'aprobar') : { ok: false, error: 'decisión no válida' };
     if (!r.ok) throw new HttpException(r.error ?? 'no se pudo', 409); return r;
   }
+  /** Modo cripto, escucha (X1) y papel automático (X2): estado, y pausar o reanudar. */
+  @Get('cripto/escucha')
+  async criptoListen(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.listenStatus(); }
+  @Post('cripto/escucha')
+  async criptoListenSet(@Req() req: Request, @Body() body: { accion?: string }) {
+    this.require(req); if (!this.cripto?.enabled) throw new NotFoundException();
+    const a = String(body?.accion ?? ''); if (a !== 'pausar' && a !== 'reanudar') throw new HttpException('acción no válida', 400);
+    await this.cripto.setPaused(a === 'pausar'); return { ok: true };
+  }
   /** Modo cripto: marcar como revisado un análisis sin mayoría. */
   @Post('cripto/analisis/:id/revisado')
   async criptoReviewed(@Req() req: Request, @Param('id') id: string, @Body() body: { nota?: string }) {

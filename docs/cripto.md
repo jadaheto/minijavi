@@ -4,8 +4,10 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Las seis fases están hechas en la rama: base, comité, decisión y bitácora, voz y panel, lo que pasó después con
-posiciones en papel, y pruebas de punta a punta. Falta desplegarlo y probarlo en producción.
+Estado: las seis fases están en `main` (base, comité, decisión y bitácora, voz y panel, lo que pasó después con
+posiciones en papel, pruebas). Después se sumaron la **escucha** (X1) y el **papel automático** (X2), aprobados por Javier
+el 2026-12-18. Javier revocó ese día la regla de no firmar transacciones; aun así, nada de esto mueve dinero: la
+operación real sería una etapa aparte (X3), con su propio plan, solo si el papel lo justifica.
 
 ## Piezas
 
@@ -81,6 +83,33 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
   anota el precio público de ese momento (si GeckoTerminal no lo da, no se anota); cerrar también pasa por la bandeja. La
   ganancia o pérdida en papel se calcula con el precio actual. Nunca se piden en un aviso automático ni en una respuesta
   que leyó datos de terceros. Tope: 50 abiertas o pendientes. Tabla `cripto_paper` (va en el respaldo).
+
+## Escucha y papel automático (X1 y X2)
+
+- **Escucha** (`src/cripto/listen.ts`, `CriptoService.tick`): cada `CRIPTO_ESCUCHA_MIN` (5) minutos pide a GeckoTerminal los
+  pools en tendencia de Solana (`/networks/solana/trending_pools`, alterna 1 h y 6 h; leído en su especificación el
+  2026-12-18). Primer filtro sin gastar consultas: liquidez de 20.000 USD o más, entre 6 horas y 7 días de vida, que el
+  token base no sea SOL ni una estable. Segundo filtro con la ficha del token: autoridad de emisión y de congelar CERRADAS,
+  los 10 mayores con menos de 40 %, no marcado como honeypot; si falta un dato, no pasa. Los que pasan van al comité, uno
+  por vuelta y hasta `CRIPTO_ESCUCHA_DIA` (20) al día, aparte de los 30 que pide Javier. No se hacen velas (no hay pantalla).
+  Lo ya mirado queda en `cripto_seen` (fuera del respaldo): analizado no se repite en 7 días; descartado, en 24 horas.
+  Un pool que aún no tiene 6 horas no se marca: se vuelve a mirar cuando las cumpla.
+- **Avisos**: verde o amarillo → Telegram (fuera del horario silencioso, `AVISOS_SILENCIO`) y el centro de avisos (placa y
+  resumen de la mañana). Rojo: solo la bitácora del panel (con origen «escucha»).
+- **Papel automático**: con VERDE se abre sola una posición en papel de `CRIPTO_PAPEL_USD` (100) al precio público de ese
+  momento, máximo `CRIPTO_PAPEL_MAX` (3) abiertas. Se cierra sola con −`CRIPTO_PAPEL_PERDIDA` (30) %, +`CRIPTO_PAPEL_GANANCIA`
+  (50) % o a las `CRIPTO_PAPEL_HORAS` (48); si el pool deja de aparecer dos revisiones seguidas, se cierra a precio 0.
+  Las automáticas no pasan por la bandeja ni se pueden pedir cerrar; las que pide Javier siguen igual que antes.
+- **Lista de seguimiento**: en cada vuelta se revisan todas las posiciones abiertas (automáticas y de Javier) y se avisa
+  UNA vez si la liquidez cayó 40 % o más desde la entrada o el creador bajó a la mitad su parte; en las de Javier, también
+  si el precio se movió 30 % o más (esas nunca se cierran solas).
+- **Condición para pensar en dinero real**: `CRIPTO_LISTO_OPERACIONES` (50) posiciones automáticas cerradas con ganancia
+  neta positiva en papel. Solo se muestra («ya cumple…»); no enciende nada.
+- Voz, chat y Telegram: herramienta `cripto_escucha {estado | pausar | reanudar}`. Panel → Cripto: «Escucha y papel
+  automático» (estado, pausar o reanudar, lo último que miró). `GET/POST /owner/cripto/escucha`.
+- Presupuesto de GeckoTerminal (tope propio de 8 consultas por minuto): cada vuelta usa 1 consulta para la lista, 2 por
+  token revisado (máximo 2 tokens) y 2 por posición abierta. Si no alcanza, lo que falta queda para la vuelta siguiente.
+- `CRIPTO_ESCUCHA=0` apaga la escucha; `CRIPTO_PAPEL_AUTO=0` apaga el papel automático.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

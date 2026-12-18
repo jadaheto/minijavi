@@ -1244,6 +1244,98 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
   });
 
 
+  await check('Modo cripto, escucha y papel automático: filtra los tokens en tendencia, analiza uno por vuelta, avisa verde o amarillo, abre y cierra en papel solo, vigila las abiertas', async () => {
+    const { ToolsService } = await import('../tools/tools.service');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { OwnerController } = await import('../owner/owner.controller');
+    const { onNotice } = await import('../notices/bus');
+    const L = await import('../cripto/listen');
+    const rules = { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, pr = { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 };
+    // 1) Reglas puras.
+    const pool = (o: any) => ({ mint: 'x', name: 'x', pool: 'p', quote: 'q', liquidityUsd: 30000, ageHours: 10, ...o });
+    must(L.prefilter(pool({}), rules) === '' && /liquidez/.test(L.prefilter(pool({ liquidityUsd: 5000 }), rules)) && /menos de 6/.test(L.prefilter(pool({ ageHours: 2 }), rules)) && /más de 7/.test(L.prefilter(pool({ ageHours: 200 }), rules)) && /SOL/.test(L.prefilter(pool({ mint: 'So11111111111111111111111111111111111111112' }), rules)), 'primer filtro: liquidez, edad, SOL');
+    const snap = (o: any) => ({ mint: 'x', name: 'x', symbol: '', change: {}, at: '', mintAuthority: false, freezeAuthority: false, top10: 20, liquidityUsd: 30000, ...o });
+    must(L.tokenFilter(snap({}), rules) === '' && /emisión/.test(L.tokenFilter(snap({ mintAuthority: true }), rules)) && /no se sabe/.test(L.tokenFilter(snap({ freezeAuthority: undefined }), rules)) && /10 mayores/.test(L.tokenFilter(snap({ top10: 55 }), rules)) && /no se sabe/.test(L.tokenFilter(snap({ top10: undefined }), rules)) && /honeypot/.test(L.tokenFilter(snap({ honeypot: 'yes' }), rules)) && /no conoce/.test(L.tokenFilter(null, rules)), 'segundo filtro: autoridades cerradas, top 10, honeypot; sin dato no pasa');
+    const t0 = new Date(Date.now() - 3600_000).toISOString();
+    must(L.exitFor(1, 0.69, t0, pr) === 'perdida' && L.exitFor(1, 1.5, t0, pr) === 'ganancia' && L.exitFor(1, 1.1, t0, pr) === '' && L.exitFor(1, 1.1, new Date(Date.now() - 49 * 3600_000).toISOString(), pr) === 'tiempo' && L.exitFor(1, undefined, t0, pr) === '', 'cierre: −30 %, +50 %, 48 h');
+    const st = L.paperStats([{ status: 'cerrada', usd: 100, price_in: 1, price_out: 1.5, exit_reason: 'ganancia' }, { status: 'cerrada', usd: 100, price_in: 1, price_out: 0.7, exit_reason: 'perdida' }, { status: 'cerrada', usd: 100, price_in: 1, price_out: 0.7, exit_reason: 'perdida' }, { status: 'abierta', usd: 100, price_in: 1, price_out: null, exit_reason: '' }], 3);
+    must(st.closed === 3 && st.open === 1 && st.net === -10 && st.worstStreak === 2 && !st.ready && L.paperStats([{ status: 'cerrada', usd: 100, price_in: 1, price_out: 1.5, exit_reason: 'ganancia' }], 1).ready, `estadísticas y condición para dinero real: ${JSON.stringify(st)}`);
+    // 2) La escucha con GeckoTerminal y el comité simulados.
+    const GOOD = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', RUG = '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', YOUNG = 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', SOL = 'So11111111111111111111111111111111111111112';
+    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+    const item = (mint: string, h: number, liq = 50000, quote = SOL) => ({ attributes: { name: mint.slice(0, 4), address: `P${mint.slice(0, 6)}`, reserve_in_usd: String(liq), pool_created_at: ago(h) }, relationships: { base_token: { data: { id: `solana_${mint}` } }, quote_token: { data: { id: `solana_${quote}` } } } });
+    const state: any = { price: 1, liq: 50000, dev: '10', trending: 0 };
+    const fake = (async (url: string) => {
+      if (url.includes('trending_pools')) { state.trending++; return new Response(JSON.stringify({ data: [item(YOUNG, 2), item(SOL, 100, 900000, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'), item(RUG, 20), item(GOOD, 30)] })); }
+      const mint = /tokens\/([^/]+)/.exec(url)?.[1] ?? '';
+      if (url.includes('/info')) return new Response(JSON.stringify({ data: { attributes: { name: mint === GOOD ? 'Bueno' : 'Malo', symbol: 'B', mint_authority: 'no', freeze_authority: 'no', developer_holding_percentage: state.dev, holders: { distribution_percentage: { top_10: mint === RUG ? '97' : '20' } } } } }));
+      if (state.gone) return new Response('', { status: 404 });
+      return new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolB', base_token_price_usd: String(state.price), reserve_in_usd: String(state.liq), pool_created_at: ago(30) } }] }));
+    }) as any;
+    const usage = { add: () => {} } as any, db = noJev.db, biz = 'cripto-escucha';
+    const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [] } as any, {} as any, P.actions, P.approvals);
+    const vote = '{"semaforo":"verde","confianza":0.8,"motivos":["autoridades cerradas"]}';
+    const deepseek: any = { json: async () => ({ text: vote, tokens: 1 }) };
+    const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: vote }; } };
+    const sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoListen: true, criptoListenMin: 5, criptoListenPerDay: 2, criptoListenRules: rules, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota' };
+    const svc: any = new CriptoService(cfg, deepseek, capable, usage, tools, undefined, db, alerts);
+    svc.gecko = new Gecko(1000, fake); svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    svc.onModuleInit(); clearInterval(svc.timer); clearInterval(svc.listenTimer);
+    const notices: any[] = []; const off = onNotice((n) => { if (n.source === 'cripto') notices.push(n); });
+    try {
+      const r1 = await svc.listen();
+      must(r1.analyzed?.verdict.light === 'verde' && r1.analyzed.mint === GOOD && r1.checked === 2, `analiza solo el que pasa los dos filtros: ${r1.analyzed?.mint} ${r1.analyzed?.verdict.light} (${r1.checked} revisados)`);
+      const seen = await db.query<any>('SELECT mint, stage, reason FROM cripto_seen WHERE business = $1 ORDER BY id', [biz]);
+      must(seen.length === 2 && seen[0].mint === RUG && seen[0].stage === 'filtrado' && /10 mayores/.test(seen[0].reason) && seen[1].stage === 'analizado' && !seen.some((x: any) => x.mint === YOUNG), `el muy nuevo no se marca (se mira cuando cumpla 6 h): ${JSON.stringify(seen)}`);
+      const hist = await svc.history(5);
+      must(hist[0].source === 'escucha', 'la bitácora dice que salió de la escucha');
+      const open = await db.query<any>("SELECT * FROM cripto_paper WHERE business = $1", [biz]);
+      must(open.length === 1 && open[0].origin === 'auto' && open[0].status === 'abierta' && Number(open[0].usd) === 100 && Number(open[0].price_in) === 1 && Number(open[0].liq_in) === 50000, 'con verde se abre sola en papel, sin bandeja');
+      must(sent.length === 1 && /VERDE/.test(sent[0]) && /no una recomendación/.test(sent[0]) && /Abrí en PAPEL/.test(sent[0]) && notices.some((n) => n.title === 'Escucha: verde' && n.untrusted), 'aviso por Telegram y al centro de avisos');
+      const r2 = await svc.listen();
+      must(!r2.analyzed, 'lo ya mirado no se repite');
+      // 3) Vigilancia: la liquidez cae → un aviso, una sola vez; luego −35 % → se cierra sola.
+      state.liq = 20000; await svc.watchOpen(); await svc.watchOpen();
+      must(sent.filter((t) => /liquidez cayó/.test(t)).length === 1, 'la caída de liquidez se avisa una vez');
+      state.price = 0.65; await svc.watchOpen();
+      const closed = (await db.query<any>('SELECT status, exit_reason, price_out FROM cripto_paper WHERE business = $1', [biz]))[0];
+      must(closed.status === 'cerrada' && closed.exit_reason === 'perdida' && Number(closed.price_out) === 0.65 && sent.some((t) => /Cerré en papel/.test(t) && /perdió 35 USD/.test(t)), `se cierra sola por el límite de pérdida: ${JSON.stringify(closed)}`);
+      const stats = await svc.autoStats();
+      must(stats.closed === 1 && stats.net === -35 && !stats.ready, 'cuenta para la condición del dinero real');
+      // 4) Una posición de Javier no se cierra sola; el pool desaparecido cierra solo las automáticas.
+      await db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, price_in, at_in, origin) VALUES ($1, $2, $3, 'Mía', '', 50, 'abierta', 'voz', 1, $4, '')", [biz, ago(1), RUG, ago(1)]);
+      state.price = 0.2; await svc.watchOpen();
+      const mine = (await db.query<any>("SELECT status, alerts FROM cripto_paper WHERE business = $1 AND origin = ''", [biz]))[0];
+      must(mine.status === 'abierta' && /baja/.test(mine.alerts), 'la de Javier solo avisa');
+      // 5) Tope diario de análisis automáticos, pausa, herramienta y rutas.
+      await db.query('DELETE FROM cripto_seen WHERE business = $1', [biz]); state.price = 1; state.liq = 50000;
+      await svc.listen(); const r3 = await svc.listen();
+      must(!r3.analyzed && r3.checked === 0, 'tope de análisis automáticos del día (aparte de los de Javier)');
+      const est = await tools.run('cripto_escucha', '{"accion":"pausar"}', true, { origin: '' });
+      must(/pausa/.test(est.text) && (await svc.listenStatus()).paused, 'pausar por voz');
+      must(/NO se reanudó/.test((await tools.run('cripto_escucha', '{"accion":"reanudar"}', true, { origin: '', auto: true })).text), 'no se reanuda desde un aviso automático');
+      const before = state.trending; svc.autoDay = { key: '', n: 0 }; await svc.tick();
+      must(state.trending === before, 'en pausa no mira tokens nuevos');
+      must(/Papel automático: 1 abiertas, 1 cerradas/.test((await tools.run('cripto_escucha', '{"accion":"estado"}', true, { origin: '' })).text), 'estado por voz');
+      must(!(await tools.definitions(false)).map((d: any) => d.function.name).includes('cripto_escucha'), 'solo dueño');
+      const ctl: any = new (OwnerController as any)({ verify: (c?: string) => (c === 'minijavi_owner=bueno' ? { id: 'd1' } : null) }, ...Array(19).fill(undefined), undefined, undefined, undefined, svc);
+      let denied = false; try { await ctl.criptoListen({ headers: {} }); } catch (e: any) { denied = e?.getStatus?.() === 401; }
+      must(denied && (await ctl.criptoListen({ headers: { cookie: 'minijavi_owner=bueno' } })).paper.closed === 1, 'rutas del panel solo con la cookie');
+      await ctl.criptoListenSet({ headers: { cookie: 'minijavi_owner=bueno' } }, { accion: 'reanudar' });
+      must(!(await svc.listenStatus()).paused, 'reanudar desde el panel');
+      const m = await svc.morning(ago(24));
+      must(m && m.found >= 1 && m.closed === 1, 'entra al resumen de la mañana');
+      return 'filtros (liquidez, edad, autoridades, top 10); uno por vuelta; verde → aviso y papel automático; vigilancia con aviso único; cierre por pérdida; las de Javier no se cierran solas; tope diario; pausa; solo dueño';
+    } finally {
+      off();
+      for (const t of ['cripto_seen', 'cripto_paper', 'cripto_analyses']) await db.query(`DELETE FROM ${t} WHERE business = $1`, [biz]);
+      await db.query("DELETE FROM meta WHERE key = 'cripto_escucha_pausa'");
+    }
+  });
+
   await check('Taller: las conversaciones de Claude Code se guardan en el volumen (no se pierden al redesplegar) y por nombre de proyecto', async () => {
     const { WorkshopService } = await import('../workshop/workshop.service');
     const keep = { u: process.env.TALLER_USER, d: process.env.TALLER_CLAUDE_DIR };

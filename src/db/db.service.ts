@@ -127,6 +127,9 @@ const SCHEMA = [
   // panel (bandeja) y al aprobar se anota el precio público de ese momento.
   `CREATE TABLE IF NOT EXISTS cripto_paper (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, mint TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL DEFAULT '',
      usd {{REAL}} NOT NULL, status TEXT NOT NULL, via TEXT NOT NULL DEFAULT '', analysis_id INTEGER, price_in {{REAL}}, at_in TEXT NOT NULL DEFAULT '', price_out {{REAL}}, at_out TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '')`,
+  // Escucha (X1): tokens ya mirados, para no volver a filtrarlos ni analizarlos en 7 días. Fuera del respaldo.
+  `CREATE TABLE IF NOT EXISTS cripto_seen (id {{ID}}, business TEXT NOT NULL, mint TEXT NOT NULL, at TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', analysis_id INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS cripto_seen_mint ON cripto_seen (business, mint)`,
   `CREATE TABLE IF NOT EXISTS eval_runs (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, uploaded_at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS job_gates (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, gate TEXT NOT NULL, kind TEXT NOT NULL,
      ok INTEGER NOT NULL, exit_code INTEGER, seconds INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '')`,
@@ -234,6 +237,14 @@ export class DbService implements OnModuleDestroy {
     // Taller, etapa C: a que paso de la tuberia pertenece cada tanda.
     if (pg) await this.raw(`ALTER TABLE job_passes ADD COLUMN IF NOT EXISTS stage TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['job_passes'])).some((x) => x.name === 'stage')) await this.raw(`ALTER TABLE job_passes ADD COLUMN stage TEXT NOT NULL DEFAULT ''`);
+    // Modo cripto, X1/X2: de dónde salió cada análisis (escucha) y las posiciones automáticas con su motivo de cierre y vigilancia.
+    if (pg) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''`);
+    else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_analyses'])).some((x) => x.name === 'source')) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
+    for (const [col, type] of [['origin', `TEXT NOT NULL DEFAULT ''`], ['exit_reason', `TEXT NOT NULL DEFAULT ''`], ['liq_in', '{{REAL}}'], ['dev_in', '{{REAL}}'], ['alerts', `TEXT NOT NULL DEFAULT ''`]]) {
+      const t = type.replace('{{REAL}}', pg ? 'DOUBLE PRECISION' : 'REAL');
+      if (pg) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN IF NOT EXISTS ${col} ${t}`);
+      else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_paper'])).some((x) => x.name === col)) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN ${col} ${t}`);
+    }
     // Ideas ligadas a un proyecto del taller: la «estructura» que se ordena mientras el taller programa.
     if (pg) await this.raw(`ALTER TABLE ideas ADD COLUMN IF NOT EXISTS applied_at TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['ideas'])).some((x) => x.name === 'applied_at')) await this.raw(`ALTER TABLE ideas ADD COLUMN applied_at TEXT NOT NULL DEFAULT ''`);

@@ -279,6 +279,9 @@ También puedes pedir posiciones **en papel** («anota en papel 100 dólares en 
 tengo?», «cierra la posición 1») y el ranking del comité. Abrir o cerrar en papel queda en la bandeja del panel → Cripto
 hasta que lo apruebes ahí; no hay dinero real. Detalle en `docs/cripto.md`. Por voz no sirve: una
 dirección así no se puede dictar; se escribe en el chat de la página o aquí.
+La **escucha** mira sola cada pocos minutos los tokens nuevos de Solana y te avisa aquí los que salen verde o amarillo
+(de noche no escribe: quedan para el resumen de la mañana). Con verde abre sola una posición **en papel** y la cierra sola
+por reglas. Pregunta «¿cómo va la escucha cripto?» o pide «pausa la escucha cripto» / «reanúdala».
 
 ## 3. Lo que no se hace por Telegram
 

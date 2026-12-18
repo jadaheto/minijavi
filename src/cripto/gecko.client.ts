@@ -42,6 +42,12 @@ export class Gecko {
     return j;
   }
 
+  /** Consultas que quedan en este minuto (la escucha no empieza una vuelta si no le alcanza). */
+  room(): number { this.calls = this.calls.filter((t) => Date.now() - t < 60_000); return Math.max(0, this.perMinute - this.calls.length); }
+
+  /** Pools en tendencia de Solana (`/networks/solana/trending_pools`, leído en su especificación el 2026-12-18): JSON tal cual. */
+  trending(duration: '5m' | '1h' | '6h' | '24h'): Promise<any> { return this.get(`/networks/solana/trending_pools?duration=${duration}&page=1`, 4 * 60_000); }
+
   /** Ficha del token: datos del token + su pool con más liquidez. null si GeckoTerminal no lo conoce. */
   async snapshot(mint: string): Promise<TokenSnapshot | null> {
     const [info, pools] = await Promise.all([this.get(`/networks/solana/tokens/${mint}/info`), this.get(`/networks/solana/tokens/${mint}/pools?page=1&sort=h24_volume_usd_liquidity_desc`)]);

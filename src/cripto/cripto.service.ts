@@ -17,10 +17,13 @@ import { hookArgs } from '../workshop/hooks';
 import { MODELS } from '../workshop/workshop.service';
 import { assertNoKeys } from './guard';
 import { DeskGateway, GatewayResult } from './gateway.client';
-import { Candle, Gecko } from './gecko.client';
+import { Candle, Gecko, TokenSnapshot } from './gecko.client';
 import { CriptoPanel, buildPanel } from './panel';
 import { OutcomeRow, outcome, paperPnl, ranking } from './paper';
 import { cleanMint } from './solana';
+import { AlertsService } from '../ops/alerts.service';
+import { NoticeInput, emitNotice } from '../notices/bus';
+import { EXIT_TEXT, ExitReason, PaperStats, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
 export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number; candles: Partial<Record<'1h' | '24h' | '7d', Candle[]>> }
@@ -40,9 +43,11 @@ export class CriptoService implements OnModuleInit {
   /** Quién mira cada análisis en curso (la pantalla de la conversación que lo pidió): recibe el panel en cada paso. */
   private watchers = new Map<string, Set<(p: CriptoPanel) => void>>();
   private day = { key: '', n: 0 };
+  private autoDay = { key: '', n: 0 };
+  private listenTimer?: NodeJS.Timeout;
   constructor(private readonly cfg: ConfigService, @Optional() private readonly deepseek?: DeepSeekService, @Optional() private readonly capable?: CapableModelService,
     @Optional() private readonly usage?: UsageService, @Optional() private readonly tools?: ToolsService,
-    @Optional() private readonly decisions?: DecisionsService, @Optional() private readonly db?: DbService) {
+    @Optional() private readonly decisions?: DecisionsService, @Optional() private readonly db?: DbService, @Optional() private readonly alerts?: AlertsService) {
     assertNoKeys(cfg.cripto);
     this.gateway = new DeskGateway(cfg.deskGatewayUrl, cfg.deskGatewayTokens);
     this.gecko = new Gecko(cfg.geckoMinute);
@@ -54,6 +59,11 @@ export class CriptoService implements OnModuleInit {
   onModuleInit() {
     if (!this.enabled) return;
     if (this.db) { this.timer = setInterval(() => void this.checkOutcomes().catch((e) => this.log.warn(`revisión 24 h / 7 días: ${(e as Error).message}`)), 30 * 60_000); this.timer.unref?.(); }
+    if (this.db) {
+      const t = setTimeout(() => void this.tick(), 60_000); t.unref?.();
+      this.listenTimer = setInterval(() => void this.tick(), this.cfg.criptoListenMin * 60_000); this.listenTimer.unref?.();
+      this.log.log(`escucha ${this.cfg.criptoListen ? `encendida (cada ${this.cfg.criptoListenMin} min, ${this.cfg.criptoListenPerDay} análisis al día)` : 'apagada'}; papel automático ${this.cfg.criptoPaperAuto ? 'encendido' : 'apagado'}`);
+    }
     if (!this.tools) return;
     this.tools.addOwnerTool('cripto_papel', {
       description:
@@ -77,6 +87,20 @@ export class CriptoService implements OnModuleInit {
         const list = await this.paperList();
         if (!list.length) return 'No hay posiciones en papel.';
         return { text: asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} %) en papel` : ''}`).join('\n')), untrusted: true };
+      },
+    });
+    this.tools.addOwnerTool('cripto_escucha', {
+      description:
+        'Modo cripto: la ESCUCHA (cada pocos minutos mira los tokens nuevos de Solana en tendencia, los filtra y manda al comité los que pasan) y el PAPEL AUTOMÁTICO (con verde abre sola una posición en papel de prueba y la cierra sola por reglas). ' +
+        'estado: qué hizo hoy, qué encontró y cómo va el papel automático (ganancia neta en papel, aciertos, si ya cumple la condición para pensar en dinero real). pausar / reanudar: apaga o prende la escucha. ' +
+        'Nada de esto mueve dinero: no hay billetera ni se firma nada. Nunca aconsejes comprar ni vender.',
+      parameters: { type: 'object', properties: { accion: { type: 'string', enum: ['estado', 'pausar', 'reanudar'] } }, required: ['accion'] },
+      run: async (args, ctx) => {
+        const a = String(args.accion ?? 'estado');
+        if (a === 'reanudar' && (ctx.auto || ctx.tainted)) return 'NO se reanudó: eso solo se pide con palabras de Javier.';
+        if (a === 'pausar' || a === 'reanudar') { await this.setPaused(a === 'pausar'); return a === 'pausar' ? 'Escucha cripto en pausa: no se miran tokens nuevos ni se abren posiciones en papel nuevas. Las abiertas se siguen vigilando y cerrando por sus reglas.' : 'Escucha cripto reanudada.'; }
+        const st = await this.listenStatus();
+        return { text: asData('Escucha cripto', this.listenText(st)), untrusted: true };
       },
     });
     this.tools.addOwnerTool('analizar_token', {
@@ -170,12 +194,12 @@ export class CriptoService implements OnModuleInit {
   }
 
   /** Bitácora: una fila por análisis. Nunca detiene el análisis si la base falla. */
-  private async save(a: Analysis): Promise<number | undefined> {
+  private async save(a: Analysis, source = ''): Promise<number | undefined> {
     if (!this.db) return undefined;
     const g = a.evidence.gecko, v = a.verdict;
     try {
-      const rows = await this.db.query<{ id: number }>('INSERT INTO cripto_analyses (business, at, mint, name, symbol, light, decided_by, reason, jev_light, jev_conf, review, price_usd, liquidity_usd, mcap_usd, seconds, ballots, evidence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id',
-        [this.cfg.businessId, a.at, a.mint, g?.name ?? '', g?.symbol ?? '', v.light, v.by, v.reason.slice(0, 300), v.jev?.light ?? '', v.jev?.confidence ?? null, v.review ? 1 : 0, g?.priceUsd ?? null, g?.liquidityUsd ?? null, g?.marketCapUsd ?? null, a.seconds, JSON.stringify(a.ballots), a.evidence.text.slice(0, 9000)]);
+      const rows = await this.db.query<{ id: number }>('INSERT INTO cripto_analyses (business, at, mint, name, symbol, light, decided_by, reason, jev_light, jev_conf, review, price_usd, liquidity_usd, mcap_usd, seconds, ballots, evidence, source) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING id',
+        [this.cfg.businessId, a.at, a.mint, g?.name ?? '', g?.symbol ?? '', v.light, v.by, v.reason.slice(0, 300), v.jev?.light ?? '', v.jev?.confidence ?? null, v.review ? 1 : 0, g?.priceUsd ?? null, g?.liquidityUsd ?? null, g?.marketCapUsd ?? null, a.seconds, JSON.stringify(a.ballots), a.evidence.text.slice(0, 9000), source]);
       return rows[0]?.id;
     } catch (err) { this.log.error(`No se pudo guardar el análisis: ${(err as Error).message}`); return undefined; }
   }
@@ -183,7 +207,7 @@ export class CriptoService implements OnModuleInit {
   /** Para el panel: los últimos análisis (los que esperan revisión primero si se pide). */
   history(limit = 50, onlyReview = false) {
     if (!this.db) return Promise.resolve([]);
-    return this.db.query(`SELECT id, at, mint, name, symbol, light, decided_by, reason, jev_light, jev_conf, review, reviewed_at, review_note, price_usd, liquidity_usd, mcap_usd, seconds, ballots, price_24h, liquidity_24h, at_24h, price_7d, liquidity_7d, at_7d FROM cripto_analyses WHERE business = $1${onlyReview ? ' AND review = 1 AND reviewed_at = \'\'' : ''} ORDER BY id DESC LIMIT $2`, [this.cfg.businessId, Math.min(500, Math.max(1, limit))]);
+    return this.db.query(`SELECT id, at, mint, name, symbol, source, light, decided_by, reason, jev_light, jev_conf, review, reviewed_at, review_note, price_usd, liquidity_usd, mcap_usd, seconds, ballots, price_24h, liquidity_24h, at_24h, price_7d, liquidity_7d, at_7d FROM cripto_analyses WHERE business = $1${onlyReview ? ' AND review = 1 AND reviewed_at = \'\'' : ''} ORDER BY id DESC LIMIT $2`, [this.cfg.businessId, Math.min(500, Math.max(1, limit))]);
   }
   /** Javier marca como revisado un análisis sin mayoría (no cambia el semáforo: queda su nota). */
   async markReviewed(id: number, note: string) {
@@ -273,12 +297,180 @@ export class CriptoService implements OnModuleInit {
   /** Posiciones con su ganancia o pérdida en papel (precio actual para las abiertas; si GeckoTerminal no responde, sin cifra). */
   async paperList() {
     if (!this.db) return [];
-    const rows = await this.db.query<{ id: number; at: string; mint: string; name: string; symbol: string; usd: number; status: string; via: string; price_in: number | null; at_in: string; price_out: number | null; at_out: string }>(
-      'SELECT id, at, mint, name, symbol, usd, status, via, price_in, at_in, price_out, at_out FROM cripto_paper WHERE business = $1 ORDER BY id DESC LIMIT 200', [this.cfg.businessId]);
+    const rows = await this.db.query<{ id: number; at: string; mint: string; name: string; symbol: string; usd: number; status: string; via: string; price_in: number | null; at_in: string; price_out: number | null; at_out: string; origin: string; exit_reason: string; alerts: string }>(
+      'SELECT id, at, mint, name, symbol, usd, status, via, price_in, at_in, price_out, at_out, origin, exit_reason, alerts FROM cripto_paper WHERE business = $1 ORDER BY id DESC LIMIT 200', [this.cfg.businessId]);
     const now = new Map<string, number | null>();
     for (const m of new Set(rows.filter((r) => r.status === 'abierta' || r.status === 'cierre_pendiente').map((r) => r.mint))) { try { now.set(m, (await this.gecko.snapshot(m))?.priceUsd ?? null); } catch { now.set(m, null); } }
     return rows.map((r) => ({ ...r, name: r.name || `${r.mint.slice(0, 6)}…`, priceNow: now.get(r.mint) ?? null,
       pnl: r.status === 'cerrada' ? paperPnl(Number(r.usd), r.price_in, r.price_out) : r.status === 'abierta' || r.status === 'cierre_pendiente' ? paperPnl(Number(r.usd), r.price_in, now.get(r.mint) ?? null) : null }));
+  }
+
+  // ---- X1 escucha y X2 papel automático (aprobados el 2026-12-18) ----
+  private ticking = false; private round = 0;
+  private misses = new Map<number, number>();
+  private today = { key: '', rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} as Record<string, number> };
+  private lastRound = ''; private lastError = '';
+
+  private quiet(at = new Date()): boolean {
+    const [from, to] = this.cfg.noticesQuiet; if (from === to) return false;
+    const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: this.cfg.timezone, hour: '2-digit', hourCycle: 'h23' }).format(at));
+    return from < to ? h >= from && h < to : h >= from || h < to;
+  }
+  /** Aviso: al centro de avisos (placa, resumen) siempre; a Telegram solo fuera del horario silencioso. */
+  private tell(text: string, n: NoticeInput) { emitNotice(n); if (this.alerts && !this.quiet()) void this.alerts.send(text); }
+  private async paused(): Promise<boolean> { if (!this.db) return true; try { return (await this.db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', ['cripto_escucha_pausa']))[0]?.value === '1'; } catch { return false; } }
+  async setPaused(on: boolean) { if (!this.db) return; await this.db.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', ['cripto_escucha_pausa', on ? '1' : '0']); }
+  private count(k: 'rounds' | 'pools' | 'passed' | 'filtered' | 'analyzed' | 'opened' | 'closed', n = 1) {
+    const key = new Date().toISOString().slice(0, 10);
+    if (this.today.key !== key) this.today = { key, rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} };
+    this.today[k] += n;
+  }
+
+  /** Una vuelta: primero las posiciones abiertas (cierres y vigilancia), luego, si hay escucha, los tokens nuevos. Nunca dos a la vez. */
+  async tick(now = Date.now()): Promise<void> {
+    if (!this.enabled || !this.db || this.ticking) return;
+    this.ticking = true;
+    try {
+      await this.watchOpen(now);
+      if (this.cfg.criptoListen && !(await this.paused())) await this.listen(now);
+      this.lastError = '';
+    } catch (e) { this.lastError = (e as Error).message.slice(0, 200); this.log.warn(`escucha: ${this.lastError}`); }
+    finally { this.ticking = false; this.lastRound = new Date(now).toISOString(); }
+  }
+
+  /** X1: tendencias de Solana → filtro sin gastar → ficha del token → comité (uno por vuelta, tope diario aparte). */
+  async listen(now = Date.now()): Promise<{ analyzed?: Analysis; checked: number }> {
+    if (!this.db) return { checked: 0 };
+    if (this.cfg.criptoListenPerDay <= 0 || (this.autoDay.key === new Date(now).toISOString().slice(0, 10) && this.autoDay.n >= this.cfg.criptoListenPerDay)) return { checked: 0 };
+    if (this.gecko.room() < 4) return { checked: 0 };
+    this.count('rounds');
+    const pools = readPools(await this.gecko.trending(this.round++ % 2 ? '6h' : '1h'), now);
+    this.count('pools', pools.length);
+    const seen = new Set((await this.db.query<{ mint: string }>("SELECT mint FROM cripto_seen WHERE business = $1 AND ((stage = 'analizado' AND at >= $2) OR at >= $3)",
+      [this.cfg.businessId, new Date(now - 7 * 86_400_000).toISOString(), new Date(now - 86_400_000).toISOString()])).map((r) => r.mint));
+    const fresh = pools.filter((p) => !seen.has(p.mint) && !prefilter(p, this.cfg.criptoListenRules));
+    let checked = 0;
+    for (const p of fresh) {
+      if (checked >= 2 || this.gecko.room() < 2) break;
+      checked++;
+      const snap = await this.gecko.snapshot(p.mint);
+      const why = tokenFilter(snap, this.cfg.criptoListenRules);
+      if (why) { this.count('filtered'); await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason) VALUES ($1, $2, $3, $4, 'filtrado', $5)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), snap?.name ?? p.name, why]); continue; }
+      this.count('passed');
+      const a = await this.analyze(p.mint, undefined, { auto: true });
+      this.count('analyzed'); this.today.lights[a.verdict.light] = (this.today.lights[a.verdict.light] ?? 0) + 1;
+      await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason, analysis_id) VALUES ($1, $2, $3, $4, 'analizado', $5, $6)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), a.evidence.gecko?.name ?? p.name, a.verdict.light, a.row ?? null]);
+      await this.afterListen(a);
+      return { analyzed: a, checked };
+    }
+    return { checked };
+  }
+
+  /** Verde o amarillo: se avisa. Verde, con papel automático: se abre una posición en papel. Rojo: solo queda en la bitácora. */
+  private async afterListen(a: Analysis) {
+    const g = a.evidence.gecko, name = g?.name || `${a.mint.slice(0, 6)}…`, light = a.verdict.light;
+    if (light !== 'verde' && light !== 'amarillo') return;
+    let opened = '';
+    if (light === 'verde' && this.cfg.criptoPaperAuto) opened = await this.openAuto(a);
+    const link = g?.pool ? ` https://www.geckoterminal.com/solana/pools/${g.pool}` : '';
+    this.tell(`🔎 Escucha cripto: ${name} salió ${light.toUpperCase()} en riesgo de rug (${BY_TEXT[a.verdict.by]}). Es una señal de riesgo, no una recomendación.${opened ? ` ${opened}` : ''}
+${a.mint}${link}`,
+      { source: 'cripto', title: `Escucha: ${light}`, body: name, word: light === 'verde' ? 'Verde' : 'Ámbar', tone: light === 'verde' ? 'ok' : 'warn', untrusted: true, ref: { kind: 'cripto', id: a.row ?? a.id } });
+  }
+
+  /** X2: posición en papel abierta sola (tamaño fijo, tope de abiertas). Devuelve qué pasó, para el aviso. */
+  async openAuto(a: Analysis): Promise<string> {
+    if (!this.db) return '';
+    const g = a.evidence.gecko, r = this.cfg.criptoPaperRules;
+    if (!g?.priceUsd) return 'No se abrió en papel: no hay precio.';
+    const open = await this.db.query<{ mint: string }>("SELECT mint FROM cripto_paper WHERE business = $1 AND status = 'abierta' AND origin = 'auto'", [this.cfg.businessId]);
+    if (open.some((x) => x.mint === a.mint)) return 'Ya tenía una posición en papel abierta.';
+    if (open.length >= r.maxOpen) return `No se abrió en papel: ya hay ${r.maxOpen} abiertas.`;
+    const now = new Date().toISOString();
+    await this.db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12)",
+      [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), r.usd, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null]);
+    this.count('opened'); this.usage?.add('cripto_papel_auto');
+    return `Abrí en PAPEL ${r.usd} USD a ${g.priceUsd} (se cierra sola con −${r.stopPct} %, +${r.takePct} % o a las ${r.hours} h).`;
+  }
+
+  /** Posiciones abiertas: las automáticas se cierran solas por reglas; en todas se avisa una vez si cae la liquidez o vende el creador. */
+  async watchOpen(now = Date.now()): Promise<number> {
+    if (!this.db) return 0;
+    const rows = await this.db.query<{ id: number; mint: string; name: string; usd: number; status: string; origin: string; price_in: number | null; at_in: string; liq_in: number | null; dev_in: number | null; alerts: string }>(
+      "SELECT id, mint, name, usd, status, origin, price_in, at_in, liq_in, dev_in, alerts FROM cripto_paper WHERE business = $1 AND status IN ('abierta', 'cierre_pendiente') ORDER BY id LIMIT 20", [this.cfg.businessId]);
+    let done = 0;
+    for (const p of rows) {
+      if (this.gecko.room() < 2) break;
+      const auto = p.origin === 'auto' && p.status === 'abierta';
+      let snap: TokenSnapshot | null; try { snap = await this.gecko.snapshot(p.mint); } catch { break; }
+      done++;
+      if (!snap || snap.priceUsd === undefined) {
+        const n = (this.misses.get(p.id) ?? 0) + 1; this.misses.set(p.id, n);
+        if (auto && n >= 2 && p.price_in) await this.closeAuto(p, 0, 'desaparecio');
+        continue;
+      }
+      this.misses.delete(p.id);
+      if (auto && p.price_in) { const why = exitFor(Number(p.price_in), snap.priceUsd, p.at_in, this.cfg.criptoPaperRules, now); if (why) { await this.closeAuto(p, snap.priceUsd, why); continue; } }
+      const had = new Set(String(p.alerts || '').split(',').filter(Boolean));
+      const fresh = watchAlerts({ liq_in: p.liq_in, dev_in: p.dev_in, price_in: p.price_in, auto }, snap).filter((x) => !had.has(x.key));
+      if (!fresh.length) continue;
+      await this.db.query('UPDATE cripto_paper SET alerts = $1 WHERE id = $2', [[...had, ...fresh.map((x) => x.key)].join(','), p.id]);
+      const name = p.name || `${p.mint.slice(0, 6)}…`;
+      this.tell(`👀 Posición en papel #${p.id} (${name}): ${fresh.map((x) => x.text).join('; ')}.${auto ? '' : ' Es tuya: no se cierra sola.'}`,
+        { source: 'cripto', title: `Papel #${p.id}: ojo`, body: `${name}: ${fresh[0].text}`, word: 'Ojo', tone: 'warn', untrusted: true, ref: { kind: 'cripto_papel', id: p.id } });
+    }
+    return done;
+  }
+
+  private async closeAuto(p: { id: number; mint: string; name: string; usd: number; price_in: number | null }, price: number, why: Exclude<ExitReason, ''>) {
+    if (!this.db) return;
+    const now = new Date().toISOString();
+    const r = await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3, exit_reason = $4 WHERE id = $5 AND status = 'abierta' AND origin = 'auto' RETURNING id", [price, now, now, why, p.id]);
+    if (!r.length) return;
+    this.misses.delete(p.id); this.count('closed');
+    const pnl = paperPnl(Number(p.usd), p.price_in, price), name = p.name || `${p.mint.slice(0, 6)}…`;
+    const res = pnl ? `${pnl.pnl >= 0 ? 'ganó' : 'perdió'} ${Math.abs(pnl.pnl)} USD (${pnl.pct} %) en papel` : 'sin cifra';
+    this.tell(`📄 Cerré en papel la posición #${p.id} (${name}): ${EXIT_TEXT[why]}; ${res}.`,
+      { source: 'cripto', title: `Papel #${p.id} cerrada`, body: `${name}: ${res}`, word: pnl && pnl.pnl >= 0 ? 'Gana' : 'Pierde', tone: pnl && pnl.pnl >= 0 ? 'ok' : 'bad', untrusted: true, ref: { kind: 'cripto_papel', id: p.id } });
+  }
+
+  /** Cómo va el papel automático (desde la primera) y si ya cumple la condición aprobada para pensar en dinero real. */
+  async autoStats(): Promise<PaperStats> {
+    if (!this.db) return paperStats([], this.cfg.criptoReadyTrades);
+    const rows = await this.db.query<{ status: string; usd: number; price_in: number | null; price_out: number | null; exit_reason: string }>(
+      "SELECT status, usd, price_in, price_out, exit_reason FROM cripto_paper WHERE business = $1 AND origin = 'auto' ORDER BY id LIMIT 5000", [this.cfg.businessId]);
+    return paperStats(rows, this.cfg.criptoReadyTrades);
+  }
+
+  async listenStatus() {
+    const recent = this.db ? await this.db.query<{ at: string; mint: string; name: string; stage: string; reason: string; analysis_id: number | null }>(
+      'SELECT at, mint, name, stage, reason, analysis_id FROM cripto_seen WHERE business = $1 ORDER BY at DESC, id DESC LIMIT 15', [this.cfg.businessId]) : [];
+    const key = new Date().toISOString().slice(0, 10);
+    return { on: this.cfg.criptoListen, paused: await this.paused(), paperAuto: this.cfg.criptoPaperAuto, everyMin: this.cfg.criptoListenMin, perDay: this.cfg.criptoListenPerDay,
+      rules: this.cfg.criptoListenRules, paperRules: this.cfg.criptoPaperRules, today: this.today.key === key ? this.today : { ...this.today, key, rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} },
+      lastRound: this.lastRound, lastError: this.lastError, recent, paper: await this.autoStats() };
+  }
+
+  /** Para el resumen de la mañana: lo que encontró la escucha y lo que pasó en el papel automático desde `since`. */
+  async morning(since: string): Promise<{ found: number; names: string[]; opened: number; closed: number; net: number } | undefined> {
+    if (!this.enabled || !this.db) return undefined;
+    const found = await this.db.query<{ name: string; reason: string }>("SELECT name, reason FROM cripto_seen WHERE business = $1 AND stage = 'analizado' AND reason IN ('verde', 'amarillo') AND at >= $2 ORDER BY id DESC LIMIT 20", [this.cfg.businessId, since]);
+    const paper = await this.db.query<{ at_in: string; at_out: string; status: string; usd: number; price_in: number | null; price_out: number | null }>("SELECT at_in, at_out, status, usd, price_in, price_out FROM cripto_paper WHERE business = $1 AND origin = 'auto' AND (at_in >= $2 OR at_out >= $3)", [this.cfg.businessId, since, since]);
+    const closed = paper.filter((x) => x.status === 'cerrada' && x.at_out >= since);
+    const net = Math.round(closed.reduce((t, x) => t + (paperPnl(Number(x.usd), x.price_in, x.price_out)?.pnl ?? 0), 0) * 100) / 100;
+    const out = { found: found.length, names: found.slice(0, 3).map((f) => `${f.name} (${f.reason})`), opened: paper.filter((x) => x.at_in >= since).length, closed: closed.length, net };
+    return out.found || out.opened || out.closed ? out : undefined;
+  }
+
+  listenText(st: Awaited<ReturnType<CriptoService['listenStatus']>>): string {
+    const t = st.today, p = st.paper;
+    const state = !st.on ? 'La escucha está apagada (CRIPTO_ESCUCHA=0).' : st.paused ? 'La escucha está EN PAUSA.' : `La escucha está encendida: mira cada ${st.everyMin} min, hasta ${st.perDay} análisis al día.`;
+    const lights = Object.entries(t.lights).map(([k, v]) => `${v} ${k}`).join(', ');
+    const today = `Hoy: ${t.rounds} vueltas, ${t.filtered} descartados por el filtro, ${t.analyzed} analizados${lights ? ` (${lights})` : ''}, ${t.opened} abiertas y ${t.closed} cerradas en papel.`;
+    const paper = p.closed || p.open
+      ? `Papel automático: ${p.open} abiertas, ${p.closed} cerradas, ganancia neta en papel ${p.net} USD, ${p.winRate ?? 0} % con ganancia, peor racha ${p.worstStreak} pérdidas seguidas. ${p.ready ? `Ya cumple la condición acordada (${p.need} cerradas con ganancia neta positiva): se puede conversar la etapa de dinero real, que necesita su propio plan.` : `Condición para pensar en dinero real: ${p.need} cerradas con ganancia neta positiva (van ${p.closed}).`}`
+      : 'Papel automático: todavía ninguna posición.';
+    return `${state} ${today} ${paper}`;
   }
 
   /** Junta la evidencia (GeckoTerminal + lecturas del gateway). Nunca lanza: lo que falla queda como "sin dato". */
@@ -291,7 +483,7 @@ export class CriptoService implements OnModuleInit {
   }
 
   /** Corre el comité. Un mismo token pedido dos veces a la vez comparte el análisis. */
-  analyze(mint: string, onStep?: (p: CriptoPanel) => void): Promise<Analysis> {
+  analyze(mint: string, onStep?: (p: CriptoPanel) => void, opts: { auto?: boolean } = {}): Promise<Analysis> {
     const clean = cleanMint(mint);
     if (!this.enabled) return Promise.reject(new Error('el modo cripto está apagado'));
     if (!clean) return Promise.reject(new Error('no es un mint válido'));
@@ -299,10 +491,12 @@ export class CriptoService implements OnModuleInit {
     const busy = this.running.get(clean); if (busy) return busy;
     const today = new Date().toISOString().slice(0, 10);
     if (this.day.key !== today) this.day = { key: today, n: 0 };
-    if (this.cfg.criptoPerDay && this.day.n >= this.cfg.criptoPerDay) return Promise.reject(new Error(`ya se hicieron los ${this.cfg.criptoPerDay} análisis de hoy (CRIPTO_ANALISIS_DIA)`));
+    if (this.autoDay.key !== today) this.autoDay = { key: today, n: 0 };
+    if (opts.auto) { if (this.autoDay.n >= this.cfg.criptoListenPerDay) return Promise.reject(new Error(`ya se hicieron los ${this.cfg.criptoListenPerDay} análisis automáticos de hoy (CRIPTO_ESCUCHA_DIA)`)); }
+    else if (this.cfg.criptoPerDay && this.day.n >= this.cfg.criptoPerDay) return Promise.reject(new Error(`ya se hicieron los ${this.cfg.criptoPerDay} análisis de hoy (CRIPTO_ANALISIS_DIA)`));
     const voters = this.voters();
     if (!voters.length) return Promise.reject(new Error('no hay ningún modelo del comité configurado'));
-    this.day.n++;
+    if (opts.auto) this.autoDay.n++; else this.day.n++;
     const job = (async () => {
       const t0 = Date.now(), members = voters.map((v) => ({ voter: v.id, label: v.label })), done: Ballot[] = [];
       const step = (p: CriptoPanel) => { for (const fn of this.watchers.get(clean) ?? []) { try { fn(p); } catch { /* una pantalla que se cerró */ } } };
@@ -313,10 +507,10 @@ export class CriptoService implements OnModuleInit {
       const ballots = await Promise.all(voters.map(async (v) => { const b = await v.ask(e, left); done.push(b); step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members, ballots: done })); return b; }));
       this.usage?.add('cripto_analisis'); this.usage?.add('cripto_votos', ballots.filter((b) => b.vote).length); this.usage?.add('cripto_abstenciones', ballots.filter((b) => !b.vote).length);
       const verdict = decideLight(ballots, floorHit(ballots) ? undefined : await this.askJev(e, ballots));
-      const candles = await this.candles(e);
+      const candles = opts.auto ? {} : await this.candles(e); // la escucha no tiene pantalla: ahorra tres consultas
       const a: Analysis = { id: randomBytes(6).toString('hex'), mint: clean, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), evidence: e, ballots, verdict, text: '', candles };
       a.text = `${ballotsText(e, ballots)}\nDECISIÓN: ${verdict.light.toUpperCase()} (${BY_TEXT[verdict.by]}; ${verdict.reason}).${verdict.review ? ' Queda marcado para que Javier lo revise en el panel.' : ''}`;
-      a.row = await this.save(a);
+      a.row = await this.save(a, opts.auto ? 'escucha' : '');
       this.recent = [a, ...this.recent].slice(0, 30);
       this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} → ${verdict.light} (${verdict.by}) en ${a.seconds} s`);
       return a;
