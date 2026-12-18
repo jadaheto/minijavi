@@ -1325,6 +1325,9 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       } finally { stop(); }
       const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8');
       must(/onPaperPanel\(\(p\) => \{ for \(const \[s, client\] of this\.owners\) if \(s\.ready && !s\.gadget && !s\.callerPhone\)/.test(gws), 'la sesión lo muestra solo al dueño con pantalla');
+      const { paperNote } = await import('../session/session.gateway');
+      const note = paperNote({ event: 'Cerraste la #6 en papel a 0.00000194 USD.', summary: { open: 1, closed: 4, net: 23 }, open: [{ id: 1, name: 'pixel', pnl: { pct: 2.3 } }] });
+      must(/s\.notes\.push\(\{ text: paperNote\(p\) \}\); this\.pumpNotes\(client, s\)/.test(gws) && /Cerraste la #6/.test(note) && /EN PAPEL/.test(note) && /<<<DATOS/.test(note) && /#1 pixel \+2\.3 %/.test(note), 'y además lo cuenta en voz cuando nadie habla (los nombres van como dato)');
       // 4) Una posición de Javier no se cierra sola; el pool desaparecido cierra solo las automáticas.
       await db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, price_in, at_in, origin) VALUES ($1, $2, $3, 'Mía', '', 50, 'abierta', 'voz', 1, $4, '')", [biz, ago(1), RUG, ago(1)]);
       state.price = 0.2; await svc.watchOpen();

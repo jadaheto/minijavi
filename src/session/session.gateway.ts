@@ -314,6 +314,15 @@ const REACTIONS = new Set(['sorpresa', 'alegria', 'risa', 'pena', 'pensativo', '
 const SCENES = new Set(['neuronal', 'matrix', 'estrellas', 'atardecer']); // 'matrix' es el nombre anterior de 'neuronal': el navegador lo dibuja igual   // los que puede pedir el modelo; los del clima los pone la herramienta
 const TAG_HEAD = /^\s*\[(r|f|c):([a-zñ_]+)\]\s*/i;
 const TAG_ANY = /\[(r|f|c):[^\]]*\]|\[(?:neutral|sorpresa|alegria|alegría|risa|pena|pensativo|celebracion|celebración|despedida|neuronal|matrix|estrellas|atardecer)\]/gi; // también la etiqueta mal escrita, sin «r:» (pasó con «[neutral]»)
+
+/** Aviso para que el avatar cuente en voz lo que Javier acaba de decidir en el panel cripto (posiciones en papel). */
+export function paperNote(p: Record<string, any>): string {
+  const sum = p.summary ?? {}, open: any[] = Array.isArray(p.open) ? p.open : [];
+  const detail = [`${sum.open ?? 0} abiertas, ${sum.closed ?? 0} cerradas, neto en papel ${sum.net ?? 0} USD`,
+    ...open.slice(0, 4).map((o) => `#${o.id} ${o.name}${o.pnl ? ` ${o.pnl.pct > 0 ? '+' : ''}${o.pnl.pct} %` : ''}`)].join('; ');
+  return `(Aviso del sistema: Javier acaba de hacer esto en el panel cripto: ${String(p.event || 'cambió una posición en papel').slice(0, 160)} En la pantalla ya está el panel de posiciones en papel. ` +
+    `Díselo en una o dos frases cortas: qué quedó hecho y cómo van las posiciones (en porcentaje y dólares de ganancia o pérdida; no leas precios con muchos ceros, ya están en pantalla). No llames herramientas. Son posiciones EN PAPEL, sin dinero real; no recomiendes comprar ni vender. Datos: ${asData('posiciones en papel (nombres de tokens)', detail)})`;
+}
 const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9ñ]+/g, '');
 const LANG_NAMES: Record<string, string> = { en: 'inglés', pt: 'portugués', fr: 'francés', it: 'italiano', de: 'alemán' };
 /** Mensaje del usuario tal como lo ve el modelo: si hablo en otro idioma, se le recuerda responder en ese idioma. */
@@ -477,7 +486,8 @@ export class SessionGateway implements OnGatewayConnection {
     this.workshop.onAudit((p) => { for (const [s, client] of this.owners) this.auditNote(client, s, p.slug); });
     this.workshop.onProgress((w) => { for (const [, client] of this.owners) this.send(client, { type: 'work', ...w, spoken: undefined }); });
     // Modo cripto: Javier aprobó o cerró una posición en papel en el panel → si tiene el avatar abierto, ve el panel ahí.
-    onPaperPanel((p) => { for (const [s, client] of this.owners) if (s.ready && !s.gadget && !s.callerPhone) { this.send(client, { type: 'panel', ...p }); s.lastActivity = Date.now(); } });
+    // El panel sale de inmediato; el avatar lo cuenta en voz cuando nadie esté hablando (como los avisos del taller).
+    onPaperPanel((p) => { for (const [s, client] of this.owners) if (s.ready && !s.gadget && !s.callerPhone) { this.send(client, { type: 'panel', ...p }); s.lastActivity = Date.now(); s.notes.push({ text: paperNote(p) }); this.pumpNotes(client, s); } });
   }
   private readonly owners = new Map<Session, WebSocket>();
 
