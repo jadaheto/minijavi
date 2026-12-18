@@ -274,7 +274,10 @@ Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consu
 Solo si el servidor tiene `CRIPTO_ENABLED=true`. Pega la dirección del token (mint) y pide analizarla, por ejemplo
 «analiza este token: 9L7G…pump». El comité de tres modelos responde en uno o dos minutos con un semáforo de **riesgo de
 rug** (verde, amarillo o rojo). No es una recomendación de compra. En la página, el panel del comité se va llenando
-mientras votan y termina con la gráfica del precio; en Telegram llega solo el texto. Detalle en `docs/cripto.md`. Por voz no sirve: una
+mientras votan y termina con la gráfica del precio; en Telegram llega solo el texto.
+También puedes pedir posiciones **en papel** («anota en papel 100 dólares en este token…», «¿qué posiciones en papel
+tengo?», «cierra la posición 1») y el ranking del comité. Abrir o cerrar en papel queda en la bandeja del panel → Cripto
+hasta que lo apruebes ahí; no hay dinero real. Detalle en `docs/cripto.md`. Por voz no sirve: una
 dirección así no se puede dictar; se escribe en el chat de la página o aquí.
 
 ## 3. Lo que no se hace por Telegram

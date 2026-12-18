@@ -896,7 +896,7 @@ async function loadCripto(keep) {
       el('div', { className: 'row between' }, el('strong', { textContent: `${a.name || 'Token'}${a.symbol && a.symbol.toLowerCase() !== String(a.name).toLowerCase() ? ` · ${a.symbol}` : ''}` }), el('span', { className: `chip ${tone}`, textContent: label })),
       el('small', { className: 'muted', textContent: [fecha(a.at), `decidió: ${BY[a.decided_by] || a.decided_by}`, a.jev_light && a.decided_by !== 'jev' ? `Jev: ${a.jev_light} (${a.jev_conf ?? '–'}), no se usó` : '', `liquidez ${usd(a.liquidity_usd)}`, `${a.seconds} s`].filter(Boolean).join(' · ') }),
       el('small', { className: 'muted', textContent: ballots.map((b) => `${b.label}: ${b.vote ? `${b.vote.light} ${Math.round(b.vote.confidence * 100)} %` : 'se abstuvo'}`).join(' · ') }),
-      el('small', { className: 'muted mono', textContent: a.mint }));
+      el('small', { className: 'muted mono', textContent: a.mint }), el('small', { className: a.outcome?.rug ? '' : 'muted', textContent: a._out }));
     if (a.reason) li.append(el('small', { textContent: a.reason }));
     if (a.reviewed_at) li.append(el('small', { className: 'muted', textContent: `Revisado ${fecha(a.reviewed_at)}${a.review_note ? `: ${a.review_note}` : ''}` }));
     if (a.review && !a.reviewed_at) {
@@ -907,6 +907,31 @@ async function loadCripto(keep) {
     }
     return li;
   };
+  // Lo que pasó después: rug, cambio de precio y de liquidez a las 24 h o 7 días.
+  const outcomeText = (o) => !o?.known ? 'resultado: a las 24 h' : `a ${o.when === '7d' ? 'los 7 días' : 'las 24 h'}: ${o.gone ? 'el pool ya no existe' : [o.priceChange !== undefined ? `precio ${Math.round(o.priceChange * 100)} %` : '', o.liqChange !== undefined ? `liquidez ${Math.round(o.liqChange * 100)} %` : ''].filter(Boolean).join(', ')}${o.rug ? ' → RUG' : ''}`;
+  for (const a of items) a._out = outcomeText(a.outcome);
+  // Bandeja y posiciones en papel.
+  const p = await json('cripto/papel').catch(() => ({ items: [] })), paper = p.items || [];
+  const tray = paper.filter((x) => x.status === 'pendiente' || x.status === 'cierre_pendiente');
+  badge('cripto', pending.length + tray.length);
+  const decide = async (id, decision) => { $('cr-msg').textContent = 'Un momento…'; const r = await api(`cripto/papel/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }) }); const x = await r.json().catch(() => ({})); await loadCripto(true); $('cr-msg').textContent = r.ok ? (decision === 'aprobar' ? `Anotada en papel al precio ${x.price} USD.` : decision === 'cerrar' ? 'La solicitud de cierre quedó en la bandeja.' : 'Descartada.') : (x.message || `No se pudo (${r.status}).`); };
+  const money = (v) => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}${Math.abs(v).toLocaleString('es-CO', { maximumFractionDigits: 2 })} USD`);
+  const prow = (x, buttons) => el('li', {},
+    el('div', { className: 'row between' }, el('strong', { textContent: `#${x.id} ${x.name}${x.symbol && x.symbol.toLowerCase() !== x.name.toLowerCase() ? ` · ${x.symbol}` : ''}` }), el('span', { className: `chip ${x.pnl ? (x.pnl.pnl >= 0 ? 'ok' : 'bad') : ''}`, textContent: x.pnl ? `${money(x.pnl.pnl)} (${x.pnl.pct} %)` : { pendiente: 'Por aprobar', cierre_pendiente: 'Cierre por aprobar', abierta: 'Abierta', cerrada: 'Cerrada', descartada: 'Descartada' }[x.status] || x.status })),
+    el('small', { className: 'muted', textContent: [`${money(Number(x.usd))} en papel`, x.status === 'pendiente' ? `pedida ${fecha(x.at)} (${x.via})` : '', x.price_in ? `entrada ${x.price_in} USD` : '', x.price_out ? `salida ${x.price_out} USD` : x.priceNow ? `ahora ${x.priceNow} USD` : ''].filter(Boolean).join(' · ') }),
+    ...(buttons.length ? [el('div', { className: 'row' }, ...buttons)] : []));
+  const b = (t, fn, cls = 'small') => { const x = el('button', { type: 'button', className: cls, textContent: t }); x.addEventListener('click', fn); return x; };
+  $('cr-tray-title').hidden = $('cr-tray-note').hidden = !tray.length;
+  $('cr-tray').replaceChildren(...tray.map((x) => prow(x, [b(x.status === 'pendiente' ? 'Aprobar (anotar en papel)' : 'Aprobar cierre', () => decide(x.id, 'aprobar'), 'small primary'), b('Descartar', () => decide(x.id, 'descartar'))])));
+  const rest = paper.filter((x) => !tray.includes(x));
+  $('cr-paper').replaceChildren(...(rest.length ? rest.map((x) => prow(x, x.status === 'abierta' ? [b('Pedir cierre', () => decide(x.id, 'cerrar'))] : [])) : [el('li', { className: 'muted', textContent: 'Sin posiciones en papel. Pídelas aquí o al avatar («anota en papel 100 dólares en este token…»); quedan en la bandeja hasta que las apruebes.' })]));
+  const form = $('cr-paper-form');
+  form.onsubmit = async (e) => { e.preventDefault(); $('cr-msg').textContent = 'Un momento…'; const r = await api('cripto/papel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mint: $('cr-paper-mint').value.trim(), usd: Number($('cr-paper-usd').value) }) }); const x = await r.json().catch(() => ({})); if (r.ok) form.reset(); await loadCripto(true); $('cr-msg').textContent = r.ok ? `Quedó en la bandeja como #${x.id}.` : (x.message || `No se pudo (${r.status}).`); };
+  // Ranking.
+  const k = await json('cripto/ranking').catch(() => ({ rows: [], evaluated: 0, pending: 0 }));
+  $('cr-rank-note').textContent = k.evaluated ? `${k.evaluated} análisis con resultado${k.enough ? '' : ' (son pocos: con menos de 20 el ranking todavía no dice mucho)'}. Rojo acierta si hubo rug; verde si no lo hubo; amarillo no se cuenta. Rug = precio o liquidez −80 % o más, o el pool desapareció.` : `Aún no hay resultados: la primera revisión llega 24 horas después de cada análisis${k.pending ? ` (${k.pending} esperando)` : ''}.`;
+  $('cr-rank').replaceChildren(...(k.rows || []).map((r, i) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${i + 1}. ${r.who}` }), el('span', { className: 'chip', textContent: r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos` })),
+    el('small', { className: 'muted', textContent: `${r.evaluated} evaluados · ${r.hits} aciertos · ${r.falseGreen} falsos verdes · ${r.falseAlarm} falsas alarmas · ${r.yellow} amarillos` }))));
   $('cr-review-title').hidden = !pending.length;
   $('cr-review').replaceChildren(...pending.map(row));
   $('cr-list').replaceChildren(...items.filter((a) => !pending.includes(a)).map(row));

@@ -123,6 +123,10 @@ const SCHEMA = [
      reviewed_at TEXT NOT NULL DEFAULT '', review_note TEXT NOT NULL DEFAULT '', price_usd {{REAL}}, liquidity_usd {{REAL}}, mcap_usd {{REAL}}, seconds INTEGER NOT NULL DEFAULT 0,
      ballots TEXT NOT NULL DEFAULT '[]', evidence TEXT NOT NULL DEFAULT '', price_24h {{REAL}}, liquidity_24h {{REAL}}, at_24h TEXT NOT NULL DEFAULT '', price_7d {{REAL}}, liquidity_7d {{REAL}}, at_7d TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS cripto_analyses_mint ON cripto_analyses (mint)`,
+  // Modo cripto (fase 5): posiciones EN PAPEL. Nunca hay dinero ni billetera: abrir o cerrar solo pide el «sí» de Javier en el
+  // panel (bandeja) y al aprobar se anota el precio público de ese momento.
+  `CREATE TABLE IF NOT EXISTS cripto_paper (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, mint TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL DEFAULT '',
+     usd {{REAL}} NOT NULL, status TEXT NOT NULL, via TEXT NOT NULL DEFAULT '', analysis_id INTEGER, price_in {{REAL}}, at_in TEXT NOT NULL DEFAULT '', price_out {{REAL}}, at_out TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS eval_runs (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, uploaded_at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS job_gates (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, gate TEXT NOT NULL, kind TEXT NOT NULL,
      ok INTEGER NOT NULL, exit_code INTEGER, seconds INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '')`,

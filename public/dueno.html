@@ -269,8 +269,21 @@
           <h2>Modo cripto <small id="cr-count"></small></h2>
           <p class="muted" id="cr-note">Señal de riesgo de rug de un token: tres modelos votan y el código decide. No es una recomendación de compra.</p>
           <p class="muted" id="cr-msg" aria-live="polite"></p>
+          <h3 id="cr-tray-title" hidden>Bandeja de posiciones en papel</h3>
+          <p class="muted" id="cr-tray-note" hidden>Aprobar solo anota la posición con el precio público de este momento. No hay dinero, billetera ni operación real.</p>
+          <ul class="list" id="cr-tray"></ul>
           <h3 id="cr-review-title" hidden>Por revisar (sin mayoría)</h3>
           <ul class="list" id="cr-review"></ul>
+          <h3>Posiciones en papel</h3>
+          <form id="cr-paper-form" class="row">
+            <input id="cr-paper-mint" type="text" maxlength="44" placeholder="Dirección del token (mint)" aria-label="Dirección del token" required>
+            <input id="cr-paper-usd" type="number" min="1" max="1000000" step="any" placeholder="USD" aria-label="Monto en dólares" required>
+            <button type="submit" class="small">Pedir posición en papel</button>
+          </form>
+          <ul class="list" id="cr-paper"></ul>
+          <h3>Ranking del comité</h3>
+          <p class="muted" id="cr-rank-note"></p>
+          <ul class="list" id="cr-rank"></ul>
           <h3>Bitácora</h3>
           <ul class="list" id="cr-list"></ul>
         </section>

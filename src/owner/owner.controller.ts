@@ -195,7 +195,21 @@ export class OwnerController {
   async criptoStatus(@Req() req: Request) { this.require(req); return this.cripto ? this.cripto.status() : { enabled: false }; }
   /** Modo cripto: bitácora de análisis (`?revisar=1` = solo los que esperan revisión). */
   @Get('cripto/analisis')
-  async criptoHistory(@Req() req: Request, @Query('revisar') review?: string) { this.require(req); if (!this.cripto?.enabled) return { enabled: false, items: [] }; return { enabled: true, items: await this.cripto.history(100, review === '1') }; }
+  async criptoHistory(@Req() req: Request, @Query('revisar') review?: string) { this.require(req); if (!this.cripto?.enabled) return { enabled: false, items: [] }; return { enabled: true, items: (await this.cripto.history(100, review === '1')).map((r: any) => ({ ...r, outcome: this.cripto!.outcomeOf(r) })) }; }
+  /** Modo cripto: ranking del comité y posiciones en papel (con la bandeja). */
+  @Get('cripto/ranking')
+  async criptoRanking(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.ranking(); }
+  @Get('cripto/papel')
+  async criptoPaper(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return { items: await this.cripto.paperList() }; }
+  @Post('cripto/papel')
+  async criptoPaperNew(@Req() req: Request, @Body() body: { mint?: string; usd?: number }) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); const r = await this.cripto.paperCreate(String(body?.mint ?? ''), Number(body?.usd), 'panel'); if (!r.ok) throw new HttpException(r.error, 400); return r; }
+  @Post('cripto/papel/:id')
+  async criptoPaperDecide(@Req() req: Request, @Param('id') id: string, @Body() body: { decision?: string }) {
+    this.require(req); if (!this.cripto?.enabled) throw new NotFoundException();
+    const d = String(body?.decision ?? '');
+    const r = d === 'cerrar' ? await this.cripto.paperClose(Number(id), 'panel') : d === 'aprobar' || d === 'descartar' ? await this.cripto.paperDecide(Number(id), d === 'aprobar') : { ok: false, error: 'decisión no válida' };
+    if (!r.ok) throw new HttpException(r.error ?? 'no se pudo', 409); return r;
+  }
   /** Modo cripto: marcar como revisado un análisis sin mayoría. */
   @Post('cripto/analisis/:id/revisado')
   async criptoReviewed(@Req() req: Request, @Param('id') id: string, @Body() body: { nota?: string }) {

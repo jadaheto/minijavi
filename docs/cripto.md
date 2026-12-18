@@ -4,7 +4,7 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base), 2 (comité), 3 (decisión y bitácora) y 4 (voz y panel) hechas.
+Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 a 5 hechas: base, comité, decisión y bitácora, voz y panel, y lo que pasó después con posiciones en papel.
 
 ## Piezas
 
@@ -65,6 +65,21 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - La placa recibe solo el resultado final como tarjeta (color en el anillo). Telegram recibe el texto.
 - Panel del dueño → Hoy → **Cripto** (solo aparece con el modo encendido): lo que espera revisión (sin mayoría) con «Marcar
   revisado» y una nota, y la bitácora con los votos de cada análisis.
+
+## Lo que pasó después, ranking y posiciones en papel (fase 5)
+
+- **Revisión a las 24 horas y a los 7 días**: cada 30 minutos el servidor anota precio y liquidez (GeckoTerminal) de los
+  análisis que ya cumplieron ese tiempo, pocos por vuelta para no pasar su tope. Cuenta como **rug** si a las 24 h o a los 7
+  días el precio o la liquidez cayeron 80 % o más, o el pool ya no existe (`src/cripto/paper.ts`, `RUG_DROP`; valor
+  puesto por mí, sin dato de Javier). Un rug a las 24 h cuenta aunque después rebote.
+- **Ranking** (`GET /owner/cripto/ranking`, panel → Cripto, y por voz «¿cómo va el ranking del comité?»): por miembro,
+  por Jev y por la decisión del comité. Rojo acierta si hubo rug; verde si no lo hubo; amarillo no se cuenta. Se muestran
+  también los falsos verdes (lo más grave) y las falsas alarmas. Con menos de 20 análisis con resultado dice que es pronto.
+- **Posiciones en papel**: anotaciones, sin dinero, sin billetera y sin operación real. Javier las pide por voz, chat,
+  Telegram o el panel («anota en papel 100 dólares en este token…»); quedan en la **bandeja** del panel → Cripto. Aprobar
+  anota el precio público de ese momento (si GeckoTerminal no lo da, no se anota); cerrar también pasa por la bandeja. La
+  ganancia o pérdida en papel se calcula con el precio actual. Nunca se piden en un aviso automático ni en una respuesta
+  que leyó datos de terceros. Tope: 50 abiertas o pendientes. Tabla `cripto_paper` (va en el respaldo).
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

@@ -1021,7 +1021,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const deepseek: any = { json: async (m: any[]) => { asks.push(m[0].content); return { text: asks.length === 1 ? '{"semaforo":"rojo"}' : '{"semaforo":"amarillo","confianza":0.6,"motivos":["faltan holders"]}', tokens: 1 }; } };
     const capable: any = { enabled: true, label: 'openai: gpt', chat: async function* () { throw new Error('sin saldo'); } };
     const used: string[] = []; const usage: any = { add: (k: string, n = 1) => used.push(`${k}:${n}`) };
-    let tool: any; const tools: any = { addOwnerTool: (name: string, t: any) => { must(name === 'analizar_token', 'nombre de la herramienta'); tool = t; } };
+    let tool: any; const tools: any = { addOwnerTool: (name: string, t: any) => { if (name === 'analizar_token') tool = t; } };
     const cfg: any = { cripto: true, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 8, deepseekApiKey: 'k', claudeToken: 't', claudeBin: bin, claudeModel: 'claude-sonnet-5-5', criptoClaudeModel: 'haiku', criptoTimeoutS: 60, criptoPerDay: 2, dataDir: tmp, tallerUser: '', tallerNice: 0, tallerHooks: false };
     const svc = new CriptoService(cfg, deepseek, capable, usage, tools);
     (svc as any).gecko = new Gecko(8, (async (url: string) => url.includes('/info') ? new Response(JSON.stringify({ data: { attributes: { name: 'Rug', symbol: 'RUG', freeze_authority: 'yes', holders: { distribution_percentage: { top_10: '98.7' } } } } })) : new Response(JSON.stringify({ data: [] }))) as any);
@@ -1132,6 +1132,64 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const html = readFileSync(join(__dirname, '..', '..', 'public', 'dueno.html'), 'utf8'), js = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'panels.js'), 'utf8');
     must(/data-view="cripto"/.test(html) && /attributionLogo: true/.test(js) && /tradingview\.com/.test(js) && /\/vendor\/lightweight-charts\//.test(js) && !/unpkg|cdn\./.test(js), 'sección del dueño; gráfica servida desde aquí con su atribución');
     return 'el panel se actualiza en cada paso, termina con veredicto, riesgo por colores y velas; la placa recibe solo el resultado';
+  });
+
+  await check('Modo cripto, después: revisión a 24 h y 7 días, ranking y posiciones en papel con bandeja (sin dinero)', async () => {
+    const { outcome, grade, ranking, paperPnl } = await import('../cripto/paper');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const base = { price_usd: 1, liquidity_usd: 1000, price_24h: null, liquidity_24h: null, at_24h: '', price_7d: null, liquidity_7d: null, at_7d: '' };
+    must(!outcome(base).known, 'sin revisión: desconocido');
+    const o1 = outcome({ ...base, at_24h: 'x', price_24h: 0.15, liquidity_24h: 900 }); must(o1.known && o1.rug && o1.when === '24h', 'precio −85 % = rug');
+    const o2 = outcome({ ...base, at_24h: 'x', price_24h: 0.9, liquidity_24h: 150, at_7d: 'y', price_7d: 2, liquidity_7d: 2000 }); must(o2.known && o2.rug && o2.when === '24h', 'rug a las 24 h cuenta aunque rebote');
+    const o3 = outcome({ ...base, at_24h: 'x', price_24h: 0.9, liquidity_24h: 900, at_7d: 'y', price_7d: null, liquidity_7d: null }); must(o3.known && o3.rug && o3.gone, 'el pool desapareció = rug');
+    const o4 = outcome({ ...base, at_24h: 'x', price_24h: 0.5, liquidity_24h: 600 }); must(o4.known && !o4.rug, '−50 % no es rug');
+    must(grade('rojo', true) === 'acierto' && grade('verde', true) === 'falso_verde' && grade('rojo', false) === 'falsa_alarma' && grade('amarillo', true) === 'amarillo', 'aciertos');
+    const vb = (label: string, light: string) => ({ label, vote: { light } });
+    const rk = ranking([{ ...base, at_24h: 'x', price_24h: 0.1, liquidity_24h: 10, light: 'rojo', jev_light: '', ballots: JSON.stringify([vb('DeepSeek', 'rojo'), vb('Claude Code (Haiku 5.5)', 'verde')]) },
+      { ...base, at_24h: 'x', price_24h: 1.1, liquidity_24h: 1100, light: 'verde', jev_light: 'verde', ballots: JSON.stringify([vb('DeepSeek', 'rojo'), vb('Claude Code (Haiku 5.5)', 'verde')]) },
+      { ...base, light: 'rojo', jev_light: '', ballots: '[]' }]);
+    const by = Object.fromEntries(rk.rows.map((r) => [r.who, r]));
+    must(rk.evaluated === 2 && rk.pending === 1 && !rk.enough && by['Decisión del comité'].rate === 100 && by['DeepSeek'].falseAlarm === 1 && by['Claude Code'].falseGreen === 1 && by['Jev'].evaluated === 1, `ranking: ${JSON.stringify(rk.rows)}`);
+    must(paperPnl(100, 2, 3)?.pnl === 50 && paperPnl(100, 2, 1)?.pct === -50 && paperPnl(100, null, 1) === null, 'ganancia en papel');
+    // Servicio con la base de verdad y GeckoTerminal simulado.
+    const db = noJev.db; let price = 2, known = true, calls = 0;
+    const cfg: any = { cripto: true, businessId: 'papel-prueba', deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 30, deepseekApiKey: '', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    let tool: any; const tools: any = { addOwnerTool: (n: string, t: any) => { if (n === 'cripto_papel') tool = t; } };
+    const svc = new CriptoService(cfg, undefined, undefined, { add: () => {} } as any, tools, undefined, db);
+    (svc as any).gecko = new Gecko(1000, (async (url: string) => { calls++; if (!known) return new Response('{}', { status: 404 });
+      if (url.includes('/info')) return new Response(JSON.stringify({ data: { attributes: { name: 'Papel', symbol: 'PPL' } } }));
+      return new Response(JSON.stringify({ data: [{ attributes: { address: 'P', base_token_price_usd: String(price), reserve_in_usd: '500' } }] })); }) as any);
+    (svc as any).gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    svc.onModuleInit(); clearInterval((svc as any).timer);
+    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+    must(/NO se anotó/.test(await tool.run({ accion: 'nueva', mint, monto_usd: 100 }, { origin: '', auto: true })) && /NO se anotó/.test(await tool.run({ accion: 'nueva', mint, monto_usd: 100 }, { origin: '', tainted: true })), 'no se pide en avisos automáticos ni tras leer terceros');
+    must(/NO se anotó/.test(await tool.run({ accion: 'nueva', mint: '0x1', monto_usd: 100 }, { origin: '' })) && /NO se anotó/.test(await tool.run({ accion: 'nueva', mint, monto_usd: 0 }, { origin: '' })), 'mint y monto validados');
+    const msg = await tool.run({ accion: 'nueva', mint, monto_usd: 100 }, { origin: '' });
+    must(/bandeja/.test(msg) && /No está abierta/.test(msg), `queda en la bandeja: ${msg}`);
+    let list = await svc.paperList(); const id = list[0].id;
+    must(list[0].status === 'pendiente' && list[0].price_in === null && list[0].name === 'Papel', 'pendiente, sin precio de entrada');
+    const dec1 = await svc.paperDecide(id, true), dec2 = await svc.paperDecide(id, true);
+    must(dec1.price === 2 && !dec2.ok, `aprobar anota el precio una sola vez: ${JSON.stringify([dec1, dec2, id])}`);
+    price = 3; list = await svc.paperList(); must(list[0].status === 'abierta' && list[0].pnl?.pnl === 50 && list[0].pnl?.pct === 50, `ganancia en papel: ${JSON.stringify(list[0].pnl)}`);
+    must((await svc.paperClose(id, 'voz')).ok && !(await svc.paperClose(id, 'voz')).ok, 'pedir cierre una vez');
+    must((await svc.paperDecide(id, false)).ok && (await svc.paperList())[0].status === 'abierta', 'descartar el cierre la deja abierta');
+    await svc.paperClose(id, 'voz'); price = 1; must((await svc.paperDecide(id, true)).ok, 'aprobar cierre');
+    list = await svc.paperList(); must(list[0].status === 'cerrada' && list[0].price_out === 1 && list[0].pnl?.pnl === -50, 'cerrada con su resultado');
+    known = false; const id2 = (await svc.paperCreate(mint, 10, 'panel')) as any; must(!(await svc.paperDecide(id2.id, true)).ok, 'sin precio no se anota');
+    // Revisión a 24 h y 7 días.
+    known = true; price = 0.1;
+    const t0 = Date.parse('2026-01-01T00:00:00Z');
+    const ins = await db.query<{ id: number }>("INSERT INTO cripto_analyses (business, at, mint, light, decided_by, price_usd, liquidity_usd) VALUES ($1, $2, $3, 'rojo', 'piso', 1, 1000) RETURNING id", ['papel-prueba', new Date(t0).toISOString(), mint]);
+    must(await svc.checkOutcomes(t0 + 23 * 3600_000) === 0, 'antes de 24 h no revisa');
+    must(await svc.checkOutcomes(t0 + 25 * 3600_000) === 1 && await svc.checkOutcomes(t0 + 26 * 3600_000) === 0, 'revisa a las 24 h una vez');
+    known = false; must(await svc.checkOutcomes(t0 + 8 * 24 * 3600_000) === 1, 'revisa a los 7 días');
+    const row = (await db.query('SELECT * FROM cripto_analyses WHERE id = $1', [ins[0].id]))[0];
+    must(row.price_24h === 0.1 && row.at_7d && row.price_7d === null, `columnas: ${JSON.stringify(row)}`);
+    const k = await svc.ranking(); must(k.evaluated === 1 && k.rows[0].hits === 1, 'el ranking usa la revisión');
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'cripto.service.ts'), 'utf8');
+    must(!/sendTransaction|signTransaction|Keypair|secretKey/i.test(src) && /'cripto_paper'/.test(readFileSync(join(__dirname, '..', '..', 'src', 'ops', 'ops.service.ts'), 'utf8')), 'nada firma ni envía transacciones; papel en el respaldo');
+    return 'rug = −80 % o pool desaparecido; ranking por miembro, Jev y comité; papel: bandeja → aprobar anota el precio una vez, ganancia en papel, cierre también por bandeja';
   });
 
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
