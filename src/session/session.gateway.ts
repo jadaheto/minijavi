@@ -312,7 +312,7 @@ export function settleLang(s: { convLang?: string }, text: string, detected: str
 const REACTIONS = new Set(['sorpresa', 'alegria', 'risa', 'pena', 'pensativo', 'celebracion', 'despedida']);
 const SCENES = new Set(['neuronal', 'matrix', 'estrellas', 'atardecer']); // 'matrix' es el nombre anterior de 'neuronal': el navegador lo dibuja igual   // los que puede pedir el modelo; los del clima los pone la herramienta
 const TAG_HEAD = /^\s*\[(r|f|c):([a-zñ_]+)\]\s*/i;
-const TAG_ANY = /\[(r|f|c):[^\]]*\]/gi;
+const TAG_ANY = /\[(r|f|c):[^\]]*\]|\[(?:neutral|sorpresa|alegria|alegría|risa|pena|pensativo|celebracion|celebración|despedida|neuronal|matrix|estrellas|atardecer)\]/gi; // también la etiqueta mal escrita, sin «r:» (pasó con «[neutral]»)
 const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[^a-z0-9ñ]+/g, '');
 const LANG_NAMES: Record<string, string> = { en: 'inglés', pt: 'portugués', fr: 'francés', it: 'italiano', de: 'alemán' };
 /** Mensaje del usuario tal como lo ve el modelo: si hablo en otro idioma, se le recuerda responder en ese idioma. */

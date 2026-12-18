@@ -110,6 +110,10 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - Presupuesto de GeckoTerminal (tope propio de 8 consultas por minuto): cada vuelta usa 1 consulta para la lista, 2 por
   token revisado (máximo 2 tokens) y 2 por posición abierta. Si no alcanza, lo que falta queda para la vuelta siguiente.
 - `CRIPTO_ESCUCHA=0` apaga la escucha; `CRIPTO_PAPEL_AUTO=0` apaga el papel automático.
+- **Panel «Posiciones en papel»** (en la página, al decir «muéstrame mis posiciones en papel»): resumen (abiertas,
+  cerradas, neto en papel, % con ganancia, avance hacia las 50 cerradas), una tarjeta por posición abierta con la gráfica
+  del precio desde la entrada (velas de GeckoTerminal cada 15 min o cada hora; la línea punteada es el precio de entrada;
+  hasta 3 con gráfica por las consultas) y las últimas cerradas con su motivo. En Telegram y la placa, solo el texto.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

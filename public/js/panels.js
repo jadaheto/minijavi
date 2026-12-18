@@ -338,7 +338,63 @@ function cripto(msg) {
   return wrap;
 }
 
-const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, cripto };
+// ---- Posiciones en papel: resumen, gráfica de cada posición abierta desde la entrada y las últimas cerradas ----
+const usdSigned = (v) => `${v < 0 ? '−' : v > 0 ? '+' : ''}${num(Math.abs(v), 2)} USD`;
+async function drawPosition(box, p) {
+  const rows = (p.candles || []).filter((r) => Array.isArray(r) && r.length >= 6 && r.every((x) => Number.isFinite(Number(x))));
+  if (rows.length < 2) { box.replaceChildren(el('p', 'cr-empty', p.why || 'Aún no hay suficientes velas desde la entrada.')); return; }
+  const L = await loadCharts(); if (!box.isConnected) return;
+  const ref = Math.abs(p.priceIn || rows.at(-1)[4]) || 1, precision = Math.min(12, Math.max(2, Math.ceil(-Math.log10(ref)) + 3));
+  const chart = L.createChart(box, { autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#9aa6b8', fontSize: 11, attributionLogo: true },
+    grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(255,255,255,.05)' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false }, handleScroll: false, handleScale: false });
+  const up = (p.pnl?.pnl ?? 0) >= 0, color = up ? '#34d17f' : '#ef5350';
+  const area = chart.addSeries(L.AreaSeries, { lineColor: color, topColor: up ? 'rgba(52,209,127,.28)' : 'rgba(239,83,80,.28)', bottomColor: 'rgba(0,0,0,0)', lineWidth: 2, priceFormat: { type: 'price', precision, minMove: Math.pow(10, -precision) },
+    // La entrada siempre a la vista aunque el precio no haya pasado por ahí (si no, la línea queda fuera de la escala).
+    autoscaleInfoProvider: (orig) => { const r = orig(); if (r && p.priceIn) { r.priceRange.minValue = Math.min(r.priceRange.minValue, p.priceIn); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, p.priceIn); } return r; } });
+  area.setData(rows.map((r) => ({ time: r[0], value: r[4] })));
+  const line = (price, c, title, style) => price && area.createPriceLine({ price, color: c, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title });
+  line(p.priceIn, '#c9d3e0', 'entrada', 2);
+  chart.timeScale().fitContent();
+}
+function papel(msg) {
+  const wrap = el('div', 'pnl-papel'), s = msg.summary || {};
+  const sum = el('div', 'pp-sum');
+  const stat = (label, value, tone) => { const c = el('section', `pp-stat ${tone || ''}`); c.append(el('small', '', label), el('b', '', value)); return c; };
+  sum.append(stat('Abiertas', String(s.open ?? 0)), stat('Cerradas', String(s.closed ?? 0)), stat('Neto en papel', usdSigned(s.net || 0), s.net > 0 ? 'ok' : s.net < 0 ? 'bad' : ''), stat('Con ganancia', s.winRate === null || s.winRate === undefined ? '—' : `${s.winRate} %`));
+  wrap.append(sum);
+  if (s.need) { const bar = el('div', 'pp-goal'); const fill = el('i'); fill.style.width = `${Math.min(100, Math.round(((s.autoClosed || 0) / s.need) * 100))}%`; bar.append(fill);
+    wrap.append(el('p', 'pp-goal-text', s.ready ? `Papel automático: ya cumple la condición (${s.need} cerradas con ganancia neta). El dinero real necesita su propio plan.` : `Papel automático: ${s.autoClosed || 0} de ${s.need} cerradas para pensar en dinero real · neto ${usdSigned(s.autoNet || 0)}`), bar); }
+  for (const [i, p] of (msg.open || []).entries()) {
+    const card = el('section', 'pp-card'); card.style.animationDelay = `${i * 0.15}s`;
+    const head = el('div', 'pp-head');
+    if (p.image) { const img = el('img', 'cr-img'); img.alt = ''; img.referrerPolicy = 'no-referrer'; img.src = p.image; img.onerror = () => img.remove(); head.append(img); }
+    const id = el('div', 'cr-id'); id.append(el('strong', '', `#${p.id} ${p.name || 'Token'}`), el('small', '', [p.auto ? 'automática' : 'tuya', `${num(p.usd)} USD`, p.hoursLeft !== undefined ? `se cierra sola en ${num(p.hoursLeft, p.hoursLeft < 10 ? 1 : 0)} h como máximo` : p.status === 'cierre_pendiente' ? 'cierre por aprobar' : ''].filter(Boolean).join(' · ')));
+    const pnl = el('div', `pp-pnl ${p.pnl ? (p.pnl.pnl > 0 ? 'ok' : p.pnl.pnl < 0 ? 'bad' : '') : ''}`);
+    pnl.append(el('b', '', p.pnl ? `${p.pnl.pct > 0 ? '+' : ''}${num(p.pnl.pct, 1)} %` : '—'), el('small', '', p.pnl ? usdSigned(p.pnl.pnl) : 'sin precio ahora'));
+    head.append(id, pnl);
+    const chart = el('div', 'pp-chart');
+    card.append(head, chart);
+    const px = (v) => Number(v).toPrecision(3);
+    if (p.auto && msg.rules) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Se cierra sola con −${msg.rules.stopPct} % (${px(p.stop)}), +${msg.rules.takePct} % (${px(p.take)}) o a las ${msg.rules.hours} h.`));
+    else if (p.priceIn) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Es tuya: no se cierra sola.`));
+    wrap.append(card);
+    requestAnimationFrame(() => void drawPosition(chart, p).catch(() => chart.replaceChildren(el('p', 'cr-empty', 'No se pudo dibujar la gráfica.'))));
+  }
+  if (!(msg.open || []).length) wrap.append(el('p', 'cr-empty', 'No hay posiciones abiertas.'));
+  if ((msg.closed || []).length) {
+    const ul = el('ul', 'pp-closed'); const WHY = { perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };
+    for (const c of msg.closed) { const li = el('li', c.pnl ? (c.pnl.pnl > 0 ? 'ok' : c.pnl.pnl < 0 ? 'bad' : '') : ''); li.append(el('span', '', `#${c.id} ${c.name}${c.reason ? ` · ${WHY[c.reason] || c.reason}` : c.auto ? '' : ' · cerrada por ti'}`), el('b', '', c.pnl ? `${c.pnl.pct > 0 ? '+' : ''}${num(c.pnl.pct, 1)} %` : '—')); ul.append(li); }
+    wrap.append(el('h4', 'pp-sub', 'Cerradas'), ul);
+  }
+  if ((msg.open || []).some((p) => (p.candles || []).length >= 2)) {
+    const credit = el('p', 'cr-credit'); const a = el('a', '', 'TradingView Lightweight Charts™'); a.href = 'https://www.tradingview.com/'; a.target = '_blank'; a.rel = 'noopener';
+    credit.append(a, document.createTextNode(' · Copyright (с) 2025 TradingView, Inc. · Datos: GeckoTerminal')); wrap.append(credit);
+  }
+  wrap.append(el('p', 'cr-note', msg.note || 'Posiciones en papel: sin dinero real.'));
+  return wrap;
+}
+
+const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -352,7 +408,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },

@@ -1305,6 +1305,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must(closed.status === 'cerrada' && closed.exit_reason === 'perdida' && Number(closed.price_out) === 0.65 && sent.some((t) => /Cerré en papel/.test(t) && /perdió 35 USD/.test(t)), `se cierra sola por el límite de pérdida: ${JSON.stringify(closed)}`);
       const stats = await svc.autoStats();
       must(stats.closed === 1 && stats.net === -35 && !stats.ready, 'cuenta para la condición del dinero real');
+      // Panel «Posiciones en papel»: en pantalla trae el panel; en Telegram, solo texto.
+      const shown = await tools.run('cripto_papel', '{"accion":"ver"}', true, { origin: '', show: () => {} });
+      const pp: any = shown.panel;
+      must(pp?.kind === 'papel' && pp.summary.closed === 1 && pp.summary.net === -35 && pp.closed[0].reason === 'perdida' && /gráfica/.test(shown.text), `panel de posiciones en papel con resumen y cerradas: ${JSON.stringify(pp?.summary)}`);
+      const tg = await tools.run('cripto_papel', '{"accion":"ver"}', true, { origin: '', show: () => {}, source: 'telegram' });
+      must(!tg.panel && /desde la entrada|cerró por/.test(tg.text), 'por Telegram, solo el texto');
       // 4) Una posición de Javier no se cierra sola; el pool desaparecido cierra solo las automáticas.
       await db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, price_in, at_in, origin) VALUES ($1, $2, $3, 'Mía', '', 50, 'abierta', 'voz', 1, $4, '')", [biz, ago(1), RUG, ago(1)]);
       state.price = 0.2; await svc.watchOpen();
@@ -6015,7 +6021,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), pubf = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/GOOGLE_READS: Record<string, string> = \{[^}]*buscar_web: 'web', leer_pagina: 'web'/.test(gws) && /privateRead: !!s\.cxSeen && \[\.\.\.s\.cxSeen\.keys\(\)\]\.some\(\(k\) => k !== 'web'\)/.test(gws) && /else if \(note\.panel\) this\.send\(client, \{ type: 'panel'/.test(gws) && !/GATED = new Set\(\[[^\]]*buscar_web/.test(gws), 'la sesión: fuente «web», direcciones dictadas cerradas tras leer algo privado y panel del aviso tardío');
     const tl = tilesFor({ type: 'panel', kind: 'web', title: 'En la web', items: [{ n: 1, title: 'Uno' }, { n: 2, title: 'Dos' }] }) as any[], to = tilesFor({ type: 'panel', kind: 'web', open: { title: 'Una página', site: 'medio.com' } }) as any[];
-    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, cripto)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
+    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, cripto)?(, papel)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
     const neg = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8');
     must(/imageOpenAiKey: '', web: false, braveKey: ''/.test(neg), 'en modo negocio no existe');
     return 'Tavily primero, luego Brave y por último OpenAI (cada uno solo si tiene clave); resultados solo https de sitios públicos; la descarga comprueba la dirección real y rechaza todo lo interno; PDF y videos no se bajan; tope diario; solo el dueño; todo llega como dato de la fuente «web», revisado contra órdenes escondidas; una dirección dictada no se abre después de leer algo privado; lectura por partes; búsqueda lenta en segundo plano';

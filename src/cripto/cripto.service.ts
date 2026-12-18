@@ -69,7 +69,7 @@ export class CriptoService implements OnModuleInit {
       description:
         'Modo cripto, posiciones EN PAPEL (anotaciones, sin dinero ni billetera) y ranking del comité. ' +
         'nueva: Javier pide anotar una posición en papel de un token (mint) por un monto en dólares; NO queda abierta: va a la bandeja del panel → Cripto y se abre solo cuando él la aprueba ahí. ' +
-        'cerrar: pide cerrar la posición en papel número N (también va a la bandeja). ver: posiciones en papel con su ganancia o pérdida en papel. ranking: cuánto acertó cada miembro del comité según lo que pasó a las 24 horas y a los 7 días. ' +
+        'cerrar: pide cerrar la posición en papel número N (también va a la bandeja). ver: posiciones en papel con su ganancia o pérdida en papel; en la pantalla muestra el panel con la gráfica del precio de cada posición abierta desde que se abrió (úsala cuando Javier pida ver, mostrar o graficar sus posiciones; NUNCA muestres otra gráfica en su lugar, por ejemplo la de Bitcoin). ranking: cuánto acertó cada miembro del comité según lo que pasó a las 24 horas y a los 7 días. ' +
         'Nunca aconsejes comprar ni vender; nunca digas que se ejecutó una operación real.',
       parameters: { type: 'object', properties: {
         accion: { type: 'string', enum: ['nueva', 'cerrar', 'ver', 'ranking'] },
@@ -86,7 +86,9 @@ export class CriptoService implements OnModuleInit {
           return asData('Ranking del comité cripto', `${k.evaluated} análisis con resultado${k.enough ? '' : ` (son pocos: con menos de ${20} el ranking no dice mucho)`}. ${k.rows.map((r) => `${r.who}: ${r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos`} en ${r.evaluated} (falsos verdes ${r.falseGreen}, falsas alarmas ${r.falseAlarm}, amarillos ${r.yellow})`).join('; ')}.`); }
         const list = await this.paperList();
         if (!list.length) return 'No hay posiciones en papel.';
-        return { text: asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} %) en papel` : ''}`).join('\n')), untrusted: true };
+        const text = asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}${p.origin === 'auto' ? ' (automática)' : ''}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} % desde la entrada) en papel` : ''}${p.exit_reason ? `, cerró por ${p.exit_reason}` : ''}`).join('\n'));
+        if (!ctx.show || ctx.source === 'telegram') return { text, untrusted: true }; // Telegram o la placa: sin pantalla, solo el texto
+        return { text: `${text}\n(En la pantalla quedó el panel con la gráfica de cada posición abierta: dilo en una frase y resume las cifras.)`, untrusted: true, panel: (await this.paperPanel(list)) as unknown as Record<string, unknown> };
       },
     });
     this.tools.addOwnerTool('cripto_escucha', {
@@ -471,6 +473,39 @@ ${a.mint}${link}`,
       ? `Papel automático: ${p.open} abiertas, ${p.closed} cerradas, ganancia neta en papel ${p.net} USD, ${p.winRate ?? 0} % con ganancia, peor racha ${p.worstStreak} pérdidas seguidas. ${p.ready ? `Ya cumple la condición acordada (${p.need} cerradas con ganancia neta positiva): se puede conversar la etapa de dinero real, que necesita su propio plan.` : `Condición para pensar en dinero real: ${p.need} cerradas con ganancia neta positiva (van ${p.closed}).`}`
       : 'Papel automático: todavía ninguna posición.';
     return `${state} ${today} ${paper}`;
+  }
+
+  /**
+   * Panel «Posiciones en papel» para la pantalla: resumen, una tarjeta con gráfica por posición abierta (hasta 3 con velas:
+   * cada una gasta consultas de GeckoTerminal) y las últimas cerradas. Lo que falla queda sin gráfica: el panel lo dice.
+   */
+  async paperPanel(list?: Awaited<ReturnType<CriptoService['paperList']>>) {
+    const rows = list ?? await this.paperList(), r = this.cfg.criptoPaperRules, now = Date.now();
+    const open = rows.filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').slice(0, 6);
+    const closed = rows.filter((p) => p.status === 'cerrada').slice(0, 6);
+    const allClosed = rows.filter((p) => p.status === 'cerrada' && p.pnl);
+    const net = Math.round(allClosed.reduce((t, p) => t + (p.pnl?.pnl ?? 0), 0) * 100) / 100, wins = allClosed.filter((p) => (p.pnl?.pnl ?? 0) > 0).length;
+    const auto = await this.autoStats();
+    const cards = [];
+    for (const [i, p] of open.entries()) {
+      let candles: number[][] = [], image: string | undefined, why = '';
+      if (i < 3) {
+        try {
+          const snap = await this.gecko.snapshot(p.mint); image = snap?.image;
+          if (snap?.pool) candles = (await this.gecko.since(snap.pool, Date.parse(p.at_in || p.at), now)).map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]);
+          else why = 'GeckoTerminal no tiene el pool';
+        } catch (e) { why = `sin gráfica: ${(e as Error).message}`; }
+      } else why = 'sin gráfica (se muestran las tres primeras)';
+      const isAuto = p.origin === 'auto', price = p.price_in ? Number(p.price_in) : undefined;
+      cards.push({ id: p.id, name: p.name, symbol: p.symbol, image, auto: isAuto, usd: Number(p.usd), status: p.status, priceIn: price, priceNow: p.priceNow ?? undefined, pnl: p.pnl ?? undefined, at: p.at_in || p.at,
+        hoursLeft: isAuto && p.at_in ? Math.max(0, Math.round((r.hours - (now - Date.parse(p.at_in)) / 3_600_000) * 10) / 10) : undefined,
+        stop: isAuto && price ? price * (1 - r.stopPct / 100) : undefined, take: isAuto && price ? price * (1 + r.takePct / 100) : undefined, candles, why });
+    }
+    return { kind: 'papel', title: 'Posiciones en papel', rules: { stopPct: r.stopPct, takePct: r.takePct, hours: r.hours },
+      summary: { open: rows.filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').length, closed: allClosed.length, net, winRate: allClosed.length ? Math.round((wins / allClosed.length) * 100) : null,
+        autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net },
+      open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out })),
+      note: 'Posiciones EN PAPEL: anotaciones con el precio público, sin dinero ni billetera. No es una recomendación.' };
   }
 
   /** Junta la evidencia (GeckoTerminal + lecturas del gateway). Nunca lanza: lo que falla queda como "sin dato". */

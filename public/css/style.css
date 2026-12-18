@@ -726,3 +726,22 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .cr-liq, .cr-credit, .cr-note { margin: 0; color: #9aa6b8; font-size: .76rem; } .cr-credit a { color: #9fc3ff; } .cr-note { color: #ffd58a; }
 @media (max-aspect-ratio: 4/5) { .pnl[data-kind="cripto"] { width: min(640px, 96vw); max-height: 70vh; } .cr-members { grid-template-columns: 1fr; } .cr-risk { grid-template-columns: 1fr; } body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: translateY(36vh) scale(.38); } }
 @media (prefers-reduced-motion: reduce) { .cr-light.wait .cr-lamp, .cr-member { animation: none; } }
+/* Posiciones en papel: resumen, una gráfica por posición abierta y las cerradas */
+.pnl[data-kind="papel"] { width: min(620px, 50vw); max-height: 92vh; overflow: auto; }
+.pnl-papel { display: grid; gap: 12px; } .pnl-papel > * { min-width: 0; }
+.pp-sum { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pp-stat { display: grid; gap: 2px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,.045); } .pp-stat small { color: #9aa6b8; font-size: .76rem; } .pp-stat b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.pp-stat.ok b { color: var(--ok); } .pp-stat.bad b { color: var(--bad); }
+.pp-goal { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); overflow: hidden; } .pp-goal i { display: block; height: 100%; background: #6fb2ff; border-radius: 3px; transition: width 1.2s ease; }
+.pp-goal-text { margin: 0; color: #b7c1cf; font-size: .82rem; }
+.pp-card { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: rgba(255,255,255,.04); animation: tsl-row .45s ease both; }
+.pp-head { display: flex; align-items: center; gap: 10px; } .pp-head .cr-id { flex: 1; }
+.pp-pnl { display: grid; justify-items: end; } .pp-pnl b { font-size: 1.35rem; font-variant-numeric: tabular-nums; } .pp-pnl small { color: #9aa6b8; }
+.pp-pnl.ok b { color: var(--ok); } .pp-pnl.bad b { color: var(--bad); }
+.pp-chart { height: 170px; position: relative; } .pp-rule { margin: 0; color: #9aa6b8; font-size: .76rem; }
+.pp-sub { margin: 4px 0 0; font-size: .85rem; color: #9aa6b8; font-weight: 600; }
+.pp-closed { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.pp-closed li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.03); border-left: 3px solid #4d5868; font-size: .86rem; } .pp-closed li span { overflow-wrap: anywhere; }
+.pp-closed li.ok { border-left-color: var(--ok); } .pp-closed li.ok b { color: var(--ok); } .pp-closed li.bad { border-left-color: var(--bad); } .pp-closed li.bad b { color: var(--bad); }
+@media (max-aspect-ratio: 4/5) { .pnl[data-kind="papel"] { width: min(640px, 96vw); max-height: 70vh; } .pp-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } body.panel:has(.pnl[data-kind="papel"]):not(.showing) #stage { transform: translateY(36vh) scale(.38); } }
+@media (prefers-reduced-motion: reduce) { .pp-card { animation: none; } .pp-goal i { transition: none; } }

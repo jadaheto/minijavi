@@ -70,6 +70,18 @@ export class Gecko {
     };
   }
 
+  /** Velas del pool desde un momento (para la gráfica de una posición en papel): cada 15 min si es de menos de un día, cada hora hasta 7 días, cada 4 h después. */
+  async since(pool: string, fromMs: number, now = Date.now()): Promise<Candle[]> {
+    const hours = Math.max(1, (now - fromMs) / 3_600_000);
+    const [tf, agg, step] = hours <= 24 ? ['minute', 15, 0.25] : hours <= 168 ? ['hour', 1, 1] : ['hour', 4, 4];
+    const limit = Math.min(500, Math.ceil(hours / step) + 2);
+    const j = await this.get(`/networks/solana/pools/${pool}/ohlcv/${tf}?aggregate=${agg}&limit=${limit}&currency=usd`, 5 * 60_000);
+    const list: unknown[] = j?.data?.attributes?.ohlcv_list ?? [];
+    const from = Math.floor(fromMs / 1000) - step * 3600;
+    return list.filter((r): r is number[] => Array.isArray(r) && r.length >= 6 && r.every((x) => Number.isFinite(Number(x))))
+      .map((r) => ({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[5]) })).filter((c) => c.t >= from).sort((x, y) => x.t - y.t);
+  }
+
   /** Velas del pool: 1 h (minuto a minuto), 24 h (cada 15 min), 7 d (cada 4 h). Más antiguo primero. */
   async candles(pool: string, range: Range): Promise<Candle[]> {
     const [tf, agg, limit] = range === '1h' ? ['minute', 1, 60] : range === '24h' ? ['minute', 15, 96] : ['hour', 4, 42];
