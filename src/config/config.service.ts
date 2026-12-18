@@ -267,6 +267,10 @@ export class ConfigService {
   /** Días que se guarda un callejón sin salida del taller (H2); 0 = no se anotan ni se le pasan al taller. */
   readonly tallerDeadEndDays: number;
   /** Cola del taller (H6): encendida, propuestas por encargo, profundidad máxima y días que espera una propuesta. */
+  /** Modo cripto (PumpGrok): CRIPTO_ENABLED=true, solo dueño, solo lectura. Gateway MCP de PumpGrok (servicio aparte, red interna)
+   *  y sus tokens por asiento (solo scout, rug y whale: los demás pueden crear órdenes o activar el interruptor de emergencia). */
+  readonly cripto: boolean; readonly deskGatewayUrl: string; readonly deskGatewayTokens: Record<string, string>;
+  readonly criptoTimeoutS: number; readonly geckoMinute: number;
   readonly tallerQueue: boolean; readonly tallerQueuePer: number; readonly tallerQueueDepth: number; readonly tallerQueueDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
@@ -551,6 +555,10 @@ export class ConfigService {
     this.tallerStepsAdk = int('TALLER_PASOS_ADK', 400, 0);
     this.tallerPromptDays = Math.min(365, int('TALLER_PROMPT_DIAS', 30, 0));
     this.tallerDeadEndDays = Math.min(365, int('TALLER_CALLEJONES_DIAS', 60, 0));
+    this.cripto = /^(1|true|si|sí|yes|on)$/i.test(str('CRIPTO_ENABLED')) && str('OWNER_SECRET').length >= 16 && str('MODO').toLowerCase() !== 'negocio';
+    this.deskGatewayUrl = str('DESK_GATEWAY_URL').replace(/\/+$/, '');
+    this.deskGatewayTokens = Object.fromEntries(['scout', 'rug', 'whale'].map((k) => [k, str(`DESK_GATEWAY_TOKEN_${k.toUpperCase()}`)]).filter(([, v]) => v));
+    this.criptoTimeoutS = Math.min(600, int('CRIPTO_TIEMPO_S', 120, 20)); this.geckoMinute = Math.min(30, int('CRIPTO_GECKO_POR_MINUTO', 8, 1));
     this.tallerQueue = process.env.TALLER_COLA !== '0'; this.tallerQueuePer = Math.min(5, int('TALLER_COLA_POR_ENCARGO', 3, 0)); this.tallerQueueDepth = Math.min(4, int('TALLER_COLA_PROFUNDIDAD', 2, 0)); this.tallerQueueDays = Math.min(90, int('TALLER_COLA_DIAS', 14, 1));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');

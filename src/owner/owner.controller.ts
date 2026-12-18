@@ -1,3 +1,4 @@
+import { CriptoService } from '../cripto/cripto.service';
 import { ScoringService } from '../scoring/scoring.service';
 import { ScoreMarksService } from '../scoring/score-marks.service';
 import { Body, Controller, Delete, Get, HttpException, NotFoundException, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
@@ -37,7 +38,7 @@ const isHttps = (req: Request) => req.secure || String(req.headers['x-forwarded-
 /** Registro y administracion de los dispositivos del dueño. La pagina es public/owner.html. */
 @Controller('owner')
 export class OwnerController {
-  constructor(private readonly owner: OwnerService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly usage: UsageService, private readonly images: ImagesService, private readonly music: MusicService, private readonly alerts: AlertsService, private readonly ops: OpsService, private readonly cfg: ConfigService, private readonly portfolio: PortfolioService, private readonly visits: VisitsService, private readonly decisions: DecisionsService, private readonly settings: SettingsService, private readonly optout: OptOutService, private readonly capable: CapableModelService, private readonly actions: ActionsService, private readonly approvals: ApprovalsService, private readonly telegram: TelegramService, private readonly policy: PolicyService, private readonly catalog: CatalogService, @Optional() private readonly demos?: DemoDocsService, @Optional() private readonly scoring?: ScoringService, @Optional() private readonly marks?: ScoreMarksService) {}
+  constructor(private readonly owner: OwnerService, private readonly leads: LeadsService, private readonly workshop: WorkshopService, private readonly usage: UsageService, private readonly images: ImagesService, private readonly music: MusicService, private readonly alerts: AlertsService, private readonly ops: OpsService, private readonly cfg: ConfigService, private readonly portfolio: PortfolioService, private readonly visits: VisitsService, private readonly decisions: DecisionsService, private readonly settings: SettingsService, private readonly optout: OptOutService, private readonly capable: CapableModelService, private readonly actions: ActionsService, private readonly approvals: ApprovalsService, private readonly telegram: TelegramService, private readonly policy: PolicyService, private readonly catalog: CatalogService, @Optional() private readonly demos?: DemoDocsService, @Optional() private readonly scoring?: ScoringService, @Optional() private readonly marks?: ScoreMarksService, @Optional() private readonly cripto?: CriptoService) {}
   private get followDays() { return this.cfg.followupDays; }
 
   private cookie(req: Request, value: string, maxAge: number) {
@@ -188,6 +189,10 @@ export class OwnerController {
     if (body?.accion === 'agregar') { const r = this.workshop.queueAdd(String(body.proyecto ?? ''), body.texto, 'panel'); if (typeof r === 'string') throw new HttpException({ error: r }, 400); return { ok: true, item: r }; }
     throw new HttpException({ error: 'acción desconocida' }, 400);
   }
+
+  /** Modo cripto: estado del gateway de PumpGrok (solo lectura). */
+  @Get('cripto/estado')
+  async criptoStatus(@Req() req: Request) { this.require(req); return this.cripto ? this.cripto.status() : { enabled: false }; }
 
   @Get('jobs')
   async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays, hooks: this.workshop.hooks.mode }; }

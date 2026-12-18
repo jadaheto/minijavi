@@ -1,0 +1,56 @@
+# Modo cripto (PumpGrok)
+
+Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres modelos y muestra el resultado en pantalla.
+Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
+el comité; **no es una recomendación de compra**.
+
+Estado: en construcción por fases (rama `feature/modo-cripto`). Fase 1 hecha: base.
+
+## Piezas
+
+- **Gateway de PumpGrok** (`vendor/pumpgrok`, submódulo fijado en `0026fd9`, licencia AGPL-3.0): servicio aparte en
+  Easypanel. Habla MCP (JSON-RPC) en `POST /mcp/<asiento>` con un token por asiento. minijavi solo usa los asientos
+  **scout, rug y whale**, y de ellos solo las herramientas de lectura de `src/cripto/gateway.client.ts` (`READ_TOOLS`).
+- **GeckoTerminal** (API pública, sin clave): nombre, símbolo, precio, liquidez, edad del pool, concentración del top 10,
+  autoridades, creador y velas. Permite ~10 consultas por minuto; minijavi usa como mucho 8.
+- La cuenta de la curva de pump.fun la calcula minijavi (`src/cripto/solana.ts`, semillas `["bonding-curve", mint]`, según
+  la documentación pública de pump.fun).
+
+## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
+
+- **Precio, liquidez y estado de la curva**: las cuentas de curva de pump.fun hoy miden 206 bytes y PumpGrok solo lee el
+  formato de 49; responde `data_stale`. Esos datos salen de GeckoTerminal.
+- **Holders y operaciones** con el RPC público de Solana: responde 429. Con un RPC propio (`SOLANA_RPC_URL`) puede mejorar.
+- Su informe de seguridad (`safety_score_report`) marca **KILL** cuando le faltan datos ("ciego"), así que con el RPC
+  público casi siempre dirá KILL. Los modelos lo reciben como un dato más, no como el veredicto.
+
+## Desplegar el gateway en Easypanel
+
+1. Servicio nuevo tipo "App" desde el repositorio de PumpGrok (o de `vendor/pumpgrok`), **en el commit fijado**, con su
+   `Dockerfile` de la raíz. Nombre sugerido: `pumpgrok-gateway` (es el nombre de red que usa `DESK_GATEWAY_URL`).
+2. **Sin dominio y sin puerto publicado**: solo lo alcanza minijavi por la red interna.
+3. Comando: `python -m desk_gateway` (punto de entrada `python`), con estas variables:
+   - `PYTHONPATH=/app/services/desk-gateway/src`
+   - `DESK_GATEWAY_HOST=0.0.0.0`, `DESK_GATEWAY_PORT=8787`, `DESK_GATEWAY_DATA_DIR=/app/var/desk`
+   - `DESK_GATEWAY_REVERSE_PROXY=1`: el gateway se niega a escuchar fuera de su propia máquina sin esta marca. Aquí no hay
+     proxy: lo que protege es que el servicio NO tiene puerto público. No publicar el puerto nunca.
+   - `DESK_GATEWAY_TOKEN_SCOUT`, `DESK_GATEWAY_TOKEN_RUG`, `DESK_GATEWAY_TOKEN_WHALE`: los mismos de minijavi.
+     **No** poner tokens de sniper, exit ni risk.
+   - Opcional: `PUMPGROK_RPC__ENDPOINTS=["<tu RPC>"]` (y `PUMPGROK_RPC__API_KEY` si tu proveedor usa cabecera).
+   - No poner `PUMPGROK_TELEGRAM_TOKEN` (el gateway consultaría Telegram cada 5 s).
+4. Volumen en `/app/var` (su libro en papel y su interruptor).
+5. **No** desplegar `services/desk-signer`.
+
+Probado en Docker local el 2026-12-18 con estas mismas variables: arranca, `/healthz` responde, sin token da 401 y el
+asiento sniper (sin token) da 503.
+
+## Variables de minijavi
+
+`CRIPTO_ENABLED`, `DESK_GATEWAY_URL`, `DESK_GATEWAY_TOKEN_SCOUT|RUG|WHALE`, `SOLANA_RPC_URL` (para el gateway),
+`CRIPTO_TIEMPO_S` (120), `CRIPTO_GECKO_POR_MINUTO` (8). Con `CRIPTO_ENABLED=true` el servidor no arranca si hay variables
+con nombre de llave (`PRIVATE_KEY`, `SECRET_KEY`, `MNEMONIC`, `SEED`, `KEYPAIR`, `PHANTOM`, `WALLET_SECRET`).
+
+## Licencia
+
+PumpGrok es AGPL-3.0 (Spectrum Web Co LLC). Uso personal. Si algún día se ofrece a otras personas por red, hay que
+ofrecerles su código fuente.

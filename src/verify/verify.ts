@@ -944,6 +944,59 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return `base + variantes de una pieza, rotando el orden; posiciones por verificados y luego costo (recalculadas en el servidor); síntomas con su pieza; en la base de la verificación: ${live.symptoms.length} recomendaciones`;
   });
 
+  await check('Modo cripto, base: mint válido, curva de pump.fun, sin llaves en el entorno y gateway de PumpGrok solo de lectura', async () => {
+    const { cleanMint, bondingCurve, findPda, PUMP_PROGRAM, onCurve, b58decode } = await import('../cripto/solana');
+    const { keyLikeEnv, assertNoKeys } = await import('../cripto/guard');
+    const { DeskGateway, READ_TOOLS } = await import('../cripto/gateway.client');
+    const { Gecko } = await import('../cripto/gecko.client');
+    // 1) Mint: base58 de 32 bytes. Datos reales de pump.fun y GeckoTerminal (2026-12-18).
+    must(cleanMint(' 9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump ') === '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump' && cleanMint('0xabc') === null && cleanMint('9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpumO') === null && cleanMint('abc') === null && cleanMint(null) === null, 'valida el mint');
+    must(bondingCurve('9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump') === 'FsGqWtusMuGZ3Le2sY7iNqAq3JrFE4PU15PfTHCKph8z' && bondingCurve('C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump') === 'H8ZqSxpf2aF3aFjHRSLJswD83f2HmTuxuA7X6bKzrWb2' && findPda([Buffer.from('global')], PUMP_PROGRAM)?.address === '4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf', 'la curva coincide con la real');
+    must(onCurve(b58decode('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263')!) === true, 'una dirección normal sí está en la curva ed25519');
+    // 2) Llaves en el entorno: con el modo cripto encendido el servidor no arranca.
+    must(JSON.stringify(keyLikeEnv({ SOLANA_PRIVATE_KEY: 'x', MY_MNEMONIC: 'y', PATH: '/bin', EMPTY_SEED: '' })) === '["MY_MNEMONIC","SOLANA_PRIVATE_KEY"]', 'detecta nombres de llave (y no los vacíos)');
+    let threw = ''; try { assertNoKeys(true, { WALLET_KEYPAIR: 'x' }); } catch (e) { threw = (e as Error).message; }
+    must(/no arranca/.test(threw) && /WALLET_KEYPAIR/.test(threw) && !/x'/.test(threw), 'con llaves, no arranca (y no muestra el valor)');
+    assertNoKeys(false, { WALLET_KEYPAIR: 'x' }); assertNoKeys(true, { PATH: '/bin' });
+    // 3) Gateway simulado: solo lectura, solo con token, la curva la pone el servidor.
+    const sent: any[] = [];
+    const fake: any = async (url: string, init: any) => {
+      const body = JSON.parse(init.body); sent.push({ url, auth: init.headers.Authorization, body });
+      const seat = url.split('/mcp/')[1];
+      if (body.method === 'tools/list') return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: [...READ_TOOLS[seat], 'journal_append', 'desk_memory_retain', 'exec_place'].map((name) => ({ name, description: 'd', inputSchema: { type: 'object', properties: { mint: {}, curve_account: {} }, required: ['mint', 'curve_account'] } })) } }));
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ seat, args: body.params.arguments }) }], isError: false } }));
+    };
+    const gw = new DeskGateway('http://gw', { rug: 'r'.repeat(32), scout: 's'.repeat(32) }, fake);
+    const names = (await gw.list()).map((t) => t.name);
+    must(!names.some((n) => /journal|memory|exec|kill/.test(n)) && names.includes('safety_score_report') && !names.includes('onchain_deployer_history') && !sent.some((x) => x.url.endsWith('/whale')), `solo lectura y solo asientos con token: ${names}`);
+    const sr = (await gw.list()).find((t) => t.name === 'safety_score_report')!;
+    must(!(sr.inputSchema as any).properties.curve_account && !(sr.inputSchema as any).required.includes('curve_account'), 'el modelo no tiene que dar la curva');
+    const n0 = sent.length;
+    const bad = await gw.call('exec_place', { mint: 'x' }), bad2 = await gw.call('journal_append', {}), bad3 = await gw.call('onchain_large_transfers', {});
+    must(!bad.ok && !bad2.ok && !bad3.ok && sent.length === n0, 'lo que escribe (o de un asiento sin token) no se envía nunca');
+    const ok = await gw.call('safety_score_report', { mint: '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump' });
+    must(ok.ok && (ok.data as any).seat === 'rug' && (ok.data as any).args.curve_account === 'FsGqWtusMuGZ3Le2sY7iNqAq3JrFE4PU15PfTHCKph8z' && sent.at(-1).auth === `Bearer ${'r'.repeat(32)}`, 'llama con el token de su asiento y la curva calculada');
+    // 4) GeckoTerminal simulado: ficha, tope por minuto y velas.
+    let gcalls = 0;
+    const gfake: any = async (url: string) => { gcalls++;
+      if (url.includes('/info')) return new Response(JSON.stringify({ data: { attributes: { name: 'Rug <b>Coin</b>', symbol: 'RUG', image_url: 'javascript:x', holders: { count: 85, distribution_percentage: { top_10: '98.7' } }, mint_authority: 'no', freeze_authority: 'yes', developer_address: 'Dev1', developer_holding_percentage: '12.5' } } }));
+      if (url.includes('/pools?')) return new Response(JSON.stringify({ data: [{ attributes: { address: 'Pool1', base_token_price_usd: '0.00002', reserve_in_usd: '1851.2', market_cap_usd: null, fdv_usd: '1500', pool_created_at: new Date(Date.now() - 18 * 3600_000).toISOString(), price_change_percentage: { h1: '0', h24: '-91.2' } }, relationships: { dex: { data: { id: 'pumpswap' } } } }] }));
+      return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: [[200, 1, 2, 0.5, 1.5, 10], [100, 1, 1, 1, 1, 1], ['x']] } } }));
+    };
+    const g = new Gecko(3, gfake);
+    const s = (await g.snapshot('Mint1'))!;
+    must(!/[<>]/.test(s.name) && s.symbol === 'RUG', 'quita marcas del nombre');
+    must(s.image === undefined && s.top10 === 98.7 && s.freezeAuthority === true && s.mintAuthority === false && s.liquidityUsd === 1851.2 && s.marketCapUsd === 1500 && s.change.h24 === -91.2 && Math.round(s.ageHours!) === 18 && s.developerHolding === 12.5 && s.dex === 'pumpswap', `ficha: ${JSON.stringify(s)}`);
+    await g.snapshot('Mint1'); must(gcalls === 2, 'memoria de 60 s');
+    const c = await g.candles('Pool1', '24h');
+    must(c.length === 2 && c[0].t === 100 && c[1].c === 1.5, 'velas ordenadas, filas raras fuera');
+    let limited = ''; try { await g.snapshot('Mint2'); } catch (e) { limited = (e as Error).message; }
+    must(/tope de consultas/.test(limited), 'tope por minuto propio');
+    const cfgSrc = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8');
+    must(/\['scout', 'rug', 'whale'\]\.map/.test(cfgSrc) && !/DESK_GATEWAY_TOKEN_SNIPER|DESK_GATEWAY_TOKEN_RISK|DESK_GATEWAY_TOKEN_EXIT/.test(cfgSrc), 'solo se leen los tokens de scout, rug y whale');
+    return 'mint y curva reales; con llaves no arranca; el gateway solo recibe lecturas con el token de su asiento; GeckoTerminal con memoria y tope';
+  });
+
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
     const { lostSession } = await import('../workshop/workshop.service');
     must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');

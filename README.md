@@ -164,6 +164,8 @@ En modo dueño se le puede escribir al avatar en la página y por Telegram (text
 
 Mientras el taller programa o se genera una imagen, arriba sale una franja animada con el avatar haciendo eso mismo: [docs/franja-de-trabajo.md](docs/franja-de-trabajo.md). El taller y su registro de ejecuciones: [docs/taller.md](docs/taller.md).
 
+Modo cripto (en construcción, solo dueño y solo lectura): análisis de riesgo de tokens de Solana con PumpGrok y tres modelos. [docs/cripto.md](docs/cripto.md).
+
 ## El panel del dueño
 
 Acceso por dispositivo registrado (cookie firmada), sin usuarios ni contraseñas en la conversación.
