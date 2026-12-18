@@ -117,6 +117,12 @@ const SCHEMA = [
   // Casos de evaluación del taller: un encargo real que Javier marcó para poder repetirlo (texto, estado anterior del proyecto y cómo salió).
   `CREATE TABLE IF NOT EXISTS eval_cases (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, task TEXT NOT NULL, base TEXT NOT NULL DEFAULT '', base_kb INTEGER NOT NULL DEFAULT 0, baseline TEXT NOT NULL DEFAULT '')`,
   // Resúmenes de las evaluaciones que Javier corre en su computador y sube al panel (solo cifras; nada se ejecuta).
+  // Modo cripto (fase 3): cada análisis del comité con su decisión. Las columnas de 24 h y 7 días las llena la fase 5.
+  `CREATE TABLE IF NOT EXISTS cripto_analyses (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, mint TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL DEFAULT '',
+     light TEXT NOT NULL, decided_by TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', jev_light TEXT NOT NULL DEFAULT '', jev_conf {{REAL}}, review INTEGER NOT NULL DEFAULT 0,
+     reviewed_at TEXT NOT NULL DEFAULT '', review_note TEXT NOT NULL DEFAULT '', price_usd {{REAL}}, liquidity_usd {{REAL}}, mcap_usd {{REAL}}, seconds INTEGER NOT NULL DEFAULT 0,
+     ballots TEXT NOT NULL DEFAULT '[]', evidence TEXT NOT NULL DEFAULT '', price_24h {{REAL}}, liquidity_24h {{REAL}}, at_24h TEXT NOT NULL DEFAULT '', price_7d {{REAL}}, liquidity_7d {{REAL}}, at_7d TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS cripto_analyses_mint ON cripto_analyses (mint)`,
   `CREATE TABLE IF NOT EXISTS eval_runs (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, uploaded_at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS job_gates (id {{ID}}, business TEXT NOT NULL, slug TEXT NOT NULL, run_at TEXT NOT NULL, pass INTEGER NOT NULL, at TEXT NOT NULL, gate TEXT NOT NULL, kind TEXT NOT NULL,
      ok INTEGER NOT NULL, exit_code INTEGER, seconds INTEGER NOT NULL DEFAULT 0, output TEXT NOT NULL DEFAULT '')`,

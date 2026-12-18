@@ -7,6 +7,10 @@ import { DeepSeekService } from '../llm/deepseek.service';
 import { CapableModelService } from '../llm/capable.service';
 import { UsageService } from '../usage/usage.service';
 import { ToolsService } from '../tools/tools.service';
+import { DecisionsService } from '../decisions/decisions.service';
+import { QUESTIONS } from '../decisions/questions';
+import { DbService } from '../db/db.service';
+import { BY_TEXT, Verdict, decideLight, floorHit } from './decide';
 import { asData } from '../tools/data';
 import { askReader } from '../workshop/reviewer';
 import { hookArgs } from '../workshop/hooks';
@@ -17,12 +21,12 @@ import { Gecko } from './gecko.client';
 import { cleanMint } from './solana';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
-export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; text: string }
+export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number }
 
 /**
  * Modo cripto (PumpGrok). Solo dueño, solo lectura, nunca firma ni envía transacciones.
  * Si CRIPTO_ENABLED está encendido y hay variables con nombre de llave, el servidor no arranca (guard.ts).
- * Fase 2: el comité (`analyze`). La decisión con reglas, la bitácora y el panel llegan en las fases siguientes.
+ * Fase 2: el comité (`analyze`). Fase 3: la decisión con reglas (decide.ts), Jev y la bitácora (tabla cripto_analyses).
  */
 @Injectable()
 export class CriptoService implements OnModuleInit {
@@ -33,7 +37,8 @@ export class CriptoService implements OnModuleInit {
   private running = new Map<string, Promise<Analysis>>();
   private day = { key: '', n: 0 };
   constructor(private readonly cfg: ConfigService, @Optional() private readonly deepseek?: DeepSeekService, @Optional() private readonly capable?: CapableModelService,
-    @Optional() private readonly usage?: UsageService, @Optional() private readonly tools?: ToolsService) {
+    @Optional() private readonly usage?: UsageService, @Optional() private readonly tools?: ToolsService,
+    @Optional() private readonly decisions?: DecisionsService, @Optional() private readonly db?: DbService) {
     assertNoKeys(cfg.cripto);
     this.gateway = new DeskGateway(cfg.deskGatewayUrl, cfg.deskGatewayTokens);
     this.gecko = new Gecko(cfg.geckoMinute);
@@ -69,7 +74,7 @@ export class CriptoService implements OnModuleInit {
     const health = this.gateway.configured ? await this.gateway.health() : false;
     const tools = health ? (await this.gateway.list()).map((t) => `${t.seat}/${t.name}`) : [];
     return { enabled: true, gateway: { configured: this.gateway.configured, health, tools }, committee: this.voters().map((v) => v.label),
-      recent: this.recent.slice(0, 10).map((a) => ({ id: a.id, mint: a.mint, at: a.at, seconds: a.seconds, name: a.evidence.gecko?.name, tally: tally(a.ballots), ballots: a.ballots })) };
+      recent: this.recent.slice(0, 10).map((a) => ({ id: a.id, mint: a.mint, at: a.at, seconds: a.seconds, name: a.evidence.gecko?.name, tally: tally(a.ballots), light: a.verdict.light, by: a.verdict.by, review: a.verdict.review, ballots: a.ballots })), pendingReview: (await this.history(100, true)).length };
   }
 
   private cached(mint: string) { const a = this.recent.find((x) => x.mint === mint); return a && Date.now() - Date.parse(a.at) < 10 * 60_000 ? a : undefined; }
@@ -117,6 +122,44 @@ export class CriptoService implements OnModuleInit {
     finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* carpeta ya borrada o del usuario taller */ } }
   }
 
+
+  /**
+   * Jev decide solo si está configurado (la capa de decisiones lo tiene como proveedor principal), respondió él mismo (sin
+   * respaldo), no está en modo sombra y no fue el valor por defecto. Lo demás: undefined o no usable, y decide la mayoría.
+   */
+  private async askJev(e: Evidence, ballots: Ballot[]): Promise<{ light: string; confidence: number | null; usable: boolean } | undefined> {
+    if (!this.decisions?.graded) return undefined;
+    try {
+      const d = await this.decisions.decide('cripto_semaforo', { evidencia: e.text, comite: ballots.map((b) => (b.vote ? `${b.label}: ${b.vote.light} (${b.vote.confidence}) ${b.vote.reasons.join(' ')}` : `${b.label}: abstención`)) },
+        QUESTIONS.cripto_semaforo, { subject: e.mint });
+      const r = d.decided.riesgo, used = d.answers.riesgo;
+      return { light: String(r.value), confidence: r.confidence, usable: !d.shadow && used.by === 'jev' && !used.backup };
+    } catch (err) { this.log.warn(`Jev no respondió: ${(err as Error).message}`); return undefined; }
+  }
+
+  /** Bitácora: una fila por análisis. Nunca detiene el análisis si la base falla. */
+  private async save(a: Analysis): Promise<number | undefined> {
+    if (!this.db) return undefined;
+    const g = a.evidence.gecko, v = a.verdict;
+    try {
+      const rows = await this.db.query<{ id: number }>('INSERT INTO cripto_analyses (business, at, mint, name, symbol, light, decided_by, reason, jev_light, jev_conf, review, price_usd, liquidity_usd, mcap_usd, seconds, ballots, evidence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id',
+        [this.cfg.businessId, a.at, a.mint, g?.name ?? '', g?.symbol ?? '', v.light, v.by, v.reason.slice(0, 300), v.jev?.light ?? '', v.jev?.confidence ?? null, v.review ? 1 : 0, g?.priceUsd ?? null, g?.liquidityUsd ?? null, g?.marketCapUsd ?? null, a.seconds, JSON.stringify(a.ballots), a.evidence.text.slice(0, 9000)]);
+      return rows[0]?.id;
+    } catch (err) { this.log.error(`No se pudo guardar el análisis: ${(err as Error).message}`); return undefined; }
+  }
+
+  /** Para el panel: los últimos análisis (los que esperan revisión primero si se pide). */
+  history(limit = 50, onlyReview = false) {
+    if (!this.db) return Promise.resolve([]);
+    return this.db.query(`SELECT id, at, mint, name, symbol, light, decided_by, reason, jev_light, jev_conf, review, reviewed_at, review_note, price_usd, liquidity_usd, mcap_usd, seconds, ballots FROM cripto_analyses WHERE business = $1${onlyReview ? ' AND review = 1 AND reviewed_at = \'\'' : ''} ORDER BY id DESC LIMIT $2`, [this.cfg.businessId, Math.min(500, Math.max(1, limit))]);
+  }
+  /** Javier marca como revisado un análisis sin mayoría (no cambia el semáforo: queda su nota). */
+  async markReviewed(id: number, note: string) {
+    if (!this.db) return false;
+    const r = await this.db.query('UPDATE cripto_analyses SET reviewed_at = $1, review_note = $2 WHERE id = $3 AND business = $4 AND review = 1 AND reviewed_at = \'\' RETURNING id', [new Date().toISOString(), String(note ?? '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 300), id, this.cfg.businessId]);
+    return r.length > 0;
+  }
+
   /** Junta la evidencia (GeckoTerminal + lecturas del gateway). Nunca lanza: lo que falla queda como "sin dato". */
   async evidence(mint: string): Promise<Evidence> {
     let gecko = null, geckoError: string | undefined;
@@ -144,9 +187,12 @@ export class CriptoService implements OnModuleInit {
       const left = Math.max(20_000, this.cfg.criptoTimeoutS * 1000 - (Date.now() - t0));
       const ballots = await Promise.all(voters.map((v) => v.ask(e, left)));
       this.usage?.add('cripto_analisis'); this.usage?.add('cripto_votos', ballots.filter((b) => b.vote).length); this.usage?.add('cripto_abstenciones', ballots.filter((b) => !b.vote).length);
-      const a: Analysis = { id: randomBytes(6).toString('hex'), mint: clean, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), evidence: e, ballots, text: ballotsText(e, ballots) };
+      const verdict = decideLight(ballots, floorHit(ballots) ? undefined : await this.askJev(e, ballots));
+      const a: Analysis = { id: randomBytes(6).toString('hex'), mint: clean, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), evidence: e, ballots, verdict, text: '' };
+      a.text = `${ballotsText(e, ballots)}\nDECISIÓN: ${verdict.light.toUpperCase()} (${BY_TEXT[verdict.by]}; ${verdict.reason}).${verdict.review ? ' Queda marcado para que Javier lo revise en el panel.' : ''}`;
+      a.row = await this.save(a);
       this.recent = [a, ...this.recent].slice(0, 30);
-      this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} en ${a.seconds} s`);
+      this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} → ${verdict.light} (${verdict.by}) en ${a.seconds} s`);
       return a;
     })().finally(() => this.running.delete(clean));
     this.running.set(clean, job);

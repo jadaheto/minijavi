@@ -24,6 +24,9 @@ export const KINDS = {
   // Taller (etapa B): forma de trabajo y tamaño de un encargo. Activo desde el primer dia (decision de Javier): en esta etapa
   // solo informa, porque el unico patron que se ejecuta es el agente unico; el tamaño si decide cuantos pasos se le dan.
   patron_taller: { label: 'Forma de trabajo de un encargo del taller', threshold: 0.4, shadow: false, budgetMs: 4000 },
+  // Modo cripto (fase 3): Jev decide el semáforo cuando el piso de seguridad no lo hizo. Activo desde el primer día (plan
+  // aprobado); con confianza < 0,6, sin Jev o en sombra decide la mayoría del comité (src/cripto/decide.ts).
+  cripto_semaforo: { label: 'Semáforo de riesgo de un token (modo cripto)', threshold: 0.6, shadow: false, budgetMs: 8000, compareRate: 0 },
 } satisfies Record<string, KindDef>;
 export type Kind = keyof typeof KINDS;
 
@@ -57,4 +60,8 @@ export const QUESTIONS = {
         'Exigente: una aplicación con lógica, varias partes que deben encajar, depurar algo difícil o un trabajo largo donde equivocarse sale caro'] },
   },
   patron_taller: PATTERN_QUESTIONS,
+  cripto_semaforo: {
+    riesgo: { type: 'choice', ask: 'Con los datos de este token de Solana y los votos del comité, ¿qué nivel de RIESGO DE RUG (estafa o retiro de la liquidez) corresponde? No es una recomendación de compra. En la duda, el de más riesgo.', fallback: 'rojo',
+      options: { verde: 'No hay señales fuertes de rug en los datos', amarillo: 'Hay señales de cuidado o faltan datos importantes', rojo: 'Hay señales fuertes de rug: autoridades activas, concentración muy alta, liquidez mínima, caída brusca o el creador con mucho suministro' } },
+  },
 } satisfies Record<Kind, Questions>;

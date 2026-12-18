@@ -4,7 +4,7 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base) y 2 (comité) hechas.
+Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base), 2 (comité) y 3 (decisión y bitácora) hechas.
 
 ## Piezas
 
@@ -33,7 +33,23 @@ que respondan) y se la da igual a los tres miembros, en paralelo:
   pedido otra vez en 10 minutos devuelve el resultado anterior. Tope `CRIPTO_ANALISIS_DIA` (30).
 - Cambio frente al plan: Claude Code NO se conecta al gateway (eso le daría un token del gateway al usuario `taller`); recibe
   la misma evidencia que los otros dos, así comparan lo mismo.
-- En esta fase solo se cuentan los votos. La decisión con reglas (piso de seguridad, Jev, mayoría) llega en la fase 3.
+
+## La decisión (fase 3)
+
+Las reglas están en código (`src/cripto/decide.ts`), en este orden:
+
+1. **Piso de seguridad**: si algún miembro votó rojo con confianza 0,7 o más, el resultado es rojo. Nada lo baja, y en ese
+   caso ni se le pregunta a Jev.
+2. **Jev** (solo con `JEV_API_KEY`): tipo de decisión `cripto_semaforo`, activo desde el primer día. Recibe la evidencia y
+   los votos. Su respuesta solo cuenta si la dio él (no el respaldo), fuera de modo sombra y con confianza de 0,6 o más.
+   El umbral y la sombra se cambian en panel → Decisiones.
+3. **Mayoría**: un color con al menos 2 votos de los 3.
+4. **Sin mayoría** (votos repartidos, o menos de dos votos válidos): rojo, y queda para que Javier lo revise.
+
+Cada análisis queda en la tabla `cripto_analyses` (va en el respaldo diario): token, decisión, quién decidió y por qué,
+lo que dijo Jev, los votos, la evidencia y precio, liquidez y capitalización de ese momento (las columnas de 24 h y 7 días
+las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1` = solo los que esperan revisión) y
+`POST /owner/cripto/analisis/:id/revisado {nota}` (marcar como revisado no cambia el semáforo). La pantalla llega en la fase 4.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

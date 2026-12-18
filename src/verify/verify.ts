@@ -1050,6 +1050,53 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'votos validados a mano (con un reintento), abstenciones, Claude Code de solo lectura en carpeta vacía, tope diario y resultado como dato';
   });
 
+  await check('Modo cripto, decisión: piso de seguridad, Jev, mayoría, sin mayoría a revisión y bitácora en la base', async () => {
+    const { decideLight } = await import('../cripto/decide');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const B = (voter: string, light?: string, confidence = 0.5): any => ({ voter, label: voter, ok: !!light, seconds: 1, ...(light ? { vote: { light, confidence, reasons: ['x'], missing: [] } } : { abstain: 'no' }) });
+    // 1) Reglas puras.
+    let v = decideLight([B('a', 'verde', 0.9), B('b', 'verde', 0.9), B('c', 'rojo', 0.7)], { light: 'verde', confidence: 0.99, usable: true });
+    must(v.light === 'rojo' && v.by === 'piso' && !v.review, 'un rojo con 0,7 gana aunque todos los demás y Jev digan verde');
+    v = decideLight([B('a', 'verde', 0.9), B('b', 'verde', 0.9), B('c', 'rojo', 0.69)], { light: 'amarillo', confidence: 0.6, usable: true });
+    must(v.light === 'amarillo' && v.by === 'jev' && v.jev?.used, 'bajo el piso, decide Jev con confianza ≥ 0,6');
+    v = decideLight([B('a', 'verde', 0.9), B('b', 'verde', 0.9), B('c', 'rojo', 0.5)], { light: 'amarillo', confidence: 0.59, usable: true });
+    must(v.light === 'verde' && v.by === 'mayoria' && v.jev && !v.jev.used, 'Jev con poca confianza → mayoría');
+    v = decideLight([B('a', 'verde', 0.9), B('b', 'verde', 0.9), B('c')], { light: 'rojo', confidence: 0.95, usable: false });
+    must(v.light === 'verde' && v.by === 'mayoria', 'Jev en sombra o por respaldo no decide');
+    v = decideLight([B('a', 'verde'), B('b', 'amarillo'), B('c', 'rojo', 0.4)]);
+    must(v.light === 'rojo' && v.by === 'sin_mayoria' && v.review, 'repartidos → rojo y a revisión');
+    v = decideLight([B('a', 'verde', 0.9), B('b'), B('c')]);
+    must(v.light === 'rojo' && v.review && /solo 1 voto/.test(v.reason), 'un solo voto no alcanza');
+    // 2) Con el servicio y la base de verdad: Jev no se consulta si ya decidió el piso; la fila queda guardada; revisar.
+    const db = noJev.db, asked: any[] = [];
+    const decisions: any = { graded: true, decide: async (_k: string, state: any) => { asked.push(state); return { shadow: false, decided: { riesgo: { value: 'amarillo', confidence: 0.8 } }, answers: { riesgo: { value: 'amarillo', confidence: 0.8, by: 'jev', backup: false } } }; } };
+    let script = ['{"semaforo":"verde","confianza":0.6,"motivos":["a"]}'];
+    const deepseek: any = { json: async () => ({ text: script.shift() ?? '{"semaforo":"verde","confianza":0.6,"motivos":["a"]}', tokens: 1 }) };
+    const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: '{"semaforo":"rojo","confianza":0.4,"motivos":["b"]}' }; } };
+    const cfg: any = { cripto: true, businessId: 'principal', deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 30, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    const svc = new CriptoService(cfg, deepseek, capable, { add: () => {} } as any, undefined, decisions, db);
+    (svc as any).gecko = new Gecko(30, (async () => new Response(JSON.stringify({ data: { attributes: { name: 'Tok', symbol: 'T' } } }))) as any);
+    const a = await svc.analyze('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263');
+    must(a.verdict.by === 'jev' && a.verdict.light === 'amarillo' && asked.length === 1 && /DECISIÓN: AMARILLO/.test(a.text) && Array.isArray(asked[0].comite), `Jev decide con evidencia y votos: ${a.text}`);
+    const row = (await db.query('SELECT * FROM cripto_analyses WHERE id = $1', [a.row]))[0];
+    must(row && row.light === 'amarillo' && row.decided_by === 'jev' && row.jev_light === 'amarillo' && JSON.parse(row.ballots).length === 2 && row.review === 0, `fila guardada: ${JSON.stringify(row)}`);
+    capable.chat = async function* () { yield { type: 'text', delta: '{"semaforo":"rojo","confianza":0.95,"motivos":["concentración"]}' }; };
+    const b = await svc.analyze('C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump');
+    must(b.verdict.by === 'piso' && asked.length === 1, 'con el piso no se gasta una consulta a Jev');
+    decisions.graded = false; capable.chat = async function* () { yield { type: 'text', delta: '{"semaforo":"amarillo","confianza":0.5,"motivos":["c"]}' }; };
+    const c = await svc.analyze('9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump');
+    must(c.verdict.by === 'sin_mayoria' && c.verdict.light === 'rojo' && asked.length === 1, 'sin Jev y sin mayoría: rojo y a revisión');
+    const pending = await svc.history(50, true);
+    must(pending.length === 1 && pending[0].id === c.row, 'la bandeja de revisión tiene solo ese');
+    must(await svc.markReviewed(c.row!, 'Lo vi <b>yo</b>') && !(await svc.markReviewed(c.row!, 'otra vez')) && !(await svc.markReviewed(a.row!, 'no aplica')), 'revisar una sola vez y solo lo que espera revisión');
+    const rev = (await db.query('SELECT review_note FROM cripto_analyses WHERE id = $1', [c.row]))[0];
+    must(!/[<>]/.test(rev.review_note) && (await svc.history(50, true)).length === 0, 'nota limpia y bandeja vacía');
+    const { KINDS } = await import('../decisions/questions');
+    must(KINDS.cripto_semaforo.shadow === false && KINDS.cripto_semaforo.threshold === 0.6, 'Jev activo desde el primer día con umbral 0,6');
+    return 'piso de seguridad, Jev (solo él, fuera de sombra, ≥ 0,6), mayoría, sin mayoría → rojo y revisión; cada análisis guardado con su decisión';
+  });
+
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
     const { lostSession } = await import('../workshop/workshop.service');
     must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');

@@ -193,6 +193,17 @@ export class OwnerController {
   /** Modo cripto: estado del gateway de PumpGrok (solo lectura). */
   @Get('cripto/estado')
   async criptoStatus(@Req() req: Request) { this.require(req); return this.cripto ? this.cripto.status() : { enabled: false }; }
+  /** Modo cripto: bitácora de análisis (`?revisar=1` = solo los que esperan revisión). */
+  @Get('cripto/analisis')
+  async criptoHistory(@Req() req: Request, @Query('revisar') review?: string) { this.require(req); if (!this.cripto?.enabled) return { enabled: false, items: [] }; return { enabled: true, items: await this.cripto.history(100, review === '1') }; }
+  /** Modo cripto: marcar como revisado un análisis sin mayoría. */
+  @Post('cripto/analisis/:id/revisado')
+  async criptoReviewed(@Req() req: Request, @Param('id') id: string, @Body() body: { nota?: string }) {
+    this.require(req);
+    if (!this.cripto?.enabled) throw new NotFoundException();
+    if (!(await this.cripto.markReviewed(Number(id), String(body?.nota ?? '')))) throw new NotFoundException('no hay un análisis pendiente de revisión con ese número');
+    return { ok: true };
+  }
 
   @Get('jobs')
   async jobs(@Req() req: Request) { this.require(req); return { jobs: await this.workshop.jobs(100), passes: await this.workshop.passes(150), promptDays: this.cfg.tallerPromptDays, hooks: this.workshop.hooks.mode }; }
