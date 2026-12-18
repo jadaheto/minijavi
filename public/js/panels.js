@@ -342,7 +342,7 @@ function cripto(msg) {
 const usdSigned = (v) => `${v < 0 ? '−' : v > 0 ? '+' : ''}${num(Math.abs(v), 2)} USD`;
 async function drawPosition(box, p) {
   const rows = (p.candles || []).filter((r) => Array.isArray(r) && r.length >= 6 && r.every((x) => Number.isFinite(Number(x))));
-  if (rows.length < 2) { box.replaceChildren(el('p', 'cr-empty', p.why || 'Aún no hay suficientes velas desde la entrada.')); return; }
+  if (rows.length < 2) { box.classList.add('pp-chart-empty'); box.replaceChildren(el('p', 'cr-empty', p.why || 'Recién abierta: la gráfica aparece cuando haya precio de al menos 30 minutos.')); return; }
   const L = await loadCharts(); if (!box.isConnected) return;
   const ref = Math.abs(p.priceIn || rows.at(-1)[4]) || 1, precision = Math.min(12, Math.max(2, Math.ceil(-Math.log10(ref)) + 3));
   const chart = L.createChart(box, { autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#9aa6b8', fontSize: 11, attributionLogo: true },
@@ -358,6 +358,7 @@ async function drawPosition(box, p) {
 }
 function papel(msg) {
   const wrap = el('div', 'pnl-papel'), s = msg.summary || {};
+  if (msg.event) wrap.append(el('p', 'pp-event', msg.event)); // lo que Javier acaba de decidir en el panel
   const sum = el('div', 'pp-sum');
   const stat = (label, value, tone) => { const c = el('section', `pp-stat ${tone || ''}`); c.append(el('small', '', label), el('b', '', value)); return c; };
   sum.append(stat('Abiertas', String(s.open ?? 0)), stat('Cerradas', String(s.closed ?? 0)), stat('Neto en papel', usdSigned(s.net || 0), s.net > 0 ? 'ok' : s.net < 0 ? 'bad' : ''), stat('Con ganancia', s.winRate === null || s.winRate === undefined ? '—' : `${s.winRate} %`));

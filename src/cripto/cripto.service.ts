@@ -23,6 +23,7 @@ import { OutcomeRow, outcome, paperPnl, ranking } from './paper';
 import { cleanMint } from './solana';
 import { AlertsService } from '../ops/alerts.service';
 import { NoticeInput, emitNotice } from '../notices/bus';
+import { emitPaperPanel } from './paper-bus';
 import { EXIT_TEXT, ExitReason, PaperStats, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
@@ -286,6 +287,7 @@ export class CriptoService implements OnModuleInit {
     if (!approve) {
       const next = row.status === 'pendiente' ? 'descartada' : 'abierta';
       const r = await this.db.query('UPDATE cripto_paper SET status = $1, decided_at = $2 WHERE id = $3 AND status = $4 RETURNING id', [next, now, id, row.status]);
+      if (r.length) this.showPaper(row.status === 'pendiente' ? `Descartaste la solicitud #${id}.` : `Dejaste abierta la posición #${id}: no se cerró.`);
       return r.length ? { ok: true } : { ok: false, error: 'ya se decidió' };
     }
     let price: number | undefined; try { price = (await this.gecko.snapshot(row.mint))?.priceUsd; } catch { /* abajo */ }
@@ -293,8 +295,11 @@ export class CriptoService implements OnModuleInit {
     const r = row.status === 'pendiente'
       ? await this.db.query("UPDATE cripto_paper SET status = 'abierta', price_in = $1, at_in = $2, decided_at = $3 WHERE id = $4 AND status = 'pendiente' RETURNING id", [price, now, now, id])
       : await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3 WHERE id = $4 AND status = 'cierre_pendiente' RETURNING id", [price, now, now, id]);
+    if (r.length) this.showPaper(row.status === 'pendiente' ? `Aprobaste la #${id}: quedó abierta en papel a ${price.toPrecision(3)} USD.` : `Cerraste la #${id} en papel a ${price.toPrecision(3)} USD.`);
     return r.length ? { ok: true, price } : { ok: false, error: 'ya se decidió' };
   }
+  /** Tras una decisión de Javier en el panel: el panel «Posiciones en papel» aparece en la página del avatar si está abierta. Nunca falla. */
+  private showPaper(event: string) { void this.paperPanel().then((p) => emitPaperPanel({ ...p, event }), (e) => this.log.warn(`panel de papel: ${(e as Error).message}`)); }
 
   /** Posiciones con su ganancia o pérdida en papel (precio actual para las abiertas; si GeckoTerminal no responde, sin cifra). */
   async paperList() {
@@ -454,14 +459,16 @@ ${a.mint}${link}`,
   }
 
   /** Para el resumen de la mañana: lo que encontró la escucha y lo que pasó en el papel automático desde `since`. */
-  async morning(since: string): Promise<{ found: number; names: string[]; opened: number; closed: number; net: number } | undefined> {
+  async morning(since: string): Promise<{ found: number; names: string[]; opened: number; closed: number; net: number; open: { id: number; name: string; auto: boolean; pct?: number; pnl?: number }[] } | undefined> {
     if (!this.enabled || !this.db) return undefined;
     const found = await this.db.query<{ name: string; reason: string }>("SELECT name, reason FROM cripto_seen WHERE business = $1 AND stage = 'analizado' AND reason IN ('verde', 'amarillo') AND at >= $2 ORDER BY id DESC LIMIT 20", [this.cfg.businessId, since]);
     const paper = await this.db.query<{ at_in: string; at_out: string; status: string; usd: number; price_in: number | null; price_out: number | null }>("SELECT at_in, at_out, status, usd, price_in, price_out FROM cripto_paper WHERE business = $1 AND origin = 'auto' AND (at_in >= $2 OR at_out >= $3)", [this.cfg.businessId, since, since]);
     const closed = paper.filter((x) => x.status === 'cerrada' && x.at_out >= since);
     const net = Math.round(closed.reduce((t, x) => t + (paperPnl(Number(x.usd), x.price_in, x.price_out)?.pnl ?? 0), 0) * 100) / 100;
-    const out = { found: found.length, names: found.slice(0, 3).map((f) => `${f.name} (${f.reason})`), opened: paper.filter((x) => x.at_in >= since).length, closed: closed.length, net };
-    return out.found || out.opened || out.closed ? out : undefined;
+    const open = (await this.paperList()).filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').slice(0, 6)
+      .map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pct: p.pnl?.pct, pnl: p.pnl?.pnl }));
+    const out = { found: found.length, names: found.slice(0, 3).map((f) => `${f.name} (${f.reason})`), opened: paper.filter((x) => x.at_in >= since).length, closed: closed.length, net, open };
+    return out.found || out.opened || out.closed || out.open.length ? out : undefined;
   }
 
   listenText(st: Awaited<ReturnType<CriptoService['listenStatus']>>): string {
@@ -501,7 +508,7 @@ ${a.mint}${link}`,
         hoursLeft: isAuto && p.at_in ? Math.max(0, Math.round((r.hours - (now - Date.parse(p.at_in)) / 3_600_000) * 10) / 10) : undefined,
         stop: isAuto && price ? price * (1 - r.stopPct / 100) : undefined, take: isAuto && price ? price * (1 + r.takePct / 100) : undefined, candles, why });
     }
-    return { kind: 'papel', title: 'Posiciones en papel', rules: { stopPct: r.stopPct, takePct: r.takePct, hours: r.hours },
+    return { kind: 'papel', title: 'Posiciones en papel', event: '', rules: { stopPct: r.stopPct, takePct: r.takePct, hours: r.hours },
       summary: { open: rows.filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').length, closed: allClosed.length, net, winRate: allClosed.length ? Math.round((wins / allClosed.length) * 100) : null,
         autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net },
       open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out })),

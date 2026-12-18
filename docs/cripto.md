@@ -114,6 +114,9 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
   cerradas, neto en papel, % con ganancia, avance hacia las 50 cerradas), una tarjeta por posición abierta con la gráfica
   del precio desde la entrada (velas de GeckoTerminal cada 15 min o cada hora; la línea punteada es el precio de entrada;
   hasta 3 con gráfica por las consultas) y las últimas cerradas con su motivo. En Telegram y la placa, solo el texto.
+  Cuando Javier aprueba, descarta o cierra una posición en el panel del dueño, ese mismo panel aparece solo en la página del
+  avatar si la tiene abierta en modo dueño, con lo que acaba de decidir arriba (aviso interno `src/cripto/paper-bus.ts`).
+  El resumen de la mañana (la primera vez que abre el avatar cada día y el de Telegram) trae las posiciones abiertas con su %.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

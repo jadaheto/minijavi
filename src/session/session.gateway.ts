@@ -1,3 +1,4 @@
+import { onPaperPanel } from '../cripto/paper-bus';
 import { IdeasService } from '../ideas/ideas.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { RoutinesService } from '../routines/routines.service';
@@ -475,6 +476,8 @@ export class SessionGateway implements OnGatewayConnection {
     // Progreso del encargo: la pantalla del dueño muestra el fondo de trabajo, el estado y el codigo en las gafas.
     this.workshop.onAudit((p) => { for (const [s, client] of this.owners) this.auditNote(client, s, p.slug); });
     this.workshop.onProgress((w) => { for (const [, client] of this.owners) this.send(client, { type: 'work', ...w, spoken: undefined }); });
+    // Modo cripto: Javier aprobó o cerró una posición en papel en el panel → si tiene el avatar abierto, ve el panel ahí.
+    onPaperPanel((p) => { for (const [s, client] of this.owners) if (s.ready && !s.gadget && !s.callerPhone) { this.send(client, { type: 'panel', ...p }); s.lastActivity = Date.now(); } });
   }
   private readonly owners = new Map<Session, WebSocket>();
 

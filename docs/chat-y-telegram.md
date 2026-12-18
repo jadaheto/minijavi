@@ -281,7 +281,7 @@ hasta que lo apruebes ahí; no hay dinero real. Detalle en `docs/cripto.md`. Por
 dirección así no se puede dictar; se escribe en el chat de la página o aquí.
 La **escucha** mira sola cada pocos minutos los tokens nuevos de Solana y te avisa aquí los que salen verde o amarillo
 (de noche no escribe: quedan para el resumen de la mañana). Con verde abre sola una posición **en papel** y la cierra sola
-por reglas. Pregunta «¿cómo va la escucha cripto?» o pide «pausa la escucha cripto» / «reanúdala». «Muéstrame mis posiciones en papel» trae en la página un panel con la gráfica de cada posición; aquí llega en texto.
+por reglas. Pregunta «¿cómo va la escucha cripto?» o pide «pausa la escucha cripto» / «reanúdala». «Muéstrame mis posiciones en papel» trae en la página un panel con la gráfica de cada posición; aquí llega en texto. Si apruebas o cierras una posición en el panel del dueño con el avatar abierto, el panel aparece solo en el avatar. El resumen de la mañana trae las posiciones abiertas.
 
 ## 3. Lo que no se hace por Telegram
 

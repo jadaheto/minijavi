@@ -1311,10 +1311,24 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must(pp?.kind === 'papel' && pp.summary.closed === 1 && pp.summary.net === -35 && pp.closed[0].reason === 'perdida' && /gráfica/.test(shown.text), `panel de posiciones en papel con resumen y cerradas: ${JSON.stringify(pp?.summary)}`);
       const tg = await tools.run('cripto_papel', '{"accion":"ver"}', true, { origin: '', show: () => {}, source: 'telegram' });
       must(!tg.panel && /desde la entrada|cerró por/.test(tg.text), 'por Telegram, solo el texto');
+      // Decidir en el panel del dueño → el panel aparece en el avatar (por el aviso interno) con lo que se decidió.
+      const { onPaperPanel } = await import('../cripto/paper-bus');
+      const got: any[] = []; const stop = onPaperPanel((x) => got.push(x));
+      try {
+        const req = await svc.paperCreate(GOOD, 40, 'panel'); must(req.ok, 'pedida');
+        state.price = 1; await svc.paperDecide((req as any).id, true);
+        for (let i = 0; i < 50 && !got.length; i++) await new Promise((r) => setTimeout(r, 20));
+        must(got[0]?.kind === 'papel' && /Aprobaste la #/.test(got[0].event) && got[0].open.some((o: any) => o.id === (req as any).id), `aprobar avisa al avatar con el panel: ${got[0]?.event}`);
+        await svc.paperClose((req as any).id, 'panel'); await svc.paperDecide((req as any).id, true);
+        for (let i = 0; i < 50 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+        must(/Cerraste la #/.test(got[1]?.event ?? ''), 'cerrar también');
+      } finally { stop(); }
+      const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8');
+      must(/onPaperPanel\(\(p\) => \{ for \(const \[s, client\] of this\.owners\) if \(s\.ready && !s\.gadget && !s\.callerPhone\)/.test(gws), 'la sesión lo muestra solo al dueño con pantalla');
       // 4) Una posición de Javier no se cierra sola; el pool desaparecido cierra solo las automáticas.
       await db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, price_in, at_in, origin) VALUES ($1, $2, $3, 'Mía', '', 50, 'abierta', 'voz', 1, $4, '')", [biz, ago(1), RUG, ago(1)]);
       state.price = 0.2; await svc.watchOpen();
-      const mine = (await db.query<any>("SELECT status, alerts FROM cripto_paper WHERE business = $1 AND origin = ''", [biz]))[0];
+      const mine = (await db.query<any>("SELECT status, alerts FROM cripto_paper WHERE business = $1 AND origin = '' AND name = 'Mía'", [biz]))[0];
       must(mine.status === 'abierta' && /baja/.test(mine.alerts), 'la de Javier solo avisa');
       // 5) Tope diario de análisis automáticos, pausa, herramienta y rutas.
       await db.query('DELETE FROM cripto_seen WHERE business = $1', [biz]); state.price = 1; state.liq = 50000;
@@ -1333,7 +1347,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       await ctl.criptoListenSet({ headers: { cookie: 'minijavi_owner=bueno' } }, { accion: 'reanudar' });
       must(!(await svc.listenStatus()).paused, 'reanudar desde el panel');
       const m = await svc.morning(ago(24));
-      must(m && m.found >= 1 && m.closed === 1, 'entra al resumen de la mañana');
+      must(m && m.found >= 1 && m.closed >= 1 && m.open.length >= 1 && m.open.every((o: any) => typeof o.id === 'number'), `entra al resumen de la mañana, con las abiertas: ${JSON.stringify(m?.open)}`);
       return 'filtros (liquidez, edad, autoridades, top 10); uno por vuelta; verde → aviso y papel automático; vigilancia con aviso único; cierre por pérdida; las de Javier no se cierran solas; tope diario; pausa; solo dueño';
     } finally {
       off();
