@@ -1192,6 +1192,57 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'rug = −80 % o pool desaparecido; ranking por miembro, Jev y comité; papel: bandeja → aprobar anota el precio una vez, ganancia en papel, cierre también por bandeja';
   });
 
+  await check('Modo cripto, de punta a punta: pedir un análisis al avatar, ver el panel, guardar la decisión, anotar en papel, aprobar en el panel, revisar a las 24 h y ver el ranking', async () => {
+    const { ToolsService } = await import('../tools/tools.service');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { OwnerController } = await import('../owner/owner.controller');
+    const db = noJev.db, biz = 'cripto-e2e';
+    const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [] } as any, {} as any, P.actions, P.approvals);
+    let price = 2;
+    const geckoFake = (async (url: string) => url.includes('/info') ? new Response(JSON.stringify({ data: { attributes: { name: 'Fin', symbol: 'FIN', freeze_authority: 'yes', holders: { distribution_percentage: { top_10: '97' } } } } }))
+      : url.includes('/ohlcv/') ? new Response(JSON.stringify({ data: { attributes: { ohlcv_list: [[1, 2, 2, 2, 2, 5], [2, 2, 3, 1, 2, 6]] } } }))
+      : new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolF', base_token_price_usd: String(price), reserve_in_usd: '900' } }] }))) as any;
+    const votes = ['{"semaforo":"rojo","confianza":0.9,"motivos":["autoridad de congelar activa"]}', '{"semaforo":"rojo","confianza":0.8,"motivos":["concentración"]}'];
+    const deepseek: any = { json: async () => ({ text: votes[0], tokens: 1 }) };
+    const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: votes[1] }; } };
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    const svc = new CriptoService(cfg, deepseek, capable, usage, tools, undefined, db);
+    (svc as any).gecko = new Gecko(1000, geckoFake); (svc as any).gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    svc.onModuleInit(); clearInterval((svc as any).timer);
+    // 1) Las herramientas existen solo para el dueño.
+    const pub = (await tools.definitions(false)).map((d: any) => d.function.name), own = (await tools.definitions(true)).map((d: any) => d.function.name);
+    must(!pub.includes('analizar_token') && !pub.includes('cripto_papel') && own.includes('analizar_token') && own.includes('cripto_papel'), 'solo en sesiones del dueño');
+    must(/no existe/.test((await tools.run('analizar_token', '{"mint":"x"}', false)).text), 'un visitante no puede llamarla');
+    // 2) Pedir el análisis como lo haría la conversación: responde ya, el panel avanza y el aviso llega con el panel final.
+    const mint = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', shown: any[] = [], notes: any[] = [];
+    const first = await tools.run('analizar_token', JSON.stringify({ mint }), true, { origin: '', show: (m: any) => shown.push(m), notify: (n: any) => notes.push(n) });
+    must(/Empecé/.test(first.text), 'responde de inmediato');
+    for (let i = 0; i < 100 && !notes.length; i++) await new Promise((r) => setTimeout(r, 20));
+    must(notes[0]?.panel?.stage === 'listo' && notes[0].panel.verdict.light === 'rojo' && notes[0].panel.verdict.by === 'piso' && /<<<DATOS/.test(notes[0].text) && shown.some((m) => m.stage === 'votando'), 'panel en vivo y aviso final con el panel y el resultado como dato');
+    // 3) Anotar en papel por la conversación, aprobar desde el panel del dueño, revisar a las 24 h y ver el ranking.
+    const paper = await tools.run('cripto_papel', JSON.stringify({ accion: 'nueva', mint, monto_usd: 50 }), true, { origin: '' });
+    must(/bandeja/.test(paper.text), 'la posición queda en la bandeja');
+    const ownerStub: any = { verify: (c?: string) => (c === 'minijavi_owner=bueno' ? { id: 'd1' } : null) };
+    const ctl: any = new (OwnerController as any)(ownerStub, ...Array(19).fill(undefined), undefined, undefined, undefined, svc);
+    const req = (cookie?: string) => ({ headers: { cookie } }) as any;
+    let denied = 0; for (const f of [() => ctl.criptoHistory(req()), () => ctl.criptoPaper(req()), () => ctl.criptoRanking(req()), () => ctl.criptoPaperDecide(req(), '1', { decision: 'aprobar' })]) { try { await f(); } catch (e: any) { if (e?.status === 401 || e?.getStatus?.() === 401) denied++; } }
+    must(denied === 4, 'sin la cookie del dueño, las rutas responden 401');
+    const tray = (await ctl.criptoPaper(req('minijavi_owner=bueno'))).items.find((x: any) => x.status === 'pendiente');
+    const ok = await ctl.criptoPaperDecide(req('minijavi_owner=bueno'), String(tray.id), { decision: 'aprobar' });
+    must(ok.price === 2, 'aprobar desde el panel anota el precio');
+    const hist = await ctl.criptoHistory(req('minijavi_owner=bueno'));
+    must(hist.items.length === 1 && hist.items[0].light === 'rojo' && hist.items[0].outcome.known === false, 'la bitácora tiene el análisis, aún sin resultado');
+    await db.query('UPDATE cripto_analyses SET at = $1 WHERE business = $2', [new Date(Date.now() - 25 * 3600_000).toISOString(), biz]);
+    price = 0.1; must(await svc.checkOutcomes() === 1, 'la revisión de 24 h corre');
+    const after = await ctl.criptoHistory(req('minijavi_owner=bueno')), rank = await ctl.criptoRanking(req('minijavi_owner=bueno'));
+    must(after.items[0].outcome.rug === true && rank.evaluated === 1 && rank.rows.find((r: any) => r.who === 'Decisión del comité').hits === 1, 'resultado (rug) y ranking');
+    const pnl = (await ctl.criptoPaper(req('minijavi_owner=bueno'))).items.find((x: any) => x.id === tray.id).pnl;
+    must(pnl.pnl === -47.5 && pnl.pct === -95, `ganancia en papel con el precio nuevo: ${JSON.stringify(pnl)}`);
+    await db.query('DELETE FROM cripto_analyses WHERE business = $1', [biz]); await db.query('DELETE FROM cripto_paper WHERE business = $1', [biz]);
+    return 'solo dueño; pedido → panel en vivo → decisión guardada → papel en la bandeja → aprobado en el panel (401 sin cookie) → revisión de 24 h → rug y ranking → pérdida en papel';
+  });
+
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
     const { lostSession } = await import('../workshop/workshop.service');
     must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');

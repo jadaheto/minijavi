@@ -4,7 +4,8 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 a 5 hechas: base, comité, decisión y bitácora, voz y panel, y lo que pasó después con posiciones en papel.
+Estado: en construcción por fases (rama `feature/modo-cripto`). Las seis fases están hechas en la rama: base, comité, decisión y bitácora, voz y panel, lo que pasó después con
+posiciones en papel, y pruebas de punta a punta. Falta desplegarlo y probarlo en producción.
 
 ## Piezas
 
@@ -114,6 +115,27 @@ asiento sniper (sin token) da 503.
 `CRIPTO_ENABLED`, `DESK_GATEWAY_URL`, `DESK_GATEWAY_TOKEN_SCOUT|RUG|WHALE`, `SOLANA_RPC_URL` (para el gateway),
 `CRIPTO_TIEMPO_S` (120), `CRIPTO_GECKO_POR_MINUTO` (8), `CRIPTO_ANALISIS_DIA` (30), `CRIPTO_MODELO_CLAUDE`. Con `CRIPTO_ENABLED=true` el servidor no arranca si hay variables
 con nombre de llave (`PRIVATE_KEY`, `SECRET_KEY`, `MNEMONIC`, `SEED`, `KEYPAIR`, `PHANTOM`, `WALLET_SECRET`).
+
+## Cómo encenderlo en producción
+
+1. Desplegar el gateway de PumpGrok como servicio aparte (sección de arriba), sin puerto público y **sin** desk-signer.
+2. En el servicio del avatar: `CRIPTO_ENABLED=true`, `DESK_GATEWAY_URL=http://pumpgrok-gateway:8787` y los tres tokens
+   (`DESK_GATEWAY_TOKEN_SCOUT|RUG|WHALE`, los mismos del gateway). Opcionales: `CRIPTO_ANALISIS_DIA`, `CRIPTO_MODELO_CLAUDE`,
+   `CRIPTO_TIEMPO_S`, `CRIPTO_GECKO_POR_MINUTO`. Sin gateway funciona igual solo con GeckoTerminal.
+3. Revisar que NO haya variables con nombre de llave (`PRIVATE_KEY`, `MNEMONIC`, `SEED`, `KEYPAIR`…): si las hay, el
+   avatar no arranca (a propósito).
+4. Detener el servicio antes de desplegar (puertos UDP de las llamadas), desplegar, y probar: en el chat de la página
+   «analiza este token: <mint>», luego panel → Cripto.
+
+Sin el modo encendido nada de esto existe: ni las herramientas, ni la sección del panel, ni la revisión de cada 30 minutos.
+
+## Cómo se comprobó (2026-12-18)
+
+- `npm run verificar`: seis comprobaciones del modo cripto (base, comité, decisión, panel, después y de punta a punta).
+- Con servicios reales en local: DeepSeek, Claude Code (Haiku), gpt-6.2-astra, Jev, GeckoTerminal y el gateway de PumpGrok
+  en Docker; PostgreSQL 17 en Docker; la página y el panel del dueño en Chrome sin interfaz (1280 y 400 px).
+- SIN PROBAR: producción (Easypanel, usuario `taller` en Docker), Telegram real, un navegador real y el celular, la voz, la
+  revisión de 7 días con datos reales y el cron corriendo solo durante días.
 
 ## Licencia
 
