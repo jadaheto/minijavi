@@ -23,4 +23,8 @@ for (const f of gsap) { mkdirSync(join(root, 'public', 'vendor', 'gsap'), { recu
 // Tipografias del panel del dueño (OFL 1.1), servidas desde aqui: el panel no depende de Google Fonts.
 const fonts = [['@fontsource-variable/bricolage-grotesque', 'bricolage-grotesque-latin-wght-normal.woff2'], ['@fontsource-variable/figtree', 'figtree-latin-wght-normal.woff2']];
 for (const [pkg, f] of fonts) { mkdirSync(join(root, 'public', 'vendor', 'fonts'), { recursive: true }); cpSync(join(root, 'node_modules', pkg, 'files', f), join(root, 'public', 'vendor', 'fonts', f)); }
+// Lightweight Charts (Apache-2.0, TradingView) para la gráfica del modo cripto. Su licencia pide el aviso de su NOTICE y un
+// enlace a tradingview.com en la página: los pone el panel (logo `attributionLogo` y la línea de crédito).
+mkdirSync(join(root, 'public', 'vendor', 'lightweight-charts'), { recursive: true });
+for (const f of ['dist/lightweight-charts.standalone.production.mjs', 'LICENSE']) cpSync(join(root, 'node_modules', 'lightweight-charts', f), join(root, 'public', 'vendor', 'lightweight-charts', f.replace('dist/', '')));
 console.log(`vendor: ${files.length} archivos de three, ${gsap.length} de gsap y ${fonts.length} tipografías copiados`);

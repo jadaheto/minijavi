@@ -17,11 +17,12 @@ import { hookArgs } from '../workshop/hooks';
 import { MODELS } from '../workshop/workshop.service';
 import { assertNoKeys } from './guard';
 import { DeskGateway, GatewayResult } from './gateway.client';
-import { Gecko } from './gecko.client';
+import { Candle, Gecko } from './gecko.client';
+import { CriptoPanel, buildPanel } from './panel';
 import { cleanMint } from './solana';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
-export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number }
+export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number; candles: Partial<Record<'1h' | '24h' | '7d', Candle[]>> }
 
 /**
  * Modo cripto (PumpGrok). Solo dueño, solo lectura, nunca firma ni envía transacciones.
@@ -35,6 +36,8 @@ export class CriptoService implements OnModuleInit {
   readonly gecko: Gecko;
   private recent: Analysis[] = [];
   private running = new Map<string, Promise<Analysis>>();
+  /** Quién mira cada análisis en curso (la pantalla de la conversación que lo pidió): recibe el panel en cada paso. */
+  private watchers = new Map<string, Set<(p: CriptoPanel) => void>>();
   private day = { key: '', n: 0 };
   constructor(private readonly cfg: ConfigService, @Optional() private readonly deepseek?: DeepSeekService, @Optional() private readonly capable?: CapableModelService,
     @Optional() private readonly usage?: UsageService, @Optional() private readonly tools?: ToolsService,
@@ -58,10 +61,11 @@ export class CriptoService implements OnModuleInit {
         const mint = cleanMint(args.mint);
         if (!mint) return 'NO se analizó: eso no es una dirección de token de Solana válida. Pídele a Javier que la pegue completa por el chat.';
         const done = this.cached(mint);
-        if (done) return { text: asData('Comité cripto', `${done.text}\n(Resultado de hace ${Math.round((Date.now() - Date.parse(done.at)) / 60_000)} min.)`), untrusted: true };
-        const job = this.analyze(mint);
+        if (done) return { text: asData('Comité cripto', `${done.text}\n(Resultado de hace ${Math.round((Date.now() - Date.parse(done.at)) / 60_000)} min.)`), untrusted: true, panel: this.panel(done) as unknown as Record<string, unknown> };
+        const show = ctx.show ? (p: CriptoPanel) => ctx.show!({ type: 'panel', ...p }) : undefined;
+        const job = this.analyze(mint, show);
         if (!ctx.notify) { const a = await job; return { text: asData('Comité cripto', a.text), untrusted: true }; }
-        job.then((a) => ctx.notify!({ text: `(Aviso del sistema: terminó el análisis de riesgo que pidió Javier. Cuéntaselo en máximo dos frases; es una señal de riesgo de rug, no una recomendación de compra.)\n${asData('Comité cripto', a.text)}` }),
+        job.then((a) => ctx.notify!({ text: `(Aviso del sistema: terminó el análisis de riesgo que pidió Javier. Cuéntaselo en máximo dos frases: el color y el motivo principal. Es una señal de riesgo de rug, no una recomendación de compra.)\n${asData('Comité cripto', a.text)}`, panel: this.panel(a) as unknown as Record<string, unknown> }),
           (e) => ctx.notify!({ text: `(Aviso del sistema: el análisis del token no se pudo hacer: ${(e as Error).message}. Díselo a Javier.)` }));
         return `Empecé el análisis del token con el comité. Tarda hasta ${this.cfg.criptoTimeoutS} segundos; avisaré al terminar. Díselo a Javier en una frase.`;
       },
@@ -160,6 +164,16 @@ export class CriptoService implements OnModuleInit {
     return r.length > 0;
   }
 
+  /** Velas de 1 h, 24 h y 7 días del pool principal (GeckoTerminal). Lo que falle queda vacío: el panel lo dice. */
+  private async candles(e: Evidence): Promise<Partial<Record<'1h' | '24h' | '7d', Candle[]>>> {
+    const pool = e.gecko?.pool; if (!pool) return {};
+    const out: Partial<Record<'1h' | '24h' | '7d', Candle[]>> = {};
+    for (const r of ['24h', '1h', '7d'] as const) { try { out[r] = await this.gecko.candles(pool, r); } catch (err) { this.log.warn(`velas ${r}: ${(err as Error).message}`); } }
+    return out;
+  }
+  /** El panel final de un análisis (también para uno ya hecho que se vuelve a pedir). */
+  panel(a: Analysis): CriptoPanel { return buildPanel({ mint: a.mint, stage: 'listo', evidence: a.evidence, members: a.ballots.map((b) => ({ voter: b.voter, label: b.label })), ballots: a.ballots, verdict: a.verdict, candles: a.candles }); }
+
   /** Junta la evidencia (GeckoTerminal + lecturas del gateway). Nunca lanza: lo que falla queda como "sin dato". */
   async evidence(mint: string): Promise<Evidence> {
     let gecko = null, geckoError: string | undefined;
@@ -170,10 +184,11 @@ export class CriptoService implements OnModuleInit {
   }
 
   /** Corre el comité. Un mismo token pedido dos veces a la vez comparte el análisis. */
-  analyze(mint: string): Promise<Analysis> {
+  analyze(mint: string, onStep?: (p: CriptoPanel) => void): Promise<Analysis> {
     const clean = cleanMint(mint);
     if (!this.enabled) return Promise.reject(new Error('el modo cripto está apagado'));
     if (!clean) return Promise.reject(new Error('no es un mint válido'));
+    if (onStep) { const set = this.watchers.get(clean) ?? new Set(); set.add(onStep); this.watchers.set(clean, set); }
     const busy = this.running.get(clean); if (busy) return busy;
     const today = new Date().toISOString().slice(0, 10);
     if (this.day.key !== today) this.day = { key: today, n: 0 };
@@ -182,19 +197,23 @@ export class CriptoService implements OnModuleInit {
     if (!voters.length) return Promise.reject(new Error('no hay ningún modelo del comité configurado'));
     this.day.n++;
     const job = (async () => {
-      const t0 = Date.now();
+      const t0 = Date.now(), members = voters.map((v) => ({ voter: v.id, label: v.label })), done: Ballot[] = [];
+      const step = (p: CriptoPanel) => { for (const fn of this.watchers.get(clean) ?? []) { try { fn(p); } catch { /* una pantalla que se cerró */ } } };
+      step(buildPanel({ mint: clean, stage: 'datos', members }));
       const e = await this.evidence(clean);
+      step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members }));
       const left = Math.max(20_000, this.cfg.criptoTimeoutS * 1000 - (Date.now() - t0));
-      const ballots = await Promise.all(voters.map((v) => v.ask(e, left)));
+      const ballots = await Promise.all(voters.map(async (v) => { const b = await v.ask(e, left); done.push(b); step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members, ballots: done })); return b; }));
       this.usage?.add('cripto_analisis'); this.usage?.add('cripto_votos', ballots.filter((b) => b.vote).length); this.usage?.add('cripto_abstenciones', ballots.filter((b) => !b.vote).length);
       const verdict = decideLight(ballots, floorHit(ballots) ? undefined : await this.askJev(e, ballots));
-      const a: Analysis = { id: randomBytes(6).toString('hex'), mint: clean, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), evidence: e, ballots, verdict, text: '' };
+      const candles = await this.candles(e);
+      const a: Analysis = { id: randomBytes(6).toString('hex'), mint: clean, at: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), evidence: e, ballots, verdict, text: '', candles };
       a.text = `${ballotsText(e, ballots)}\nDECISIÓN: ${verdict.light.toUpperCase()} (${BY_TEXT[verdict.by]}; ${verdict.reason}).${verdict.review ? ' Queda marcado para que Javier lo revise en el panel.' : ''}`;
       a.row = await this.save(a);
       this.recent = [a, ...this.recent].slice(0, 30);
       this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} → ${verdict.light} (${verdict.by}) en ${a.seconds} s`);
       return a;
-    })().finally(() => this.running.delete(clean));
+    })().finally(() => { this.running.delete(clean); this.watchers.delete(clean); });
     this.running.set(clean, job);
     return job;
   }

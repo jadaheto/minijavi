@@ -4,7 +4,7 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base), 2 (comité) y 3 (decisión y bitácora) hechas.
+Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base), 2 (comité), 3 (decisión y bitácora) y 4 (voz y panel) hechas.
 
 ## Piezas
 
@@ -50,6 +50,21 @@ Cada análisis queda en la tabla `cripto_analyses` (va en el respaldo diario): t
 lo que dijo Jev, los votos, la evidencia y precio, liquidez y capitalización de ese momento (las columnas de 24 h y 7 días
 las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1` = solo los que esperan revisión) y
 `POST /owner/cripto/analisis/:id/revisado {nota}` (marcar como revisado no cambia el semáforo). La pantalla llega en la fase 4.
+
+## Voz y panel (fase 4)
+
+- Mientras corre, la página del dueño muestra el panel del comité y se actualiza en cada paso: juntando datos, cada voto que
+  llega (color, confianza y motivos) y el resultado (semáforo, quién decidió y por qué). Al terminar, el avatar lo cuenta en
+  una o dos frases y siempre aclara que no es una recomendación de compra.
+- Panel de riesgo: autoridades, top 10, liquidez, cambio de 24 h, edad del pool y lo que tiene el creador, cada uno con su
+  color (umbrales en `src/cripto/panel.ts`).
+- Gráfica de velas y volumen de 1 hora, 24 horas y 7 días (GeckoTerminal) con **Lightweight Charts** de TradingView
+  (Apache-2.0), servida desde `public/vendor` (la copia `scripts/copy-vendor.mjs`; nada desde un CDN). Su licencia pide el
+  aviso de su NOTICE y un enlace a tradingview.com: los pone el panel (logo de la gráfica y una línea de crédito).
+  La liquidez solo se muestra como cifra actual: GeckoTerminal no da su historial.
+- La placa recibe solo el resultado final como tarjeta (color en el anillo). Telegram recibe el texto.
+- Panel del dueño → Hoy → **Cripto** (solo aparece con el modo encendido): lo que espera revisión (sin mayoría) con «Marcar
+  revisado» y una nota, y la bitácora con los votos de cada análisis.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 

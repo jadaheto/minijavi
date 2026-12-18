@@ -134,6 +134,14 @@ function web(d: Data): Tile[] {
   return listTiles(String(d.title ?? 'En la web'), items.map((r) => `${r.n ?? ''}. ${r.title ?? ''}`));
 }
 
+/** Modo cripto: solo el resultado final (el color como anillo y quién decidió). Mientras vota no hay tarjeta. */
+function cripto(d: Data): Tile[] {
+  const v = d.verdict; if (!v || d.stage !== 'listo') return [];
+  const tone = v.light === 'verde' ? 'ok' : v.light === 'amarillo' ? 'warn' : 'bad', t = d.token ?? {};
+  const by: Record<string, string> = { piso: 'Piso de seguridad', jev: 'Decidió Jev', mayoria: 'Mayoría', sin_mayoria: 'Sin mayoría: revisar' };
+  return [{ title: clip(t.symbol || t.name || 'Token', 22), big: clip(String(v.light).toUpperCase(), 10), ring: 100, tone, lines: [clip(by[v.by] ?? v.by, 30), 'Riesgo de rug', 'No es consejo de compra'] }];
+}
+
 /** Drive: la lista de archivos o, si hay uno abierto, su nombre. */
 function files(d: Data): Tile[] {
   if (d.open) return listTiles(String(d.open.kindName ?? 'Drive'), wrapLines(String(d.open.name ?? ''), LIST_CHARS, LIST_ROWS));
@@ -173,7 +181,7 @@ export function tilesFor(msg: unknown): Tile[] {
     if (m.type === 'weather') return weather(m);
     if (m.type === 'news') return news(m);
     if (m.type === 'markets') return markets(m);
-    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : [];
+    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'cripto' ? cripto(m) : [];
   } catch { /* un dato con otra forma: sin tarjeta, el avatar igual lo dice */ }
   return [];
 }

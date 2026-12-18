@@ -30,6 +30,7 @@
           <button role="tab" data-tab="resumen">Resumen</button>
           <button role="tab" data-tab="ideas">Ideas <span class="count" data-count="ideas"></span></button>
           <button role="tab" data-tab="rutinas">Rutinas <span class="count" data-count="rutinas"></span></button>
+          <button role="tab" data-tab="cripto" hidden>Cripto <span class="count" data-count="cripto"></span></button>
           <button role="tab" data-tab="charlas">Mis conversaciones</button>
           <button role="tab" data-tab="aprobaciones">Aprobaciones <span class="count" data-count="aprobaciones"></span></button>
         </div>
@@ -264,6 +265,15 @@
           <ul class="list" id="idea-list"></ul>
         </section>
 
+        <section data-view="cripto" class="card" hidden>
+          <h2>Modo cripto <small id="cr-count"></small></h2>
+          <p class="muted" id="cr-note">Señal de riesgo de rug de un token: tres modelos votan y el código decide. No es una recomendación de compra.</p>
+          <p class="muted" id="cr-msg" aria-live="polite"></p>
+          <h3 id="cr-review-title" hidden>Por revisar (sin mayoría)</h3>
+          <ul class="list" id="cr-review"></ul>
+          <h3>Bitácora</h3>
+          <ul class="list" id="cr-list"></ul>
+        </section>
         <section data-view="rutinas" class="card" hidden>
           <h2>Rutinas <small id="rut-count"></small></h2>
           <p class="muted" id="rut-note">Consultas que el avatar hace solo a una hora y te manda por Telegram y a tu placa.</p>

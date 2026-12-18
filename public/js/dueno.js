@@ -68,7 +68,7 @@ const pretty = (k) => String(k).replace(/_/g, ' ').replace(/^formulario:/, 'form
 const SOURCE = (k) => (k === 'sin dato' ? 'Sin dato (anteriores)' : k === 'voz' ? 'Conversación en el sitio' : k === 'llamada' ? 'Llamada de WhatsApp' : pretty(k));
 
 // ---------- pestañas ----------
-const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, charlas: loadTalks, adk: loadAdk, dispositivos: loadDevices };
+const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, cripto: loadCripto, charlas: loadTalks, adk: loadAdk, dispositivos: loadDevices };
 function show(tab) {
   if (!loaders[tab]) tab = 'resumen';
   for (const b of $('tabs').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -134,6 +134,7 @@ async function drawAttention(sum) {
 }
 let summary = null;
 async function loadSummary() {
+  json('cripto/analisis').then((d) => { const t = document.querySelector('[data-tab="cripto"]'); if (t) t.hidden = !d.enabled; badge('cripto', (d.items || []).filter((a) => a.review && !a.reviewed_at).length); }).catch(() => {}); // la sección solo existe con el modo cripto
   summary = await json('summary');
   const s = summary.stats, nuevo = s.byStatus.find((r) => r.k === 'nuevo')?.n || 0, last7 = s.days.slice(-7).reduce((a, d) => a + d.leads, 0);
   const tile = (value, label) => el('div', { className: 'tile' }, el('b', { textContent: value }), el('span', { textContent: label }));
@@ -878,6 +879,40 @@ async function loadIdeas() {
 $('idea-form')?.addEventListener('submit', async (e) => { e.preventDefault(); if (await ideaAct('', { text: $('idea-text').value }, 'Anotando…')) $('idea-text').value = ''; });
 
 // Rutinas: consultas con horario que el avatar corre solo. Se crean por voz; aquí se ven, se pausan, se prueban y se borran.
+async function loadCripto(keep) {
+  const d = await json('cripto/analisis'), items = d.items || [];
+  const tab = document.querySelector('[data-tab="cripto"]'); if (tab) tab.hidden = !d.enabled;
+  if (!d.enabled) { $('cr-note').textContent = 'El modo cripto está apagado (CRIPTO_ENABLED).'; $('cr-list').replaceChildren(); $('cr-review').replaceChildren(); return; }
+  if (!keep) $('cr-msg').textContent = '';
+  const LIGHT = { verde: ['Verde', 'ok'], amarillo: ['Amarillo', 'warn'], rojo: ['Rojo', 'bad'] }, BY = { piso: 'piso de seguridad', jev: 'Jev', mayoria: 'mayoría', sin_mayoria: 'sin mayoría' };
+  const usd = (v) => (v === null || v === undefined ? 'sin dato' : v >= 1 ? `${Math.round(v).toLocaleString('es-CO')} USD` : `${Number(v).toPrecision(3)} USD`);
+  const pending = items.filter((a) => a.review && !a.reviewed_at);
+  badge('cripto', pending.length);
+  $('cr-count').textContent = `(${items.length})`;
+  const row = (a) => {
+    const [label, tone] = LIGHT[a.light] || [a.light, ''];
+    let ballots = []; try { ballots = JSON.parse(a.ballots || '[]'); } catch { /* fila vieja */ }
+    const li = el('li', {},
+      el('div', { className: 'row between' }, el('strong', { textContent: `${a.name || 'Token'}${a.symbol && a.symbol.toLowerCase() !== String(a.name).toLowerCase() ? ` · ${a.symbol}` : ''}` }), el('span', { className: `chip ${tone}`, textContent: label })),
+      el('small', { className: 'muted', textContent: [fecha(a.at), `decidió: ${BY[a.decided_by] || a.decided_by}`, a.jev_light && a.decided_by !== 'jev' ? `Jev: ${a.jev_light} (${a.jev_conf ?? '–'}), no se usó` : '', `liquidez ${usd(a.liquidity_usd)}`, `${a.seconds} s`].filter(Boolean).join(' · ') }),
+      el('small', { className: 'muted', textContent: ballots.map((b) => `${b.label}: ${b.vote ? `${b.vote.light} ${Math.round(b.vote.confidence * 100)} %` : 'se abstuvo'}`).join(' · ') }),
+      el('small', { className: 'muted mono', textContent: a.mint }));
+    if (a.reason) li.append(el('small', { textContent: a.reason }));
+    if (a.reviewed_at) li.append(el('small', { className: 'muted', textContent: `Revisado ${fecha(a.reviewed_at)}${a.review_note ? `: ${a.review_note}` : ''}` }));
+    if (a.review && !a.reviewed_at) {
+      const note = el('input', { type: 'text', maxLength: 300, placeholder: 'Nota (opcional)' }); note.setAttribute('aria-label', 'Nota de la revisión');
+      const b = el('button', { type: 'button', className: 'small primary', textContent: 'Marcar revisado' });
+      b.addEventListener('click', async () => { $('cr-msg').textContent = 'Un momento…'; const r = await api(`cripto/analisis/${a.id}/revisado`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nota: note.value }) }); await loadCripto(true); $('cr-msg').textContent = r.ok ? 'Revisado. El semáforo no cambia: queda tu nota.' : `No se pudo (${r.status}).`; });
+      li.append(el('div', { className: 'row' }, note, b));
+    }
+    return li;
+  };
+  $('cr-review-title').hidden = !pending.length;
+  $('cr-review').replaceChildren(...pending.map(row));
+  $('cr-list').replaceChildren(...items.filter((a) => !pending.includes(a)).map(row));
+  if (!items.length) $('cr-list').replaceChildren(el('li', { className: 'muted', textContent: 'Aún no hay análisis. Pega la dirección de un token en el chat o en Telegram y pide analizarlo.' }));
+}
+
 async function loadRoutines(keep) {
   const d = await json('rutinas'), list = d.routines || [], alive = list.filter((r) => r.status !== 'terminada');
   $('rut-count').textContent = d.enabled ? `(${alive.length} de ${d.max})` : '';

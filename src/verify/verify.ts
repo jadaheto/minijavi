@@ -1097,6 +1097,43 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'piso de seguridad, Jev (solo él, fuera de sombra, ≥ 0,6), mayoría, sin mayoría → rojo y revisión; cada análisis guardado con su decisión';
   });
 
+  await check('Modo cripto, panel: pasos en vivo, panel de riesgo, velas, tarjeta de la placa y la sección del dueño', async () => {
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { tilesFor } = await import('../gadget/tiles');
+    const deepseek: any = { json: async () => ({ text: '{"semaforo":"rojo","confianza":0.9,"motivos":["<img src=x>concentración"]}', tokens: 1 }) };
+    let tool: any; const tools: any = { addOwnerTool: (_n: string, t: any) => { tool = t; } };
+    const cfg: any = { cripto: true, businessId: 'principal', deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 30, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    const svc = new CriptoService(cfg, deepseek, undefined, { add: () => {} } as any, tools);
+    const urls: string[] = [];
+    (svc as any).gecko = new Gecko(30, (async (url: string) => { urls.push(url);
+      if (url.includes('/info')) return new Response(JSON.stringify({ data: { attributes: { name: 'Tok <b>X</b>', symbol: 'T', image_url: 'https://img.example/t.png', freeze_authority: 'yes', mint_authority: 'no', holders: { distribution_percentage: { top_10: '98.7' } } } } }));
+      if (url.includes('/pools?')) return new Response(JSON.stringify({ data: [{ attributes: { address: 'Pool1', reserve_in_usd: '1800', price_change_percentage: { h24: '-91' }, pool_created_at: new Date(Date.now() - 5 * 3600_000).toISOString() } }] }));
+      return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: [[1, 1, 2, 0.5, 1.5, 10], [2, 1.5, 1.6, 1, 1.1, 4]] } } })); }) as any);
+    svc.onModuleInit();
+    const shown: any[] = [], notes: any[] = [];
+    const out = await tool.run({ mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' }, { origin: '', show: (m: any) => shown.push(m), notify: (n: any) => notes.push(n) });
+    must(/Empecé/.test(String(out)), 'responde de inmediato');
+    for (let i = 0; i < 50 && !notes.length; i++) await new Promise((r) => setTimeout(r, 20));
+    const stages = shown.map((m) => m.stage);
+    must(shown.every((m) => m.type === 'panel' && m.kind === 'cripto') && stages[0] === 'datos' && stages.includes('votando') && shown.at(-1).members[0].state === 'voto', `pasos en vivo: ${stages}`);
+    const p = notes[0]?.panel;
+    must(p && p.stage === 'listo' && p.verdict.light === 'rojo' && p.verdict.by === 'piso' && !/[<>]/.test(p.title) && !/[<>]/.test(p.members[0].reasons[0]), 'panel final limpio con el veredicto');
+    must(p.candles['24h'].length === 2 && p.candles['1h'].length === 2 && urls.filter((u) => u.includes('/ohlcv/')).length === 3, 'velas de 1 h, 24 h y 7 d');
+    const risk = Object.fromEntries(p.risk.map((r: any) => [r.label, r.tone]));
+    must(risk['Autoridad de congelar'] === 'bad' && risk['Autoridad de emisión'] === 'ok' && risk['Top 10 holders'] === 'bad' && risk['Liquidez'] === 'bad' && risk['Edad del pool'] === 'warn', `colores del panel de riesgo: ${JSON.stringify(risk)}`);
+    must(/no una recomendación de compra/.test(p.note), 'el panel dice que no es consejo de compra');
+    const tile = tilesFor({ type: 'panel', ...p })[0];
+    must(tile && tile.big === 'ROJO' && tile.tone === 'bad' && tilesFor({ type: 'panel', ...shown[0] }).length === 0, 'la placa: tarjeta solo con el resultado');
+    const again = await tool.run({ mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' }, { origin: '' });
+    must(again.panel?.stage === 'listo', 'repetido: vuelve el panel');
+    const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8');
+    must(/m\?\.type === 'panel' && m\?\.kind === 'cripto'/.test(gw), 'la sesión deja pasar solo el panel cripto por show');
+    const html = readFileSync(join(__dirname, '..', '..', 'public', 'dueno.html'), 'utf8'), js = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'panels.js'), 'utf8');
+    must(/data-view="cripto"/.test(html) && /attributionLogo: true/.test(js) && /tradingview\.com/.test(js) && /\/vendor\/lightweight-charts\//.test(js) && !/unpkg|cdn\./.test(js), 'sección del dueño; gráfica servida desde aquí con su atribución');
+    return 'el panel se actualiza en cada paso, termina con veredicto, riesgo por colores y velas; la placa recibe solo el resultado';
+  });
+
   await check('Taller, sesión perdida: si la conversación anterior del proyecto ya no existe (se borró al redesplegar), la pasada se repite en una sesión nueva', async () => {
     const { lostSession } = await import('../workshop/workshop.service');
     must(lostSession({ startup_failure_reason: 'resume_target_not_found' }) && lostSession({ errors: ['No conversation found with session ID: x'] }) && lostSession({}, 'No conversation found with session ID: y') && !lostSession({ subtype: 'error_max_turns' }, 'otro error'), 'reconoce el error de Claude Code');
@@ -5641,7 +5678,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       && kl.docs.length === K.list().length && kl.docs.every((d: any) => !('body' in d)) && await st(kctl.act(rq('buena'), '99999', { accion: 'quitar' })) === 404 && await st(kctl.act(rq('buena'), String(kl.docs[0].id), { accion: 'inventada' })) === 400, `rutas del panel y de la subida: ${JSON.stringify(kl).slice(0, 200)}`);
     // La sesión solo deja pasar a la pantalla los dos mensajes de la subida, y el índice entra al prompt.
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), wsrc = readFileSync(join(__dirname, '..', '..', 'src', 'whatsapp', 'wa-chat.service.ts'), 'utf8');
-    must(/show: s\.owner && !s\.callerPhone && !s\.gadget \? \(m\) => \{ if \(s\.ready && \(m\?\.type === 'know_upload' \|\| m\?\.type === 'know_doc' \|\| m\?\.type === 'paint'\)\)/.test(gws) && /this\.knowDocs\?\.prompt\(s\.owner\)/.test(gws) && /this\.knowDocs\?\.prompt\(false\)/.test(wsrc), 'la sesión del dueño muestra la tarjeta y el índice va al prompt (el chat de WhatsApp, solo lo público)');
+    must(/show: s\.owner && !s\.callerPhone && !s\.gadget \? \(m\) => \{ if \(s\.ready && \(m\?\.type === 'know_upload' \|\| m\?\.type === 'know_doc' \|\| m\?\.type === 'paint'( \|\| \(m\?\.type === 'panel' && m\?\.kind === 'cripto'\))?\)\)/.test(gws) && /this\.knowDocs\?\.prompt\(s\.owner\)/.test(gws) && /this\.knowDocs\?\.prompt\(false\)/.test(wsrc), 'la sesión del dueño muestra la tarjeta y el índice va al prompt (el chat de WhatsApp, solo lo público)');
     const pub = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/data-tab="conocimiento"/.test(pub('dueno.html')) && /conocimiento: loadKnow/.test(pub('js/dueno.js')) && /case 'know_upload'/.test(pub('js/main.js')) && /\/api\/conocimiento\/documento/.test(pub('js/demo-doc.js')) && /qs\.get\('c'\) === '1'/.test(pub('js/subir.js')), 'la página, el celular y el panel tienen su parte');
     await P.db.query('DELETE FROM knowledge_docs');
@@ -5755,7 +5792,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), pubf = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/GOOGLE_READS: Record<string, string> = \{[^}]*buscar_web: 'web', leer_pagina: 'web'/.test(gws) && /privateRead: !!s\.cxSeen && \[\.\.\.s\.cxSeen\.keys\(\)\]\.some\(\(k\) => k !== 'web'\)/.test(gws) && /else if \(note\.panel\) this\.send\(client, \{ type: 'panel'/.test(gws) && !/GATED = new Set\(\[[^\]]*buscar_web/.test(gws), 'la sesión: fuente «web», direcciones dictadas cerradas tras leer algo privado y panel del aviso tardío');
     const tl = tilesFor({ type: 'panel', kind: 'web', title: 'En la web', items: [{ n: 1, title: 'Uno' }, { n: 2, title: 'Dos' }] }) as any[], to = tilesFor({ type: 'panel', kind: 'web', open: { title: 'Una página', site: 'medio.com' } }) as any[];
-    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
+    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, cripto)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
     const neg = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8');
     must(/imageOpenAiKey: '', web: false, braveKey: ''/.test(neg), 'en modo negocio no existe');
     return 'Tavily primero, luego Brave y por último OpenAI (cada uno solo si tiene clave); resultados solo https de sitios públicos; la descarga comprueba la dirección real y rechaza todo lo interno; PDF y videos no se bajan; tope diario; solo el dueño; todo llega como dato de la fuente «web», revisado contra órdenes escondidas; una dirección dictada no se abre después de leer algo privado; lectura por partes; búsqueda lenta en segundo plano';

@@ -278,7 +278,67 @@ function web(msg) {
   return wrap;
 }
 
-const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web };
+
+// ---- Modo cripto: el comité en vivo, el semáforo de riesgo y la gráfica (Lightweight Charts, servida desde aquí) ----
+const LIGHT = { verde: ['ok', 'Verde', 'sin señales fuertes de rug'], amarillo: ['warn', 'Amarillo', 'cuidado'], rojo: ['bad', 'Rojo', 'señales fuertes de rug'] };
+const BY = { piso: 'piso de seguridad', jev: 'Jev', mayoria: 'mayoría del comité', sin_mayoria: 'sin mayoría: queda en rojo hasta que lo revises' };
+const money = (v) => (v === undefined || v === null ? 'sin dato' : v >= 1 ? `${short(v)} USD` : `${Number(v).toPrecision(3)} USD`);
+let lwc; // la librería se carga una sola vez, la primera vez que hace falta
+const loadCharts = () => (lwc ??= import('/vendor/lightweight-charts/lightweight-charts.standalone.production.mjs'));
+async function drawChart(box, candles, range) {
+  box.replaceChildren();
+  const rows = (candles?.[range] || []).filter((r) => Array.isArray(r) && r.length >= 6 && r.every((x) => Number.isFinite(Number(x))));
+  if (rows.length < 2) { box.append(el('p', 'cr-empty', 'GeckoTerminal no tiene velas de este rango.')); return; }
+  const L = await loadCharts(); if (!box.isConnected) return;
+  const last = Math.abs(rows.at(-1)[4]) || 1, precision = Math.min(12, Math.max(2, Math.ceil(-Math.log10(last)) + 3));
+  const chart = L.createChart(box, { autoSize: true, layout: { background: { type: 'solid', color: 'transparent' }, textColor: '#9aa6b8', fontSize: 11, attributionLogo: true },
+    grid: { vertLines: { color: 'rgba(255,255,255,.04)' }, horzLines: { color: 'rgba(255,255,255,.06)' } }, rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false }, handleScroll: false, handleScale: false });
+  const price = chart.addSeries(L.CandlestickSeries, { upColor: '#34d17f', downColor: '#ef5350', wickUpColor: '#34d17f', wickDownColor: '#ef5350', borderVisible: false, priceFormat: { type: 'price', precision, minMove: Math.pow(10, -precision) } });
+  price.setData(rows.map((r) => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4] })));
+  const vol = chart.addSeries(L.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, color: 'rgba(111,178,255,.35)', lastValueVisible: false, priceLineVisible: false });
+  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+  vol.setData(rows.map((r) => ({ time: r[0], value: r[5] })));
+  chart.timeScale().fitContent();
+}
+function cripto(msg) {
+  const wrap = el('div', 'pnl-cripto'), t = msg.token || {}, v = msg.verdict;
+  const head = el('div', 'cr-token');
+  if (t.image) { const img = el('img', 'cr-img'); img.alt = ''; img.referrerPolicy = 'no-referrer'; img.src = t.image; img.onerror = () => img.remove(); head.append(img); }
+  const id = el('div', 'cr-id'); id.append(el('strong', '', t.name ? `${t.name}${t.symbol && t.symbol.toLowerCase() !== t.name.toLowerCase() ? ` · ${t.symbol}` : ''}` : 'Juntando datos del token…'), el('small', '', `${String(msg.mint || '').slice(0, 6)}…${String(msg.mint || '').slice(-4)}${t.dex ? ` · ${t.dex}` : ''}${t.age ? ` · ${t.age}` : ''}`));
+  head.append(id); wrap.append(head);
+  const [tone, word, means] = v ? LIGHT[v.light] || LIGHT.rojo : ['wait', msg.stage === 'datos' ? 'Juntando datos' : 'Votando', 'el comité está revisando'];
+  const light = el('div', `cr-light ${tone}`); light.append(el('span', 'cr-lamp'));
+  const lt = el('div', 'cr-light-text'); lt.append(el('strong', '', word), el('small', '', v ? `${means} · decidió: ${BY[v.by] || v.by}` : means));
+  light.append(lt); wrap.append(light);
+  if (v?.review) wrap.append(el('p', 'cr-review', 'Sin mayoría: queda en rojo y en tu lista de revisión del panel.'));
+  if (v?.reason) wrap.append(el('p', 'cr-reason', v.reason + (v.jev && v.by !== 'jev' ? ` · Jev: ${v.jev}` : '')));
+  const members = el('div', 'cr-members');
+  for (const m of msg.members || []) {
+    const c = el('section', `cr-member ${m.state === 'voto' ? (LIGHT[m.light] || LIGHT.rojo)[0] : m.state}`);
+    const top = el('div', 'cr-mtop'); top.append(el('strong', '', m.label), el('span', 'cr-vote', m.state === 'voto' ? `${(LIGHT[m.light] || LIGHT.rojo)[1]} · ${Math.round((m.confidence || 0) * 100)} %` : m.state === 'abstencion' ? 'se abstuvo' : 'pensando…'));
+    c.append(top);
+    if (m.state === 'voto') { const bar = el('div', 'cr-bar'); const fill = el('i'); fill.style.width = `${Math.round((m.confidence || 0) * 100)}%`; bar.append(fill); c.append(bar, el('p', 'cr-why', (m.reasons || []).slice(0, 2).join(' '))); }
+    else if (m.state === 'abstencion') c.append(el('p', 'cr-why', m.note || ''));
+    members.append(c);
+  }
+  wrap.append(members);
+  if (msg.risk?.length) { const ul = el('ul', 'cr-risk'); for (const r of msg.risk) { const li = el('li', r.tone); li.append(el('span', '', r.label), el('b', '', r.value)); ul.append(li); } wrap.append(ul); }
+  if (msg.candles) {
+    const tabs = el('div', 'cr-tabs'), chart = el('div', 'cr-chart');
+    const pick = (range) => { for (const b of tabs.children) b.setAttribute('aria-pressed', String(b.dataset.r === range)); void drawChart(chart, msg.candles, range).catch(() => chart.replaceChildren(el('p', 'cr-empty', 'No se pudo dibujar la gráfica.'))); };
+    for (const r of ['1h', '24h', '7d']) { const b = el('button', 'cr-tab', r === '1h' ? '1 hora' : r === '24h' ? '24 horas' : '7 días'); b.type = 'button'; b.dataset.r = r; b.addEventListener('click', () => pick(r)); tabs.append(b); }
+    const liq = el('p', 'cr-liq', `Precio ${money(t.price)} · Liquidez actual ${money(t.liquidity)} · Capitalización ${money(t.mcap)}. Velas de precio y volumen; GeckoTerminal no da el historial de la liquidez.`);
+    wrap.append(tabs, chart, liq);
+    requestAnimationFrame(() => pick('24h'));
+    const credit = el('p', 'cr-credit'); const a = el('a', '', 'TradingView Lightweight Charts™'); a.href = 'https://www.tradingview.com/'; a.target = '_blank'; a.rel = 'noopener';
+    credit.append(a, document.createTextNode(' · Copyright (с) 2025 TradingView, Inc. · Datos: GeckoTerminal y PumpGrok'));
+    wrap.append(credit);
+  }
+  wrap.append(el('p', 'cr-note', msg.note || 'Señal de riesgo de rug, no una recomendación de compra.'));
+  return wrap;
+}
+
+const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, cripto };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -292,7 +352,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },
