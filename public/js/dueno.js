@@ -942,6 +942,29 @@ async function loadCripto(keep) {
     $('cr-listen-recent').replaceChildren(...(L.recent || []).slice(0, 8).map((x) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: x.name || `${x.mint.slice(0, 6)}…` }), el('span', { className: `chip ${x.reason === 'verde' ? 'ok' : x.reason === 'amarillo' ? 'warn' : x.reason === 'rojo' ? 'bad' : ''}`, textContent: x.stage === 'analizado' ? x.reason : STAGE[x.stage] || x.stage })),
       el('small', { className: 'muted', textContent: [fecha(x.at), x.stage === 'filtrado' ? x.reason : ''].filter(Boolean).join(' · ') }))));
   }
+  // X3b: billetera del bot. La llave está en el firmante; aquí solo se ve y se manda apagar, encender, retirar o probar.
+  const W = await json('cripto/billetera').catch(() => null);
+  if (W) {
+    const box = $('cr-w-box');
+    if (!W.configured) { $('cr-w-note').textContent = 'Todavía no hay billetera: falta montar el servicio firmante (ver docs/firmante.md).'; box.hidden = true; $('cr-w-actions').replaceChildren(); $('cr-w-ops').replaceChildren(); }
+    else if (W.error) { $('cr-w-note').textContent = `El firmante no respondió: ${W.error}`; box.hidden = true; }
+    else {
+      const L = W.limits || {}, pos = Object.entries(W.positions || {});
+      $('cr-w-note').textContent = `${W.locked ? 'BLOQUEADO por pérdida total: solo se desbloquea en el firmante. ' : W.off ? `APAGADO${W.offReason ? ` (${W.offReason})` : ''}. ` : 'Encendido. '}Saldo: ${W.sol === null ? 'sin dato' : `${Number(W.sol).toFixed(4)} SOL`}. Posiciones abiertas: ${pos.length}. Realizado: ${money(W.net || 0)} (hoy ${money(W.today?.net || 0)}). Topes: ${L.perTrade} USD por operación, pérdida máxima ${L.dayLoss} USD al día y ${L.totalLoss} en total; la compra no puede mover el precio más de ${L.maxImpactPct} %. En esta etapa el bot no compra con las señales.`;
+      box.hidden = false; $('cr-w-qr').src = W.qr || ''; $('cr-w-addr').textContent = W.address || '';
+      $('cr-w-help').textContent = `Para cargarla: en Binance retira SOL por la red Solana a esta dirección (primero una prueba pequeña). Retiros del bot: solo a ${W.withdrawTo ? `${W.withdrawTo.slice(0, 6)}…${W.withdrawTo.slice(-4)}` : '(sin configurar: FIRMANTE_RETIRO_A)'}.`;
+      const act = async (accion, extra = {}) => { $('cr-msg').textContent = 'Un momento…'; const r = await api('cripto/billetera', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion, ...extra }) }); const x = await r.json().catch(() => ({})); await loadCripto(true); $('cr-msg').textContent = r.ok ? (accion === 'prueba' ? `Prueba hecha: compró por ${x.buy?.costUsd} USD y vendió por ${x.sell?.receivedUsd} USD (${x.sell?.pnl} USD).` : accion === 'retirar' ? `Retiro de ${x.sol} SOL ${x.ok ? 'confirmado' : 'enviado'}.` : 'Hecho.') : (x.message || `No se pudo (${r.status}).`); };
+      const sure = (t, fn, cls = 'small') => { const x = el('button', { type: 'button', className: cls, textContent: t }); x.addEventListener('click', () => { if (x.dataset.sure) fn(); else { x.dataset.sure = '1'; x.textContent = `${t}: ¿seguro? Toca otra vez`; } }); return x; };
+      $('cr-w-actions').replaceChildren(...[
+        W.off || W.locked ? (W.locked ? null : sure('Encender el bot', () => act('encender'), 'small primary')) : b('Apagar el bot', () => act('apagar'), 'small danger'),
+        !W.off && !W.locked ? sure('Prueba con 1 USD de BONK (compra y vende)', () => act('prueba')) : null,
+        W.withdrawTo ? sure('Retirar todo a Binance', () => act('retirar')) : null,
+      ].filter(Boolean));
+      const KIND = { compra: 'Compra', venta: 'Venta', retiro: 'Retiro', apagado: 'Apagado', encendido: 'Encendido', bloqueo: 'Bloqueo', desbloqueo: 'Desbloqueo', rechazo: 'Rechazada' };
+      $('cr-w-ops').replaceChildren(...(W.ops || []).slice(0, 10).map((o) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${KIND[o.kind] || o.kind}${o.mint ? ` · ${(W.positions?.[o.mint]?.name) || o.mint.slice(0, 6) + '…'}` : ''}` }), el('span', { className: `chip ${o.ok ? (o.pnl < 0 ? 'bad' : 'ok') : 'warn'}`, textContent: o.pnl !== undefined ? money(o.pnl) : o.usd !== undefined ? money(o.usd) : o.ok ? 'ok' : 'no' })),
+        el('small', { className: 'muted', textContent: [fecha(o.at), o.note || '', o.by ? `por ${o.by}` : '', o.sig ? `firma ${String(o.sig).slice(0, 8)}…` : ''].filter(Boolean).join(' · ') }))));
+    }
+  }
   // Ranking.
   const k = await json('cripto/ranking').catch(() => ({ rows: [], evaluated: 0, pending: 0 }));
   $('cr-rank-note').textContent = k.evaluated ? `${k.evaluated} análisis con resultado${k.enough ? '' : ' (son pocos: con menos de 20 el ranking todavía no dice mucho)'}. Rojo acierta si hubo rug; verde si no lo hubo; amarillo no se cuenta. Rug = precio o liquidez −80 % o más, o el pool desapareció.` : `Aún no hay resultados: la primera revisión llega 24 horas después de cada análisis${k.pending ? ` (${k.pending} esperando)` : ''}.`;

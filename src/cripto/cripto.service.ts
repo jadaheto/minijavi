@@ -25,6 +25,8 @@ import { AlertsService } from '../ops/alerts.service';
 import { NoticeInput, emitNotice } from '../notices/bus';
 import { emitPaperPanel } from './paper-bus';
 import { Jupiter } from './jupiter.client';
+import { FirmanteClient } from './firmante.client';
+import * as QRCode from 'qrcode';
 import { EXIT_TEXT, ExitReason, PaperStats, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
@@ -41,6 +43,7 @@ export class CriptoService implements OnModuleInit {
   readonly gateway: DeskGateway;
   readonly gecko: Gecko;
   readonly jupiter: Jupiter;
+  readonly firmante: FirmanteClient;
   private recent: Analysis[] = [];
   private running = new Map<string, Promise<Analysis>>();
   /** Quién mira cada análisis en curso (la pantalla de la conversación que lo pidió): recibe el panel en cada paso. */
@@ -55,6 +58,7 @@ export class CriptoService implements OnModuleInit {
     this.gateway = new DeskGateway(cfg.deskGatewayUrl, cfg.deskGatewayTokens);
     this.gecko = new Gecko(cfg.geckoMinute);
     this.jupiter = new Jupiter(cfg.jupiterKey);
+    this.firmante = new FirmanteClient(cfg.firmanteUrl, cfg.firmanteToken);
     if (cfg.cripto) this.log.log(`modo cripto encendido; gateway ${this.gateway.configured ? `con ${Object.keys(cfg.deskGatewayTokens).join(', ')}` : 'SIN configurar (solo GeckoTerminal)'}; comité: ${this.voters().map((v) => v.label).join(', ') || 'ninguno'}`);
   }
   get enabled() { return this.cfg.cripto; }
@@ -93,6 +97,24 @@ export class CriptoService implements OnModuleInit {
         const text = asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}${p.origin === 'auto' ? ' (automática)' : ''}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} % desde la entrada) en papel` : ''}${p.exit_reason ? `, cerró por ${p.exit_reason}` : ''}${p.q_out_usd !== null && p.q_out_usd !== undefined ? `; con cotización real de Jupiter: ${(Number(p.q_out_usd) - Number(p.usd)).toFixed(2)} USD` : p.q_in_impact !== null && p.q_in_impact !== undefined ? `; al entrar, la compra real habría movido el precio ${Number(p.q_in_impact).toFixed(1)} %` : ''}`).join('\n'));
         if (!ctx.show || ctx.source === 'telegram') return { text, untrusted: true }; // Telegram o la placa: sin pantalla, solo el texto
         return { text: `${text}\n(En la pantalla quedó el panel con la gráfica de cada posición abierta: dilo en una frase y resume las cifras.)`, untrusted: true, panel: (await this.paperPanel(list)) as unknown as Record<string, unknown> };
+      },
+    });
+    this.tools.addOwnerTool('billetera', {
+      description:
+        'Modo cripto: la BILLETERA DEL BOT (dinero real en Solana), que maneja un servicio aparte llamado firmante con topes propios. ' +
+        'estado: dirección, saldo en SOL, posiciones abiertas, ganancia o pérdida realizada y si está apagado o bloqueado. apagar: detiene el bot (no compra ni vende nada más). ' +
+        'encender: lo vuelve a prender (solo si Javier lo pide con sus palabras). En esta etapa el bot NO compra con las señales del comité: solo existe la billetera y una compra de prueba que Javier hace desde el panel. ' +
+        'Retiros: solo desde el panel y solo a su dirección de Binance. Nunca aconsejes comprar ni vender.',
+      parameters: { type: 'object', properties: { accion: { type: 'string', enum: ['estado', 'apagar', 'encender'] } }, required: ['accion'] },
+      run: async (args, ctx) => {
+        if (!this.firmante.configured) return 'La billetera del bot todavía no existe: falta montar el servicio firmante (FIRMANTE_URL y FIRMANTE_TOKEN).';
+        const a = String(args.accion ?? 'estado');
+        try {
+          if (a === 'apagar') { await this.firmante.off('pedido por Javier en la conversación', 'voz'); this.alerts?.send('🛑 Bot cripto APAGADO por voz. No compra ni vende hasta que lo enciendas.'); return 'Bot apagado: no compra ni vende nada más hasta que Javier lo encienda.'; }
+          if (a === 'encender') { if (ctx.auto || ctx.tainted) return 'NO se encendió: eso solo se pide con palabras de Javier.'; await this.firmante.on('voz'); this.alerts?.send('🟢 Bot cripto encendido por voz.'); return 'Bot encendido.'; }
+          const st = await this.firmante.status();
+          return { text: asData('Billetera del bot', this.walletText(st)), untrusted: true };
+        } catch (e) { return `El firmante no respondió bien: ${(e as Error).message}`; }
       },
     });
     this.tools.addOwnerTool('cripto_escucha', {
@@ -547,6 +569,35 @@ ${a.mint}${link}`,
         autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net, realNet: quoted.length ? realNet : undefined, realCount: quoted.length },
       open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out, real: p.q_out_usd !== null && p.q_out_usd !== undefined ? Math.round((Number(p.q_out_usd) - Number(p.usd)) * 100) / 100 : undefined })),
       note: 'Posiciones EN PAPEL: anotaciones con el precio público, sin dinero ni billetera. No es una recomendación.' };
+  }
+
+  // ---- X3b: billetera del bot (la llave está en el firmante, nunca aquí) ----
+  walletText(st: any): string {
+    const pos = Object.entries(st.positions ?? {}) as [string, any][];
+    return `${st.locked ? 'BLOQUEADO por pérdida total. ' : st.off ? `APAGADO${st.offReason ? ` (${st.offReason})` : ''}. ` : 'Encendido. '}Saldo: ${st.sol === null ? 'sin dato' : `${Number(st.sol).toFixed(4)} SOL`}. ` +
+      `Posiciones abiertas: ${pos.length ? pos.map(([m, p]) => `${p.name || m.slice(0, 6)} (costó ${p.costUsd} USD)`).join(', ') : 'ninguna'}. Ganancia o pérdida realizada: ${st.net} USD (hoy ${st.today?.net ?? 0}). ` +
+      `Topes: ${st.limits?.perTrade} USD por operación, pérdida máxima ${st.limits?.dayLoss} al día y ${st.limits?.totalLoss} en total.`;
+  }
+  async wallet() {
+    if (!this.firmante.configured) return { configured: false };
+    try { const st = await this.firmante.status(); return { configured: true, ...st, qr: st.address ? await QRCode.toDataURL(`solana:${st.address}`, { margin: 1, width: 220 }) : '' }; }
+    catch (e) { return { configured: true, error: (e as Error).message }; }
+  }
+  /** Acciones desde el panel del dueño. La compra de prueba (1 USD de BONK) compra y vende enseguida para probar todo el camino. */
+  async walletAction(accion: string, body: { sol?: number } = {}) {
+    const f = this.firmante;
+    if (accion === 'apagar') { const r = await f.off('desde el panel', 'panel'); void this.alerts?.send('🛑 Bot cripto APAGADO desde el panel.'); return r; }
+    if (accion === 'encender') { const r = await f.on('panel'); void this.alerts?.send('🟢 Bot cripto encendido desde el panel.'); return r; }
+    if (accion === 'retirar') { const r = await f.withdraw(body.sol, 'panel'); void this.alerts?.send(`💸 Retiro del bot: ${r.sol} SOL a ${String(r.to).slice(0, 6)}… ${r.ok ? 'confirmado' : 'enviado, sin confirmar aún'}.`); return r; }
+    if (accion === 'prueba') {
+      const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+      const b = await f.buy(BONK, 1, 'BONK (prueba)', 'panel-prueba');
+      await new Promise((r) => setTimeout(r, 5000));
+      const s = await f.sell(BONK, 'panel-prueba');
+      void this.alerts?.send(`🧪 Prueba del bot con dinero real: compró 1 USD de BONK (costó ${b.costUsd}) y lo vendió por ${s.receivedUsd} USD (${s.pnl >= 0 ? '+' : ''}${s.pnl}).`);
+      return { ok: true, buy: b, sell: s };
+    }
+    throw new Error('acción no válida');
   }
 
   /** Junta la evidencia (GeckoTerminal + lecturas del gateway). Nunca lanza: lo que falla queda como "sin dato". */

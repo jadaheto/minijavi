@@ -4,7 +4,8 @@
  * (src/pumpgrok/config/settings.py) más las del pedido de Javier. Solo actúa con CRIPTO_ENABLED, para no tumbar el avatar
  * entero por un nombre de variable cuando el modo cripto está apagado (decisión de Javier, 2026-12-18).
  */
-export const KEY_NAMES = ['PRIVATE_KEY', 'SECRET_KEY', 'MNEMONIC', 'SEED', 'KEYPAIR', 'PHANTOM', 'WALLET_SECRET'];
+export const KEY_NAMES = ['PRIVATE_KEY', 'SECRET_KEY', 'MNEMONIC', 'SEED', 'KEYPAIR', 'PHANTOM', 'WALLET_SECRET', 'FIRMANTE_CLAVE'];
+// FIRMANTE_CLAVE (X3b) abre la llave del firmante: vive SOLO en el contenedor del firmante; si aparece en el avatar, no arranca.
 
 export function keyLikeEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   return Object.keys(env).filter((k) => env[k] && KEY_NAMES.some((n) => k.toUpperCase().includes(n))).sort();

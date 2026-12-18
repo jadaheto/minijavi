@@ -210,6 +210,15 @@ export class OwnerController {
     const r = d === 'cerrar' ? await this.cripto.paperClose(Number(id), 'panel') : d === 'aprobar' || d === 'descartar' ? await this.cripto.paperDecide(Number(id), d === 'aprobar') : { ok: false, error: 'decisión no válida' };
     if (!r.ok) throw new HttpException(r.error ?? 'no se pudo', 409); return r;
   }
+  /** Modo cripto, X3b: billetera del bot (el firmante tiene la llave; aquí solo estado y acciones con sus topes). */
+  @Get('cripto/billetera')
+  async criptoWallet(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.wallet(); }
+  @Post('cripto/billetera')
+  async criptoWalletAction(@Req() req: Request, @Body() body: { accion?: string; sol?: number }) {
+    this.require(req); if (!this.cripto?.enabled) throw new NotFoundException();
+    try { return await this.cripto.walletAction(String(body?.accion ?? ''), { sol: body?.sol === undefined || body?.sol === null ? undefined : Number(body.sol) }); }
+    catch (e) { throw new HttpException((e as Error).message, 409); }
+  }
   /** Modo cripto, escucha (X1) y papel automático (X2): estado, y pausar o reanudar. */
   @Get('cripto/escucha')
   async criptoListen(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.listenStatus(); }

@@ -134,6 +134,11 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - Dato real del 2026-12-18: comprar y vender de inmediato 100 USD de BONK costaba 0,22 USD; en un token con poca
   liquidez, solo la compra movía el precio 7,8 %.
 
+## Billetera del bot (X3b)
+
+Servicio aparte con la llave: ver `docs/firmante.md`. Panel → Cripto → «Billetera del bot»; por voz `billetera`
+{estado | apagar | encender}. En esta etapa no compra con las señales.
+
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 
 - **Precio, liquidez y estado de la curva**: las cuentas de curva de pump.fun hoy miden 206 bytes y PumpGrok solo lee el

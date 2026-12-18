@@ -1372,6 +1372,80 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     }
   });
 
+  await check('Firmante (X3b): la llave vive cifrada solo en el firmante, los topes los aplica él y el avatar no puede tener la llave', async () => {
+    const { Firmante, handler } = await import('../firmante/main');
+    const R = await import('../firmante/rules');
+    const K = await import('../firmante/keystore');
+    const kit: any = await import('@solana/kit');
+    const { getTransferSolInstruction } = await import('@solana-program/system');
+    const { assertNoKeys } = await import('../cripto/guard');
+    // 1) Llave: cifrada, misma dirección al reabrir, otra clave no abre, nunca se pisa.
+    const dir = mkdtempSync(join(tmpdir(), 'firmante-'));
+    const pass = 'clave-de-prueba-larga-para-el-firmante';
+    const k1 = K.loadOrCreate(join(dir, 'k'), pass), k2 = K.loadOrCreate(join(dir, 'k'), pass);
+    must(k1.created && !k2.created && Buffer.compare(k1.secret, k2.secret) === 0 && k1.secret.length === 64, 'crea una vez y reabre la misma');
+    let wrong = ''; try { K.loadOrCreate(join(dir, 'k'), 'otra-clave-distinta-de-24-caracteres'); } catch (e) { wrong = (e as Error).message; }
+    must(/no es la misma/.test(wrong) && !readFileSync(join(dir, 'k'), 'utf8').includes(k1.secret.toString('base64')) && (statSync(join(dir, 'k')).mode & 0o077) === 0, 'cifrada, con permisos solo del dueño; otra clave no abre');
+    assertNoKeys(true, { DESK_GATEWAY_TOKEN_RUG: 'x', FIRMANTE_TOKEN: 'x'.repeat(40) });
+    let blocked = false; try { assertNoKeys(true, { FIRMANTE_CLAVE: 'x' }); } catch { blocked = true; }
+    must(blocked, 'si FIRMANTE_CLAVE aparece en el avatar, no arranca');
+    // 2) Reglas.
+    const L = { perTrade: 10, dayLoss: 20, totalLoss: 50, maxOpen: 3, maxImpactPct: 3, reserveSol: 0.01 }, now = new Date();
+    const st = R.emptyState();
+    must(R.buyRefusal(st, 'm1', 5, L, now) === '' && /tope por operación/.test(R.buyRefusal(st, 'm1', 15, L, now)), 'tope por operación');
+    R.noteBuy(st, 'm1', 'Uno', '1000', 10, 'sig', now); must(/ya hay una posición/.test(R.buyRefusal(st, 'm1', 5, L, now)), 'una posición por token');
+    must(R.noteSell(st, 'm1', 0, 'sig', L, now) === -10 && !st.locked, 'pérdida anotada');
+    R.noteBuy(st, 'm2', 'Dos', '1', 10, 's', now); R.noteSell(st, 'm2', 0, 's', L, now);
+    must(/pérdida máxima del día/.test(R.buyRefusal(st, 'm3', 5, L, now)), 'pérdida máxima del día');
+    const st2 = R.emptyState(); st2.net = -45; R.noteBuy(st2, 'm4', 'Cuatro', '1', 10, 's', now); R.noteSell(st2, 'm4', 2, 's', L, now);
+    must(st2.locked && /bloqueado por pérdida total/.test(R.buyRefusal(st2, 'm5', 1, L, now)), 'bloqueo por pérdida total');
+    must(!R.maybeUnlock(st2, '', now) && R.maybeUnlock(st2, 'desbloqueo-1', now) && !st2.locked && st2.net === 0 && (R.maybeUnlock(st2, 'desbloqueo-1', now) === false), 'solo FIRMANTE_DESBLOQUEO con un valor nuevo lo quita');
+    must(R.withdrawable(50_000_000n, 0.01) === 40_000_000n && R.withdrawable(5_000_000n, 0.01) === 0n, 'el retiro deja la reserva');
+    // 3) Compra y venta de punta a punta con Jupiter y Solana SIMULADOS: la transacción sale firmada por la billetera.
+    const cfg = { dir, pass, token: 't'.repeat(40), port: 0, rpcUrl: 'http://127.0.0.1:1', jupKey: '', withdrawTo: '', unlock: '', tz: 'America/Bogota', limits: L };
+    let signer: any; const calls: string[] = [];
+    const unsigned = async () => {
+      const bh = { blockhash: kit.blockhash('11111111111111111111111111111111'), lastValidBlockHeight: 1n };
+      const msg = kit.pipe(kit.createTransactionMessage({ version: 0 }), (m: any) => kit.setTransactionMessageFeePayer(signer.address, m), (m: any) => kit.setTransactionMessageLifetimeUsingBlockhash(bh, m),
+        (m: any) => kit.appendTransactionMessageInstruction(getTransferSolInstruction({ source: kit.createNoopSigner(signer.address), destination: signer.address, amount: kit.lamports(1n) }), m));
+      return Buffer.from(kit.getTransactionEncoder().encode(kit.compileTransaction(msg))).toString('base64');
+    };
+    const f = (async (url: string, init?: any) => {
+      calls.push(url.replace(/\?.*/, ''));
+      const q = new URL(url).searchParams;
+      if (url.includes('/order') && !q.get('taker')) return new Response(JSON.stringify({ outAmount: '200000000', inAmount: '1000000000' })); // 1 SOL = 200 USD
+      if (url.includes('/order')) return new Response(JSON.stringify({ requestId: 'r1', transaction: await unsigned(), outAmount: q.get('outputMint') === 'So11111111111111111111111111111111111111112' ? '4000000' : '777', priceImpact: q.get('amount') === '999' ? -9 : -0.5 }));
+      const body = JSON.parse(init.body); const tx = kit.getTransactionDecoder().decode(Buffer.from(body.signedTransaction, 'base64'));
+      const ok = !!tx.signatures[signer.address];
+      return new Response(JSON.stringify(ok ? { status: 'Success', signature: 'firma1', totalInputAmount: '25000000', totalOutputAmount: q.get('x') ?? (calls.filter((c) => c.endsWith('/execute')).length === 1 ? '777' : '4000000') } : { status: 'Failed', code: -1003, error: 'sin firma' }));
+    }) as any;
+    const fm: any = new Firmante(cfg as any, f);
+    await fm.init(); signer = fm.signer;
+    fm.solBalance = async () => 1_000_000_000n; fm.tokenBalance = async () => '777';
+    const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+    const b = await fm.buy(BONK, 5, 'BONK');
+    must(b.ok && b.raw === '777' && b.costUsd === 5 && fm.state.positions[BONK]?.raw === '777', `compra firmada y anotada: ${JSON.stringify(b)}`);
+    const s2 = await fm.sell(BONK);
+    must(s2.ok && s2.receivedUsd === 0.8 && s2.pnl === -4.2 && !fm.state.positions[BONK], `venta de lo comprado y pérdida anotada: ${JSON.stringify(s2)}`);
+    let e1 = ''; try { await fm.sell(BONK); } catch (e) { e1 = (e as Error).message; }
+    must(/solo vende lo que compró/.test(e1), 'no vende lo que no compró');
+    fm.setOff(true, 'prueba'); let e2 = ''; try { await fm.buy(BONK, 1); } catch (e) { e2 = (e as Error).message; }
+    must(/apagado/.test(e2), 'apagado no compra'); fm.setOff(false);
+    let e3 = ''; try { await fm.withdraw(); } catch (e) { e3 = (e as Error).message; }
+    must(/no hay dirección de retiro/.test(e3), 'sin dirección fija no retira');
+    // 4) HTTP: sin token 401; con token, nada de la llave en las respuestas.
+    const srv = (await import('node:http')).createServer(handler(fm)); await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+    const port = (srv.address() as any).port;
+    try {
+      const no = await realFetch(`http://127.0.0.1:${port}/estado`), yes = await realFetch(`http://127.0.0.1:${port}/estado`, { headers: { 'x-firmante-token': cfg.token } }); // la red real: aquí es este mismo proceso
+      const txt = await yes.text();
+      must(no.status === 401 && yes.status === 200 && txt.includes(fm.address) && !txt.includes(k1.secret.toString('base64')) && !/secret|llave/i.test(txt), `sin token 401; el estado nunca trae la llave (${no.status} ${yes.status} ${txt.slice(0, 200)})`);
+    } finally { srv.close(); }
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'cripto.service.ts'), 'utf8');
+    must(!/@solana\/kit|keystore|FIRMANTE_CLAVE/.test(src), 'el avatar no importa nada para firmar ni conoce la clave');
+    return 'llave cifrada solo en el firmante (misma al reabrir, otra clave no abre); FIRMANTE_CLAVE tumba al avatar; topes por operación, día y total con bloqueo que solo se quita en el firmante; compra y venta firmadas por la billetera; solo vende lo suyo; apagado no compra; retiro solo a la dirección fija; HTTP con token y sin la llave';
+  });
+
   await check('Taller: las conversaciones de Claude Code se guardan en el volumen (no se pierden al redesplegar) y por nombre de proyecto', async () => {
     const { WorkshopService } = await import('../workshop/workshop.service');
     const keep = { u: process.env.TALLER_USER, d: process.env.TALLER_CLAUDE_DIR };
