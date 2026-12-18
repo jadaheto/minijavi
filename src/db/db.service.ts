@@ -240,7 +240,7 @@ export class DbService implements OnModuleDestroy {
     // Modo cripto, X1/X2: de dónde salió cada análisis (escucha) y las posiciones automáticas con su motivo de cierre y vigilancia.
     if (pg) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_analyses'])).some((x) => x.name === 'source')) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
-    for (const [col, type] of [['origin', `TEXT NOT NULL DEFAULT ''`], ['exit_reason', `TEXT NOT NULL DEFAULT ''`], ['liq_in', '{{REAL}}'], ['dev_in', '{{REAL}}'], ['alerts', `TEXT NOT NULL DEFAULT ''`]]) {
+    for (const [col, type] of [['origin', `TEXT NOT NULL DEFAULT ''`], ['exit_reason', `TEXT NOT NULL DEFAULT ''`], ['liq_in', '{{REAL}}'], ['dev_in', '{{REAL}}'], ['alerts', `TEXT NOT NULL DEFAULT ''`], ['q_tokens', `TEXT NOT NULL DEFAULT ''`], ['q_in_usd', '{{REAL}}'], ['q_in_impact', '{{REAL}}'], ['q_out_usd', '{{REAL}}'], ['q_out_impact', '{{REAL}}'], ['q_note', `TEXT NOT NULL DEFAULT ''`]]) {
       const t = type.replace('{{REAL}}', pg ? 'DOUBLE PRECISION' : 'REAL');
       if (pg) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN IF NOT EXISTS ${col} ${t}`);
       else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_paper'])).some((x) => x.name === col)) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN ${col} ${t}`);

@@ -361,9 +361,11 @@ function papel(msg) {
   if (msg.event) wrap.append(el('p', 'pp-event', msg.event)); // lo que Javier acaba de decidir en el panel
   const sum = el('div', 'pp-sum');
   const stat = (label, value, tone) => { const c = el('section', `pp-stat ${tone || ''}`); c.append(el('small', '', label), el('b', '', value)); return c; };
-  sum.append(stat('Abiertas', String(s.open ?? 0)), stat('Cerradas', String(s.closed ?? 0)), stat('Neto en papel', usdSigned(s.net || 0), s.net > 0 ? 'ok' : s.net < 0 ? 'bad' : ''), stat('Con ganancia', s.winRate === null || s.winRate === undefined ? '—' : `${s.winRate} %`));
+  sum.append(stat('Abiertas', String(s.open ?? 0)), stat('Cerradas', String(s.closed ?? 0)), stat('Neto en papel', usdSigned(s.net || 0), s.net > 0 ? 'ok' : s.net < 0 ? 'bad' : ''),
+    s.realNet !== undefined && s.realNet !== null ? stat(`Neto real (${s.realCount})`, usdSigned(s.realNet), s.realNet > 0 ? 'ok' : s.realNet < 0 ? 'bad' : '') : stat('Con ganancia', s.winRate === null || s.winRate === undefined ? '—' : `${s.winRate} %`));
   wrap.append(sum);
   if (s.need) { const bar = el('div', 'pp-goal'); const fill = el('i'); fill.style.width = `${Math.min(100, Math.round(((s.autoClosed || 0) / s.need) * 100))}%`; bar.append(fill);
+    if (s.realCount) wrap.append(el('p', 'pp-goal-text', 'Neto real: lo que habría llegado de verdad según las cotizaciones de Jupiter (precio de compra y venta, deslizamiento y comisiones). Solo cotización: no se movió dinero.'));
     wrap.append(el('p', 'pp-goal-text', s.ready ? `Papel automático: ya cumple la condición (${s.need} cerradas con ganancia neta). El dinero real necesita su propio plan.` : `Papel automático: ${s.autoClosed || 0} de ${s.need} cerradas para pensar en dinero real · neto ${usdSigned(s.autoNet || 0)}`), bar); }
   for (const [i, p] of (msg.open || []).entries()) {
     const card = el('section', 'pp-card'); card.style.animationDelay = `${i * 0.15}s`;
@@ -375,6 +377,9 @@ function papel(msg) {
     head.append(id, pnl);
     const chart = el('div', 'pp-chart');
     card.append(head, chart);
+    const rq = p.real || {}; // X3a: lo que de verdad habría pasado según Jupiter (cotización, sin dinero)
+    if (rq.now !== undefined || rq.inImpact !== undefined) card.append(el('p', 'pp-real', [rq.now !== undefined ? `Si vendieras ahora (cotización real de Jupiter): ${num(rq.now, 2)} USD, ${usdSigned(rq.now - p.usd)}` : '', rq.inImpact !== undefined ? `la compra habría movido el precio ${num(rq.inImpact, 1)} %` : ''].filter(Boolean).join(' · ')));
+    else if (rq.note) card.append(el('p', 'pp-rule', `Sin cotización real: ${rq.note}`));
     const px = (v) => Number(v).toPrecision(3);
     if (p.auto && msg.rules) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Se cierra sola con −${msg.rules.stopPct} % (${px(p.stop)}), +${msg.rules.takePct} % (${px(p.take)}) o a las ${msg.rules.hours} h.`));
     else if (p.priceIn) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Es tuya: no se cierra sola.`));
@@ -384,7 +389,7 @@ function papel(msg) {
   if (!(msg.open || []).length) wrap.append(el('p', 'cr-empty', 'No hay posiciones abiertas.'));
   if ((msg.closed || []).length) {
     const ul = el('ul', 'pp-closed'); const WHY = { perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };
-    for (const c of msg.closed) { const li = el('li', c.pnl ? (c.pnl.pnl > 0 ? 'ok' : c.pnl.pnl < 0 ? 'bad' : '') : ''); li.append(el('span', '', `#${c.id} ${c.name}${c.reason ? ` · ${WHY[c.reason] || c.reason}` : c.auto ? '' : ' · cerrada por ti'}`), el('b', '', c.pnl ? `${c.pnl.pct > 0 ? '+' : ''}${num(c.pnl.pct, 1)} %` : '—')); ul.append(li); }
+    for (const c of msg.closed) { const li = el('li', c.pnl ? (c.pnl.pnl > 0 ? 'ok' : c.pnl.pnl < 0 ? 'bad' : '') : ''); li.append(el('span', '', `#${c.id} ${c.name}${c.reason ? ` · ${WHY[c.reason] || c.reason}` : c.auto ? '' : ' · cerrada por ti'}${c.real !== undefined ? ` · real ${usdSigned(c.real)}` : ''}`), el('b', '', c.pnl ? `${c.pnl.pct > 0 ? '+' : ''}${num(c.pnl.pct, 1)} %` : '—')); ul.append(li); }
     wrap.append(el('h4', 'pp-sub', 'Cerradas'), ul);
   }
   if ((msg.open || []).some((p) => (p.candles || []).length >= 2)) {

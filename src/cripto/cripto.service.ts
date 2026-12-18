@@ -24,6 +24,7 @@ import { cleanMint } from './solana';
 import { AlertsService } from '../ops/alerts.service';
 import { NoticeInput, emitNotice } from '../notices/bus';
 import { emitPaperPanel } from './paper-bus';
+import { Jupiter } from './jupiter.client';
 import { EXIT_TEXT, ExitReason, PaperStats, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
@@ -39,6 +40,7 @@ export class CriptoService implements OnModuleInit {
   private readonly log = new Logger('Cripto');
   readonly gateway: DeskGateway;
   readonly gecko: Gecko;
+  readonly jupiter: Jupiter;
   private recent: Analysis[] = [];
   private running = new Map<string, Promise<Analysis>>();
   /** Quién mira cada análisis en curso (la pantalla de la conversación que lo pidió): recibe el panel en cada paso. */
@@ -52,6 +54,7 @@ export class CriptoService implements OnModuleInit {
     assertNoKeys(cfg.cripto);
     this.gateway = new DeskGateway(cfg.deskGatewayUrl, cfg.deskGatewayTokens);
     this.gecko = new Gecko(cfg.geckoMinute);
+    this.jupiter = new Jupiter(cfg.jupiterKey);
     if (cfg.cripto) this.log.log(`modo cripto encendido; gateway ${this.gateway.configured ? `con ${Object.keys(cfg.deskGatewayTokens).join(', ')}` : 'SIN configurar (solo GeckoTerminal)'}; comité: ${this.voters().map((v) => v.label).join(', ') || 'ninguno'}`);
   }
   get enabled() { return this.cfg.cripto; }
@@ -87,7 +90,7 @@ export class CriptoService implements OnModuleInit {
           return asData('Ranking del comité cripto', `${k.evaluated} análisis con resultado${k.enough ? '' : ` (son pocos: con menos de ${20} el ranking no dice mucho)`}. ${k.rows.map((r) => `${r.who}: ${r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos`} en ${r.evaluated} (falsos verdes ${r.falseGreen}, falsas alarmas ${r.falseAlarm}, amarillos ${r.yellow})`).join('; ')}.`); }
         const list = await this.paperList();
         if (!list.length) return 'No hay posiciones en papel.';
-        const text = asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}${p.origin === 'auto' ? ' (automática)' : ''}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} % desde la entrada) en papel` : ''}${p.exit_reason ? `, cerró por ${p.exit_reason}` : ''}`).join('\n'));
+        const text = asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}${p.origin === 'auto' ? ' (automática)' : ''}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} % desde la entrada) en papel` : ''}${p.exit_reason ? `, cerró por ${p.exit_reason}` : ''}${p.q_out_usd !== null && p.q_out_usd !== undefined ? `; con cotización real de Jupiter: ${(Number(p.q_out_usd) - Number(p.usd)).toFixed(2)} USD` : p.q_in_impact !== null && p.q_in_impact !== undefined ? `; al entrar, la compra real habría movido el precio ${Number(p.q_in_impact).toFixed(1)} %` : ''}`).join('\n'));
         if (!ctx.show || ctx.source === 'telegram') return { text, untrusted: true }; // Telegram o la placa: sin pantalla, solo el texto
         return { text: `${text}\n(En la pantalla quedó el panel con la gráfica de cada posición abierta: dilo en una frase y resume las cifras.)`, untrusted: true, panel: (await this.paperPanel(list)) as unknown as Record<string, unknown> };
       },
@@ -295,6 +298,7 @@ export class CriptoService implements OnModuleInit {
     const r = row.status === 'pendiente'
       ? await this.db.query("UPDATE cripto_paper SET status = 'abierta', price_in = $1, at_in = $2, decided_at = $3 WHERE id = $4 AND status = 'pendiente' RETURNING id", [price, now, now, id])
       : await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3 WHERE id = $4 AND status = 'cierre_pendiente' RETURNING id", [price, now, now, id]);
+    if (r.length) { if (row.status === 'pendiente') await this.quoteIn(id, row.mint, Number((await this.db.query<{ usd: number }>('SELECT usd FROM cripto_paper WHERE id = $1', [id]))[0]?.usd ?? 0)); else await this.quoteOut(id); }
     if (r.length) this.showPaper(row.status === 'pendiente' ? `Aprobaste la #${id}: quedó abierta en papel a ${price.toPrecision(3)} USD.` : `Cerraste la #${id} en papel a ${price.toPrecision(3)} USD.`);
     return r.length ? { ok: true, price } : { ok: false, error: 'ya se decidió' };
   }
@@ -304,8 +308,8 @@ export class CriptoService implements OnModuleInit {
   /** Posiciones con su ganancia o pérdida en papel (precio actual para las abiertas; si GeckoTerminal no responde, sin cifra). */
   async paperList() {
     if (!this.db) return [];
-    const rows = await this.db.query<{ id: number; at: string; mint: string; name: string; symbol: string; usd: number; status: string; via: string; price_in: number | null; at_in: string; price_out: number | null; at_out: string; origin: string; exit_reason: string; alerts: string }>(
-      'SELECT id, at, mint, name, symbol, usd, status, via, price_in, at_in, price_out, at_out, origin, exit_reason, alerts FROM cripto_paper WHERE business = $1 ORDER BY id DESC LIMIT 200', [this.cfg.businessId]);
+    const rows = await this.db.query<{ id: number; at: string; mint: string; name: string; symbol: string; usd: number; status: string; via: string; price_in: number | null; at_in: string; price_out: number | null; at_out: string; origin: string; exit_reason: string; alerts: string; q_tokens: string; q_in_usd: number | null; q_in_impact: number | null; q_out_usd: number | null; q_out_impact: number | null; q_note: string }>(
+      'SELECT id, at, mint, name, symbol, usd, status, via, price_in, at_in, price_out, at_out, origin, exit_reason, alerts, q_tokens, q_in_usd, q_in_impact, q_out_usd, q_out_impact, q_note FROM cripto_paper WHERE business = $1 ORDER BY id DESC LIMIT 200', [this.cfg.businessId]);
     const now = new Map<string, number | null>();
     for (const m of new Set(rows.filter((r) => r.status === 'abierta' || r.status === 'cierre_pendiente').map((r) => r.mint))) { try { now.set(m, (await this.gecko.snapshot(m))?.priceUsd ?? null); } catch { now.set(m, null); } }
     return rows.map((r) => ({ ...r, name: r.name || `${r.mint.slice(0, 6)}…`, priceNow: now.get(r.mint) ?? null,
@@ -394,8 +398,9 @@ ${a.mint}${link}`,
     if (open.some((x) => x.mint === a.mint)) return 'Ya tenía una posición en papel abierta.';
     if (open.length >= r.maxOpen) return `No se abrió en papel: ya hay ${r.maxOpen} abiertas.`;
     const now = new Date().toISOString();
-    await this.db.query("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12)",
+    const ins = await this.db.query<{ id: number }>("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12) RETURNING id",
       [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), r.usd, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null]);
+    if (ins[0]?.id) await this.quoteIn(ins[0].id, a.mint, r.usd);
     this.count('opened'); this.usage?.add('cripto_papel_auto');
     return `Abrí en PAPEL ${r.usd} USD a ${g.priceUsd} (se cierra sola con −${r.stopPct} %, +${r.takePct} % o a las ${r.hours} h).`;
   }
@@ -434,9 +439,12 @@ ${a.mint}${link}`,
     const now = new Date().toISOString();
     const r = await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3, exit_reason = $4 WHERE id = $5 AND status = 'abierta' AND origin = 'auto' RETURNING id", [price, now, now, why, p.id]);
     if (!r.length) return;
+    await this.quoteOut(p.id);
     this.misses.delete(p.id); this.count('closed');
     const pnl = paperPnl(Number(p.usd), p.price_in, price), name = p.name || `${p.mint.slice(0, 6)}…`;
-    const res = pnl ? `${pnl.pnl >= 0 ? 'ganó' : 'perdió'} ${Math.abs(pnl.pnl)} USD (${pnl.pct} %) en papel` : 'sin cifra';
+    const real = (await this.db.query<{ q_out_usd: number | null }>('SELECT q_out_usd FROM cripto_paper WHERE id = $1', [p.id]))[0]?.q_out_usd;
+    const realTxt = real !== null && real !== undefined ? `; con la cotización real de Jupiter habrían llegado ${Number(real).toFixed(2)} USD (${(Number(real) - Number(p.usd) >= 0 ? '+' : '')}${(Number(real) - Number(p.usd)).toFixed(2)})` : '';
+    const res = (pnl ? `${pnl.pnl >= 0 ? 'ganó' : 'perdió'} ${Math.abs(pnl.pnl)} USD (${pnl.pct} %) en papel` : 'sin cifra') + realTxt;
     this.tell(`📄 Cerré en papel la posición #${p.id} (${name}): ${EXIT_TEXT[why]}; ${res}.`,
       { source: 'cripto', title: `Papel #${p.id} cerrada`, body: `${name}: ${res}`, word: pnl && pnl.pnl >= 0 ? 'Gana' : 'Pierde', tone: pnl && pnl.pnl >= 0 ? 'ok' : 'bad', untrusted: true, ref: { kind: 'cripto_papel', id: p.id } });
   }
@@ -444,8 +452,8 @@ ${a.mint}${link}`,
   /** Cómo va el papel automático (desde la primera) y si ya cumple la condición aprobada para pensar en dinero real. */
   async autoStats(): Promise<PaperStats> {
     if (!this.db) return paperStats([], this.cfg.criptoReadyTrades);
-    const rows = await this.db.query<{ status: string; usd: number; price_in: number | null; price_out: number | null; exit_reason: string }>(
-      "SELECT status, usd, price_in, price_out, exit_reason FROM cripto_paper WHERE business = $1 AND origin = 'auto' ORDER BY id LIMIT 5000", [this.cfg.businessId]);
+    const rows = await this.db.query<{ status: string; usd: number; price_in: number | null; price_out: number | null; exit_reason: string; q_out_usd: number | null }>(
+      "SELECT status, usd, price_in, price_out, exit_reason, q_out_usd FROM cripto_paper WHERE business = $1 AND origin = 'auto' ORDER BY id LIMIT 5000", [this.cfg.businessId]);
     return paperStats(rows, this.cfg.criptoReadyTrades);
   }
 
@@ -477,9 +485,32 @@ ${a.mint}${link}`,
     const lights = Object.entries(t.lights).map(([k, v]) => `${v} ${k}`).join(', ');
     const today = `Hoy: ${t.rounds} vueltas, ${t.filtered} descartados por el filtro, ${t.analyzed} analizados${lights ? ` (${lights})` : ''}, ${t.opened} abiertas y ${t.closed} cerradas en papel.`;
     const paper = p.closed || p.open
-      ? `Papel automático: ${p.open} abiertas, ${p.closed} cerradas, ganancia neta en papel ${p.net} USD, ${p.winRate ?? 0} % con ganancia, peor racha ${p.worstStreak} pérdidas seguidas. ${p.ready ? `Ya cumple la condición acordada (${p.need} cerradas con ganancia neta positiva): se puede conversar la etapa de dinero real, que necesita su propio plan.` : `Condición para pensar en dinero real: ${p.need} cerradas con ganancia neta positiva (van ${p.closed}).`}`
+      ? `Papel automático: ${p.open} abiertas, ${p.closed} cerradas, ganancia neta en papel ${p.net} USD${p.realCount ? ` (con cotizaciones reales de Jupiter: ${p.realNet} USD en ${p.realCount})` : ''}, ${p.winRate ?? 0} % con ganancia, peor racha ${p.worstStreak} pérdidas seguidas. ${p.ready ? `Ya cumple la condición acordada (${p.need} cerradas con ganancia neta positiva): se puede conversar la etapa de dinero real, que necesita su propio plan.` : `Condición para pensar en dinero real: ${p.need} cerradas con ganancia neta positiva (van ${p.closed}).`}`
       : 'Papel automático: todavía ninguna posición.';
     return `${state} ${today} ${paper}`;
+  }
+
+  /**
+   * X3a: cotización REAL de Jupiter al abrir (cuántos tokens daría la compra con USDC y cuánto valen) y al cerrar (cuántos
+   * dólares llegarían de verdad vendiéndolos). Solo cotiza: no hay transacción ni dinero. Si falla, queda el motivo y la
+   * posición sigue con el precio público de siempre. Nunca lanza.
+   */
+  private async quoteIn(id: number, mint: string, usd: number) {
+    if (!this.cfg.criptoQuotes || !this.db) return;
+    try { const q = await this.jupiter.buy(mint, usd); await this.db.query("UPDATE cripto_paper SET q_tokens = $1, q_in_usd = $2, q_in_impact = $3, q_note = '' WHERE id = $4", [q.outAmount, q.outUsd ?? null, q.priceImpact ?? null, id]); this.usage?.add('cripto_cotizaciones'); }
+    catch (e) { await this.db.query('UPDATE cripto_paper SET q_note = $1 WHERE id = $2', [`compra: ${(e as Error).message}`.slice(0, 200), id]).catch(() => undefined); }
+  }
+  private async quoteOut(id: number) {
+    if (!this.cfg.criptoQuotes || !this.db) return;
+    const row = (await this.db.query<{ mint: string; q_tokens: string }>('SELECT mint, q_tokens FROM cripto_paper WHERE id = $1', [id]))[0];
+    if (!row?.q_tokens) return;
+    try { const q = await this.jupiter.sell(row.mint, row.q_tokens); await this.db.query('UPDATE cripto_paper SET q_out_usd = $1, q_out_impact = $2 WHERE id = $3', [q.usd, q.priceImpact ?? null, id]); this.usage?.add('cripto_cotizaciones'); }
+    catch (e) { await this.db.query('UPDATE cripto_paper SET q_note = $1 WHERE id = $2', [`venta: ${(e as Error).message}`.slice(0, 200), id]).catch(() => undefined); }
+  }
+  /** «Si vendieras ahora»: dólares reales por los tokens de una posición abierta (para el panel). */
+  private async sellNow(mint: string, raw: string): Promise<number | undefined> {
+    if (!this.cfg.criptoQuotes || !raw) return undefined;
+    try { return (await this.jupiter.sell(mint, raw)).usd; } catch { return undefined; }
   }
 
   /**
@@ -492,11 +523,13 @@ ${a.mint}${link}`,
     const closed = rows.filter((p) => p.status === 'cerrada').slice(0, 6);
     const allClosed = rows.filter((p) => p.status === 'cerrada' && p.pnl);
     const net = Math.round(allClosed.reduce((t, p) => t + (p.pnl?.pnl ?? 0), 0) * 100) / 100, wins = allClosed.filter((p) => (p.pnl?.pnl ?? 0) > 0).length;
+    const quoted = allClosed.filter((p) => p.q_out_usd !== null && p.q_out_usd !== undefined), realNet = Math.round(quoted.reduce((t, p) => t + Number(p.q_out_usd) - Number(p.usd), 0) * 100) / 100;
     const auto = await this.autoStats();
     const cards = [];
     for (const [i, p] of open.entries()) {
-      let candles: number[][] = [], image: string | undefined, why = '';
+      let candles: number[][] = [], image: string | undefined, why = '', realNow: number | undefined;
       if (i < 3) {
+        realNow = await this.sellNow(p.mint, p.q_tokens);
         try {
           const snap = await this.gecko.snapshot(p.mint); image = snap?.image;
           if (snap?.pool) candles = (await this.gecko.since(snap.pool, Date.parse(p.at_in || p.at), now)).map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]);
@@ -506,12 +539,13 @@ ${a.mint}${link}`,
       const isAuto = p.origin === 'auto', price = p.price_in ? Number(p.price_in) : undefined;
       cards.push({ id: p.id, name: p.name, symbol: p.symbol, image, auto: isAuto, usd: Number(p.usd), status: p.status, priceIn: price, priceNow: p.priceNow ?? undefined, pnl: p.pnl ?? undefined, at: p.at_in || p.at,
         hoursLeft: isAuto && p.at_in ? Math.max(0, Math.round((r.hours - (now - Date.parse(p.at_in)) / 3_600_000) * 10) / 10) : undefined,
-        stop: isAuto && price ? price * (1 - r.stopPct / 100) : undefined, take: isAuto && price ? price * (1 + r.takePct / 100) : undefined, candles, why });
+        stop: isAuto && price ? price * (1 - r.stopPct / 100) : undefined, take: isAuto && price ? price * (1 + r.takePct / 100) : undefined, candles, why,
+        real: { inUsd: p.q_in_usd ?? undefined, inImpact: p.q_in_impact ?? undefined, now: realNow, note: p.q_note || undefined } });
     }
     return { kind: 'papel', title: 'Posiciones en papel', event: '', rules: { stopPct: r.stopPct, takePct: r.takePct, hours: r.hours },
       summary: { open: rows.filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').length, closed: allClosed.length, net, winRate: allClosed.length ? Math.round((wins / allClosed.length) * 100) : null,
-        autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net },
-      open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out })),
+        autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net, realNet: quoted.length ? realNet : undefined, realCount: quoted.length },
+      open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out, real: p.q_out_usd !== null && p.q_out_usd !== undefined ? Math.round((Number(p.q_out_usd) - Number(p.usd)) * 100) / 100 : undefined })),
       note: 'Posiciones EN PAPEL: anotaciones con el precio público, sin dinero ni billetera. No es una recomendación.' };
   }
 

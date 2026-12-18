@@ -739,7 +739,7 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .pp-head { display: flex; align-items: center; gap: 10px; } .pp-head .cr-id { flex: 1; }
 .pp-pnl { display: grid; justify-items: end; } .pp-pnl b { font-size: 1.35rem; font-variant-numeric: tabular-nums; } .pp-pnl small { color: #9aa6b8; }
 .pp-pnl.ok b { color: var(--ok); } .pp-pnl.bad b { color: var(--bad); }
-.pp-chart { height: 170px; position: relative; } .pp-chart.pp-chart-empty { height: auto; } .pp-rule { margin: 0; color: #9aa6b8; font-size: .76rem; }
+.pp-chart { height: 170px; position: relative; } .pp-chart.pp-chart-empty { height: auto; } .pp-rule { margin: 0; color: #9aa6b8; font-size: .76rem; } .pp-real { margin: 0; color: #cfe2ff; font-size: .8rem; }
 .pp-sub { margin: 4px 0 0; font-size: .85rem; color: #9aa6b8; font-weight: 600; }
 .pp-closed { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .pp-closed li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.03); border-left: 3px solid #4d5868; font-size: .86rem; } .pp-closed li span { overflow-wrap: anywhere; }

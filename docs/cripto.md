@@ -119,6 +119,21 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
   Además el avatar lo cuenta en voz en una o dos frases cuando nadie está hablando (`paperNote`, como los avisos del taller).
   El resumen de la mañana (la primera vez que abre el avatar cada día y el de Telegram) trae las posiciones abiertas con su %.
 
+## Cotizaciones reales de Jupiter (X3a)
+
+- Cada posición en papel (automática o de Javier) pide a Jupiter una **cotización real**, sin firmar ni mover dinero:
+  al abrir, cuántos tokens daría una compra con USDC por ese monto y cuánto valen; al cerrar, cuántos dólares llegarían
+  de verdad vendiéndolos. Así el papel cuenta precio de compra y venta, deslizamiento y comisiones de Jupiter.
+  Las comisiones de red de Solana (centavos) no se suman.
+- `src/cripto/jupiter.client.ts`: `GET https://api.jup.ag/swap/v2/order` SIN `taker` (la documentación, leída el
+  2026-12-18, dice que así la respuesta es solo la cotización, `transaction: null`). Nunca llama a `/execute`.
+  Sin clave: 30 por minuto (tope propio 20); con `JUPITER_API_KEY` (gratis en developers.jup.ag/portal) más.
+  `CRIPTO_COTIZAR=0` lo apaga. Columnas `cripto_paper.q_tokens, q_in_usd, q_in_impact, q_out_usd, q_out_impact, q_note`.
+- Panel: «Neto real», «si vendieras ahora» (por posición, hasta 3) y el real de cada cerrada. La condición para pensar en
+  dinero real exige además neto real positivo cuando hay cotizaciones.
+- Dato real del 2026-12-18: comprar y vender de inmediato 100 USD de BONK costaba 0,22 USD; en un token con poca
+  liquidez, solo la compra movía el precio 7,8 %.
+
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 
 - **Precio, liquidez y estado de la curva**: las cuentas de curva de pump.fun hoy miden 206 bytes y PumpGrok solo lee el

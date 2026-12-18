@@ -1280,9 +1280,16 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: vote }; } };
     const sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
     const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
-      criptoListen: true, criptoListenMin: 5, criptoListenPerDay: 2, criptoListenRules: rules, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota' };
+      criptoQuotes: true, jupiterKey: '', criptoListen: true, criptoListenMin: 5, criptoListenPerDay: 2, criptoListenRules: rules, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota' };
     const svc: any = new CriptoService(cfg, deepseek, capable, usage, tools, undefined, db, alerts);
     svc.gecko = new Gecko(1000, fake); svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    // X3a: Jupiter simulado (solo cotiza). Compra 100 USDC → 1000 tokens que valen 98; venta de esos 1000 → 64 USDC.
+    const { Jupiter } = await import('../cripto/jupiter.client');
+    const jup: string[] = [];
+    svc.jupiter = new Jupiter('', (async (url: string) => { jup.push(url); const q = new URL(url).searchParams; const buy = q.get('inputMint') === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+      return new Response(JSON.stringify(buy ? { inAmount: q.get('amount'), outAmount: '1000', inUsdValue: 100, outUsdValue: 98, priceImpact: -2, feeBps: 10, transaction: null } : { inAmount: q.get('amount'), outAmount: '64000000', outUsdValue: 64, priceImpact: -1, transaction: null })); }) as any);
+    const jsrc = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'jupiter.client.ts'), 'utf8');
+    must(!/\/execute['`]|taker:|'taker'/.test(jsrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'el cliente de Jupiter solo cotiza: nunca pide una transacción ni la ejecuta');
     svc.onModuleInit(); clearInterval(svc.timer); clearInterval(svc.listenTimer);
     const notices: any[] = []; const off = onNotice((n) => { if (n.source === 'cripto') notices.push(n); });
     try {
@@ -1302,9 +1309,12 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must(sent.filter((t) => /liquidez cayó/.test(t)).length === 1, 'la caída de liquidez se avisa una vez');
       state.price = 0.65; await svc.watchOpen();
       const closed = (await db.query<any>('SELECT status, exit_reason, price_out FROM cripto_paper WHERE business = $1', [biz]))[0];
+      const qrow = (await db.query<any>('SELECT q_tokens, q_in_usd, q_in_impact, q_out_usd FROM cripto_paper WHERE business = $1', [biz]))[0];
+      must(qrow.q_tokens === '1000' && Number(qrow.q_in_usd) === 98 && Number(qrow.q_in_impact) === -2 && Number(qrow.q_out_usd) === 64 && jup.length === 2 && jup.every((u) => u.startsWith('https://api.jup.ag/swap/v2/order?') && !u.includes('taker')), `cotización real al abrir y al cerrar: ${JSON.stringify(qrow)}`);
+      must(sent.some((t) => /habrían llegado 64\.00 USD/.test(t)), 'el aviso de cierre dice lo que habría llegado de verdad');
       must(closed.status === 'cerrada' && closed.exit_reason === 'perdida' && Number(closed.price_out) === 0.65 && sent.some((t) => /Cerré en papel/.test(t) && /perdió 35 USD/.test(t)), `se cierra sola por el límite de pérdida: ${JSON.stringify(closed)}`);
       const stats = await svc.autoStats();
-      must(stats.closed === 1 && stats.net === -35 && !stats.ready, 'cuenta para la condición del dinero real');
+      must(stats.closed === 1 && stats.net === -35 && stats.realNet === -36 && stats.realCount === 1 && !stats.ready, 'cuenta para la condición del dinero real (también con el neto real)');
       // Panel «Posiciones en papel»: en pantalla trae el panel; en Telegram, solo texto.
       const shown = await tools.run('cripto_papel', '{"accion":"ver"}', true, { origin: '', show: () => {} });
       const pp: any = shown.panel;
@@ -1318,10 +1328,13 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
         const req = await svc.paperCreate(GOOD, 40, 'panel'); must(req.ok, 'pedida');
         state.price = 1; await svc.paperDecide((req as any).id, true);
         for (let i = 0; i < 50 && !got.length; i++) await new Promise((r) => setTimeout(r, 20));
+        must((await db.query<any>('SELECT q_tokens FROM cripto_paper WHERE id = $1', [(req as any).id]))[0].q_tokens === '1000', 'aprobar en el panel también pide la cotización real de compra');
+        const before = jup.length, other = await svc.paperCreate(GOOD, 10, 'panel'); await svc.paperDecide((other as any).id, false);
+        must(jup.length === before, 'descartar no cotiza nada');
         must(got[0]?.kind === 'papel' && /Aprobaste la #/.test(got[0].event) && got[0].open.some((o: any) => o.id === (req as any).id), `aprobar avisa al avatar con el panel: ${got[0]?.event}`);
         await svc.paperClose((req as any).id, 'panel'); await svc.paperDecide((req as any).id, true);
-        for (let i = 0; i < 50 && got.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
-        must(/Cerraste la #/.test(got[1]?.event ?? ''), 'cerrar también');
+        for (let i = 0; i < 50 && !got.some((x) => /Cerraste la #/.test(x.event ?? '')); i++) await new Promise((r) => setTimeout(r, 20));
+        must(got.some((x) => /Cerraste la #/.test(x.event ?? '')) && got.some((x) => /Descartaste la solicitud/.test(x.event ?? '')), 'cerrar y descartar también');
       } finally { stop(); }
       const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8');
       must(/onPaperPanel\(\(p\) => \{ for \(const \[s, client\] of this\.owners\) if \(s\.ready && !s\.gadget && !s\.callerPhone\)/.test(gws), 'la sesión lo muestra solo al dueño con pantalla');

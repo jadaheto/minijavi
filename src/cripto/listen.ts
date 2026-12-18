@@ -90,17 +90,19 @@ export function watchAlerts(p: { liq_in: number | null; dev_in: number | null; p
 }
 
 /** ¿El papel automático justifica pensar en dinero real? (condición aprobada: 50 cerradas y ganancia neta positiva). */
-export interface PaperStats { closed: number; open: number; net: number; wins: number; losses: number; winRate: number | null; worstStreak: number; byReason: Record<string, number>; ready: boolean; need: number }
-export function paperStats(rows: { status: string; usd: number; price_in: number | null; price_out: number | null; exit_reason: string }[], need = 50): PaperStats {
-  let closed = 0, open = 0, net = 0, wins = 0, losses = 0, streak = 0, worst = 0;
+export interface PaperStats { closed: number; open: number; net: number; realNet: number; realCount: number; wins: number; losses: number; winRate: number | null; worstStreak: number; byReason: Record<string, number>; ready: boolean; need: number }
+export function paperStats(rows: { status: string; usd: number; price_in: number | null; price_out: number | null; exit_reason: string; q_out_usd?: number | null }[], need = 50): PaperStats {
+  let closed = 0, open = 0, net = 0, wins = 0, losses = 0, streak = 0, worst = 0, realNet = 0, realCount = 0;
   const byReason: Record<string, number> = {};
   for (const r of rows) { // del más viejo al más nuevo
     if (r.status === 'abierta') { open++; continue; }
     if (r.status !== 'cerrada' || !r.price_in || r.price_out === null || r.price_out === undefined) continue;
     closed++; const pnl = Number(r.usd) * (Number(r.price_out) / Number(r.price_in)) - Number(r.usd); net += pnl;
+    if (r.q_out_usd !== null && r.q_out_usd !== undefined && Number.isFinite(Number(r.q_out_usd))) { realNet += Number(r.q_out_usd) - Number(r.usd); realCount++; }
     if (r.exit_reason) byReason[r.exit_reason] = (byReason[r.exit_reason] ?? 0) + 1;
     if (pnl > 0) { wins++; streak = 0; } else { losses++; streak++; worst = Math.max(worst, streak); }
   }
-  net = Math.round(net * 100) / 100;
-  return { closed, open, net, wins, losses, winRate: closed ? Math.round((wins / closed) * 1000) / 10 : null, worstStreak: worst, byReason, ready: closed >= need && net > 0, need };
+  net = Math.round(net * 100) / 100; realNet = Math.round(realNet * 100) / 100;
+  // Con cotizaciones reales (X3a), la condición también exige ganancia neta con lo que de verdad se habría recibido.
+  return { closed, open, net, realNet, realCount, wins, losses, winRate: closed ? Math.round((wins / closed) * 1000) / 10 : null, worstStreak: worst, byReason, ready: closed >= need && net > 0 && (realCount === 0 || realNet > 0), need };
 }
