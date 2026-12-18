@@ -145,7 +145,7 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   tainted?: boolean;
   /** La sesion es del dueño (para herramientas publicas que le muestran mas a Javier, como los casos ocultos). */
   owner?: boolean; /** De donde viene la conversacion: 'voz' (sitio) o 'llamada'. */ source?: string; }
-interface Tool {
+export interface Tool {
   description: string;
   parameters: Record<string, unknown>;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<string | ToolResult> | string | ToolResult;
@@ -1820,6 +1820,8 @@ export class ToolsService {
    * Definiciones en el formato de la API (compatible con OpenAI). Las herramientas privadas (Plane) solo se incluyen
    * en sesiones del dueño: en una sesion publica el modelo ni siquiera sabe que existen.
    */
+  /** Para módulos que se encienden aparte (modo cripto): agregan su herramienta del dueño al arrancar. */
+  addOwnerTool(name: string, tool: Tool) { if (this.tools[name] || this.ownerTools[name]) throw new Error(`la herramienta ${name} ya existe`); this.ownerTools[name] = tool; }
   async definitions(owner: boolean): Promise<unknown[]> {
     const pub = Object.entries(this.tools).map(([name, t]) => ({ type: 'function', function: { name, description: t.description, parameters: t.parameters } }));
     if (!owner) return pub;

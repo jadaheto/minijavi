@@ -4,7 +4,7 @@ Analiza el **riesgo** de un token de Solana (sobre todo de pump.fun) con tres mo
 Es solo para el dueño, solo lee datos y **nunca firma ni envía transacciones**. El semáforo dice cuánto riesgo de rug ve
 el comité; **no es una recomendación de compra**.
 
-Estado: en construcción por fases (rama `feature/modo-cripto`). Fase 1 hecha: base.
+Estado: en construcción por fases (rama `feature/modo-cripto`). Fases 1 (base) y 2 (comité) hechas.
 
 ## Piezas
 
@@ -15,6 +15,25 @@ Estado: en construcción por fases (rama `feature/modo-cripto`). Fase 1 hecha: b
   autoridades, creador y velas. Permite ~10 consultas por minuto; minijavi usa como mucho 8.
 - La cuenta de la curva de pump.fun la calcula minijavi (`src/cripto/solana.ts`, semillas `["bonding-curve", mint]`, según
   la documentación pública de pump.fun).
+
+## El comité (fase 2)
+
+Javier pega la dirección (mint) de un token en el chat de la página o en Telegram y pide analizarlo (herramienta del dueño
+`analizar_token`). El servidor junta UNA evidencia (cifras de GeckoTerminal calculadas en código + las lecturas del gateway
+que respondan) y se la da igual a los tres miembros, en paralelo:
+
+- **DeepSeek** (`DEEPSEEK_API_KEY`), **Claude Code** (la suscripción del taller; usuario `taller`, sus ganchos, solo
+  Read/Glob/Grep, sin sesión, en una carpeta vacía que se borra al terminar; modelo `CRIPTO_MODELO_CLAUDE`) y **GPT**
+  (el modelo capaz, `MODELO_CAPAZ_*`). Cada uno vota solo si está configurado.
+- Voto: `{"semaforo": "verde|amarillo|rojo", "confianza": 0–1, "motivos": [1–4], "faltan": [...]}` o
+  `{"abstencion": true, "motivo": "…"}`. Se valida a mano (`src/cripto/committee.ts`): un formato malo se pide UNA vez
+  más con el error; si sigue mal, si falla o si no responde a tiempo, es abstención.
+- Todo lo del token (nombre, datos del gateway) va delimitado como dato; los modelos tienen la orden de no obedecerlo.
+- Corre en segundo plano: el avatar dice que empezó y cuenta el resultado al terminar (en máximo dos frases). El mismo token
+  pedido otra vez en 10 minutos devuelve el resultado anterior. Tope `CRIPTO_ANALISIS_DIA` (30).
+- Cambio frente al plan: Claude Code NO se conecta al gateway (eso le daría un token del gateway al usuario `taller`); recibe
+  la misma evidencia que los otros dos, así comparan lo mismo.
+- En esta fase solo se cuentan los votos. La decisión con reglas (piso de seguridad, Jev, mayoría) llega en la fase 3.
 
 ## Lo que PumpGrok hoy NO puede dar (comprobado el 2026-12-18)
 
@@ -47,7 +66,7 @@ asiento sniper (sin token) da 503.
 ## Variables de minijavi
 
 `CRIPTO_ENABLED`, `DESK_GATEWAY_URL`, `DESK_GATEWAY_TOKEN_SCOUT|RUG|WHALE`, `SOLANA_RPC_URL` (para el gateway),
-`CRIPTO_TIEMPO_S` (120), `CRIPTO_GECKO_POR_MINUTO` (8). Con `CRIPTO_ENABLED=true` el servidor no arranca si hay variables
+`CRIPTO_TIEMPO_S` (120), `CRIPTO_GECKO_POR_MINUTO` (8), `CRIPTO_ANALISIS_DIA` (30), `CRIPTO_MODELO_CLAUDE`. Con `CRIPTO_ENABLED=true` el servidor no arranca si hay variables
 con nombre de llave (`PRIVATE_KEY`, `SECRET_KEY`, `MNEMONIC`, `SEED`, `KEYPAIR`, `PHANTOM`, `WALLET_SECRET`).
 
 ## Licencia

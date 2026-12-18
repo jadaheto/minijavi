@@ -53,7 +53,7 @@ import { isJpeg, LOOK_MAX_BYTES, VisionService } from '../vision/vision.service'
  */
 const only = (...ok: string[]) => (a: Record<string, unknown>) => (a.accion === undefined || ok.includes(String(a.accion)) ? '' : `por Telegram esa herramienta solo admite: ${ok.join(', ')}`);
 export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => string }> = {
-  hora_actual: {}, clima: {}, precio_dolar: {}, dolar_bitcoin: {},
+  hora_actual: {}, clima: {}, precio_dolar: {}, dolar_bitcoin: {}, analizar_token: {},
   noticias: { guard: only('ver', 'abrir', 'leer', 'leer_completa', 'seguir', 'siguiente', 'anterior') },
   buscar_web: {}, leer_pagina: {}, agenda: {}, correo: {}, drive: {},
   ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {},

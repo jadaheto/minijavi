@@ -271,6 +271,8 @@ export class ConfigService {
    *  y sus tokens por asiento (solo scout, rug y whale: los demás pueden crear órdenes o activar el interruptor de emergencia). */
   readonly cripto: boolean; readonly deskGatewayUrl: string; readonly deskGatewayTokens: Record<string, string>;
   readonly criptoTimeoutS: number; readonly geckoMinute: number;
+  /** Comité (fase 2): análisis por día y modelo de Claude Code del comité (vacío = el del taller). */
+  readonly criptoPerDay: number; readonly criptoClaudeModel: string;
   readonly tallerQueue: boolean; readonly tallerQueuePer: number; readonly tallerQueueDepth: number; readonly tallerQueueDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
@@ -559,6 +561,7 @@ export class ConfigService {
     this.deskGatewayUrl = str('DESK_GATEWAY_URL').replace(/\/+$/, '');
     this.deskGatewayTokens = Object.fromEntries(['scout', 'rug', 'whale'].map((k) => [k, str(`DESK_GATEWAY_TOKEN_${k.toUpperCase()}`)]).filter(([, v]) => v));
     this.criptoTimeoutS = Math.min(600, int('CRIPTO_TIEMPO_S', 120, 20)); this.geckoMinute = Math.min(30, int('CRIPTO_GECKO_POR_MINUTO', 8, 1));
+    this.criptoPerDay = Math.min(500, int('CRIPTO_ANALISIS_DIA', 30, 0)); this.criptoClaudeModel = str('CRIPTO_MODELO_CLAUDE');
     this.tallerQueue = process.env.TALLER_COLA !== '0'; this.tallerQueuePer = Math.min(5, int('TALLER_COLA_POR_ENCARGO', 3, 0)); this.tallerQueueDepth = Math.min(4, int('TALLER_COLA_PROFUNDIDAD', 2, 0)); this.tallerQueueDays = Math.min(90, int('TALLER_COLA_DIAS', 14, 1));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');

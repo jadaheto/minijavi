@@ -269,6 +269,13 @@ Detalles:
 
 Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consultan igual que por voz. Solo leen.
 
+### Analizar el riesgo de un token (modo cripto)
+
+Solo si el servidor tiene `CRIPTO_ENABLED=true`. Pega la dirección del token (mint) y pide analizarla, por ejemplo
+«analiza este token: 9L7G…pump». El comité de tres modelos responde en uno o dos minutos con un semáforo de **riesgo de
+rug** (verde, amarillo o rojo). No es una recomendación de compra. Detalle en `docs/cripto.md`. Por voz no sirve: una
+dirección así no se puede dictar; se escribe en el chat de la página o aquí.
+
 ## 3. Lo que no se hace por Telegram
 
 Paneles animados, galería, bocetos, cámara, música de YouTube y el portafolio. Eso sigue en la página.
