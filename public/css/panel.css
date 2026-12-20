@@ -231,3 +231,4 @@ th { color: var(--ink-3); font-weight: 500; }
 pre.prompt { max-width: 60ch; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; margin: 0; padding: var(--space-3); background: var(--sunken); border: 1px solid var(--line); border-radius: 8px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; overflow-wrap: anywhere; }
 #cr-w-box { align-items: center; gap: 16px; } #cr-w-qr { border-radius: 8px; background: #fff; padding: 4px; }
+#cr-w-bal { font-family: var(--font-display, inherit); font-size: 1.6rem; font-weight: 700; margin: 0 0 6px; }

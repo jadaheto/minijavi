@@ -114,7 +114,8 @@ export class CriptoService implements OnModuleInit {
           if (a === 'apagar') { await this.firmante.off('pedido por Javier en la conversación', 'voz'); this.alerts?.send('🛑 Bot cripto APAGADO por voz. No compra ni vende hasta que lo enciendas.'); return 'Bot apagado: no compra ni vende nada más hasta que Javier lo encienda.'; }
           if (a === 'encender') { if (ctx.auto || ctx.tainted) return 'NO se encendió: eso solo se pide con palabras de Javier.'; await this.firmante.on('voz'); this.alerts?.send('🟢 Bot cripto encendido por voz.'); return 'Bot encendido.'; }
           const st = await this.firmante.status();
-          return { text: asData('Billetera del bot', this.walletText(st)), untrusted: true };
+          const px = st.sol === null || st.sol === undefined ? undefined : await this.solUsd();
+          return { text: asData('Billetera del bot', this.walletText({ ...st, usd: px ? Math.round(Number(st.sol) * px * 100) / 100 : undefined })), untrusted: true };
         } catch (e) { return `El firmante no respondió bien: ${(e as Error).message}`; }
       },
     });
@@ -610,13 +611,28 @@ ${a.mint}${link}`,
   // ---- X3b: billetera del bot (la llave está en el firmante, nunca aquí) ----
   walletText(st: any): string {
     const pos = Object.entries(st.positions ?? {}) as [string, any][];
-    return `${st.locked ? 'BLOQUEADO por pérdida total. ' : st.off ? `APAGADO${st.offReason ? ` (${st.offReason})` : ''}. ` : 'Encendido. '}Saldo: ${st.sol === null ? 'sin dato' : `${Number(st.sol).toFixed(4)} SOL`}. ` +
+    return `${st.locked ? 'BLOQUEADO por pérdida total. ' : st.off ? `APAGADO${st.offReason ? ` (${st.offReason})` : ''}. ` : 'Encendido. '}Saldo: ${st.sol === null ? 'sin dato' : `${Number(st.sol).toFixed(4)} SOL${st.usd !== undefined ? ` (unos ${st.usd} dólares)` : ''}`}. ` +
       `Posiciones abiertas: ${pos.length ? pos.map(([m, p]) => `${p.name || m.slice(0, 6)} (costó ${p.costUsd} USD)`).join(', ') : 'ninguna'}. Ganancia o pérdida realizada: ${st.net} USD (hoy ${st.today?.net ?? 0}). ` +
       `Topes: ${st.limits?.perTrade} USD por operación, pérdida máxima ${st.limits?.dayLoss} al día y ${st.limits?.totalLoss} en total.`;
   }
+  /** Precio del SOL en USD (cotización de Jupiter, memoria de 60 s). Solo para mostrar el saldo en dólares. */
+  private solPx = { at: 0, v: 0 };
+  private async solUsd(): Promise<number | undefined> {
+    if (Date.now() - this.solPx.at < 60_000 && this.solPx.v > 0) return this.solPx.v;
+    try { const q = await this.jupiter.quote('So11111111111111111111111111111111111111112', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', '1000000000'); const v = Number(q.outAmount) / 1e6; if (v > 0) { this.solPx = { at: Date.now(), v }; return v; } } catch { /* sin precio: se muestra solo en SOL */ }
+    return undefined;
+  }
+  /** Saldo de la billetera para el resumen: SOL, su valor en USD y si está apagada. Nunca lanza. */
+  async walletBrief(): Promise<{ sol: number; usd?: number; off: boolean; locked: boolean; open: number; net: number } | undefined> {
+    if (!this.enabled || !this.firmante.configured) return undefined;
+    try { const st = await this.firmante.status(); if (st.sol === null || st.sol === undefined) return undefined; const px = await this.solUsd();
+      return { sol: Number(st.sol), usd: px ? Math.round(Number(st.sol) * px * 100) / 100 : undefined, off: !!st.off, locked: !!st.locked, open: Object.keys(st.positions ?? {}).length, net: Number(st.net ?? 0) }; }
+    catch { return undefined; }
+  }
+  private testing = false;
   async wallet() {
     if (!this.firmante.configured) return { configured: false };
-    try { const st = await this.firmante.status(); return { configured: true, ...st, qr: st.address ? await QRCode.toDataURL(`solana:${st.address}`, { margin: 1, width: 220 }) : '' }; }
+    try { const st = await this.firmante.status(); const px = st.sol === null || st.sol === undefined ? undefined : await this.solUsd(); return { configured: true, ...st, solUsd: px, usd: px ? Math.round(Number(st.sol) * px * 100) / 100 : undefined, qr: st.address ? await QRCode.toDataURL(`solana:${st.address}`, { margin: 1, width: 220 }) : '' }; }
     catch (e) { return { configured: true, error: (e as Error).message }; }
   }
   /** Acciones desde el panel del dueño. La compra de prueba (1 USD de BONK) compra y vende enseguida para probar todo el camino. */
@@ -627,11 +643,22 @@ ${a.mint}${link}`,
     if (accion === 'retirar') { const r = await f.withdraw(body.sol, 'panel'); void this.alerts?.send(`💸 Retiro del bot: ${r.sol} SOL a ${String(r.to).slice(0, 6)}… ${r.ok ? 'confirmado' : 'enviado, sin confirmar aún'}.`); return r; }
     if (accion === 'prueba') {
       const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
-      const b = await f.buy(BONK, 1, 'BONK (prueba)', 'panel-prueba');
-      await new Promise((r) => setTimeout(r, 2000));
-      const s = await f.sell(BONK, 'panel-prueba');
-      void this.alerts?.send(`🧪 Prueba del bot con dinero real: compró 1 USD de BONK (costó ${b.costUsd}) y lo vendió por ${s.receivedUsd} USD (${s.pnl >= 0 ? '+' : ''}${s.pnl}).`);
-      return { ok: true, buy: b, sell: s };
+      if (this.testing) throw new Error('ya hay una prueba en curso: espera a que termine');
+      this.testing = true;
+      try {
+        const before = Number((await f.status()).sol ?? NaN);
+        const b = await f.buy(BONK, 1, 'BONK (prueba)', 'panel-prueba');
+        await new Promise((r) => setTimeout(r, 2000));
+        const s = await f.sell(BONK, 'panel-prueba');
+        // Costo REAL de la ida y vuelta, medido por el saldo (incluye las comisiones de la red, que la cuenta de compra y venta no ve).
+        await new Promise((r) => setTimeout(r, 3000));
+        const after = Number((await f.status().catch(() => ({ sol: NaN }))).sol ?? NaN), px = await this.solUsd();
+        const spent = Number.isFinite(before) && Number.isFinite(after) ? Math.round((before - after) * 1e6) / 1e6 : undefined;
+        const spentUsd = spent !== undefined && px ? Math.round(spent * px * 1000) / 1000 : undefined;
+        const ms = (x: any) => (x?.ms ? ` en ${(x.ms.total / 1000).toFixed(1)} s` : '');
+        void this.alerts?.send(`🧪 Prueba del bot con dinero real: compró 1 USD de BONK${ms(b)} y lo vendió por ${s.receivedUsd} USD${ms(s)}.${spent !== undefined ? ` Costo real de la ida y vuelta, con comisiones de la red: ${spent} SOL${spentUsd !== undefined ? ` (unos ${spentUsd} USD)` : ''}.` : ''}`);
+        return { ok: true, buy: b, sell: s, spentSol: spent, spentUsd };
+      } finally { this.testing = false; }
     }
     throw new Error('acción no válida');
   }

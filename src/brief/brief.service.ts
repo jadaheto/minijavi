@@ -55,6 +55,8 @@ export interface Brief {
   /** Tareas de agentes ADK de Plane que esperan a Javier (sin empezar o a medias). */
   adk?: { count: number; names: string[] };
   /** Modo cripto: lo que encontró la escucha (nombres de tokens: texto de terceros) y el papel automático. */
+  /** Billetera del bot (dinero real): saldo en SOL y en USD. */
+  billetera?: { sol: number; usd?: number; off: boolean; locked: boolean; open: number; net: number };
   cripto?: { found: number; names: string[]; opened: number; closed: number; net: number; open: { id: number; name: string; auto: boolean; pct?: number; pnl?: number }[] };
   tasks?: { project: string; late: number; today: number; open: number; items: { name: string; late: boolean; due?: string }[] };
   money: { id: string; name: string; value: number; unit: string; change?: number; changeLabel?: string }[];
@@ -155,6 +157,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
       hot,
       adk: (() => { const p = this.adk?.enabled ? this.adk.pending() : []; return p.length ? { count: p.length, names: p.slice(0, 3).map((t) => `${t.key} ${t.name}`.slice(0, 70)) } : undefined; })(),
       cripto: await this.cripto?.morning(since).catch(() => undefined),
+      billetera: await this.cripto?.walletBrief().catch(() => undefined),
       money: (money ?? []).map((m) => ({ id: m.id, name: m.name, value: m.value, unit: m.unit, change: m.change, changeLabel: m.changeLabel })),
       news: { ia: (this.news?.items ?? []).slice(0, 3).map((n) => n.title), colombia: (newsCo ?? []).slice(0, 3).map((n) => n.title) },
       workshop: wk,
@@ -190,6 +193,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.agenda) p.push(b.agenda.total ? `Agenda de hoy: ${b.agenda.total} ${b.agenda.total === 1 ? 'evento' : 'eventos'}. ` + asData('la agenda de Google (títulos escritos por quien creó cada evento)', b.agenda.items.map((e) => `${e.time}: ${e.title}`).join('; ')) : 'Agenda de hoy: nada.');
     if (b.mail) p.push(b.mail.unread ? `Correo: ${b.mail.unread}${b.mail.unread >= 8 ? ' o más' : ''} sin leer en la bandeja principal desde ayer. ` + asData('el correo de Gmail (remitentes y asuntos escritos por terceros)', b.mail.items.map((m) => `${m.from}: ${m.subject}`).join('; ')) : 'Correo: nada sin leer desde ayer.');
     if (b.adk?.count) p.push(`Tareas de agentes ADK pendientes en Plane: ${b.adk.count}. ` + asData('las tareas de Plane (nombres escritos por quien las creó)', b.adk.names.join('; ')) + ' Al final pregúntale si quiere ejecutar alguna (herramienta tareas_adk).');
+    if (b.billetera) p.push(`Billetera del bot cripto (dinero real): ${b.billetera.sol.toFixed(4)} SOL${b.billetera.usd !== undefined ? `, unos ${b.billetera.usd} dólares` : ''}; ${b.billetera.locked ? 'BLOQUEADA por pérdida total' : b.billetera.off ? 'bot apagado' : 'bot encendido'}; ${b.billetera.open} posiciones reales abiertas; realizado ${b.billetera.net} USD.`);
     if (b.cripto) p.push(`Escucha cripto desde ayer: ${b.cripto.found} tokens en verde o amarillo${b.cripto.names.length ? ` (${asData('nombres de tokens', b.cripto.names.join(', '))})` : ''}; papel automático: ${b.cripto.opened} abiertas, ${b.cripto.closed} cerradas, neto ${b.cripto.net} USD en papel.${b.cripto.open.length ? ` Posiciones en papel abiertas ahora: ${asData('nombres de tokens', b.cripto.open.map((o) => `#${o.id} ${o.name}${o.pct !== undefined ? ` ${o.pct > 0 ? '+' : ''}${o.pct} %` : ''}`).join(', '))}.` : ''} Es señal de riesgo y papel, no recomendación ni dinero real.`);
     if (b.hot?.count) p.push(`Interesados calientes (por puntaje): ${b.hot.count}. ` + asData('los interesados (nombres escritos por ellos)', b.hot.names.join(', ')));
     if (b.tasks) p.push(`Tareas de Plane (${b.tasks.project}): ${b.tasks.open} abiertas, ${b.tasks.late} atrasadas, ${b.tasks.today} vencen hoy.` + (b.tasks.items.length ? ' ' + asData('Plane (tareas)', b.tasks.items.map((k) => `${k.name} (${k.late ? `atrasada desde ${k.due}` : 'vence hoy'})`).join(' | ')) : ''));
@@ -215,6 +219,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.agenda?.total) l.push(`📅 Agenda: ${b.agenda.total} hoy${b.agenda.items[0] ? `; lo primero, ${b.agenda.items[0].time.toLowerCase()}: ${b.agenda.items[0].title}` : ''}.`);
     if (b.mail?.unread) l.push(`✉️ Correo: ${b.mail.unread}${b.mail.unread >= 8 ? '+' : ''} sin leer${b.mail.items[0] ? `; el más reciente, de ${b.mail.items[0].from}` : ''}.`);
     if (b.adk?.count) l.push(`🧩 Tareas de ADK pendientes: ${b.adk.count} (${b.adk.names.slice(0, 2).join('; ')}).`);
+    if (b.billetera) l.push(`👛 Billetera del bot: ${b.billetera.sol.toFixed(4)} SOL${b.billetera.usd !== undefined ? ` (≈ ${b.billetera.usd} USD)` : ''}${b.billetera.locked ? ' · BLOQUEADA' : b.billetera.off ? ' · apagado' : ''}${b.billetera.open ? ` · ${b.billetera.open} abiertas` : ''}`);
     if (b.cripto) l.push(`🔎 Cripto: ${b.cripto.found} en verde o amarillo; papel ${b.cripto.closed} cerradas, neto ${b.cripto.net} USD${b.cripto.open.length ? `; abiertas: ${b.cripto.open.map((o) => `#${o.id} ${o.name}${o.pct !== undefined ? ` ${o.pct > 0 ? '+' : ''}${o.pct} %` : ''}`).join(', ')}` : ''}.`);
     if (b.hot?.count) l.push(`🔥 Interesados calientes: ${b.hot.count} (${b.hot.names.slice(0, 3).join(', ')}).`);
     if (b.tasks && (b.tasks.late || b.tasks.today)) l.push(`📋 Plane: ${b.tasks.late} atrasadas, ${b.tasks.today} vencen hoy.`);
@@ -255,6 +260,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.agenda) cards.push({ id: 'agenda', icon: '📅', label: 'Agenda de hoy', value: b.agenda.total, note: b.agenda.items.slice(0, 2).map((e) => `${e.time} ${e.title}`.slice(0, 40)).join(' · ') || 'Nada en la agenda' });
     if (b.mail) cards.push({ id: 'correo', icon: '✉️', label: 'Correo sin leer', value: b.mail.unread, alert: b.mail.unread > 0, note: b.mail.items.slice(0, 2).map((m) => m.from).join(' · ') || 'Nada desde ayer' });
     if (b.adk?.count) cards.push({ id: 'adk', icon: '🧩', label: 'Tareas de ADK', value: b.adk.count, alert: true, note: b.adk.names.slice(0, 2).join(' · ') });
+    if (b.billetera) cards.push({ id: 'billetera', icon: '👛', label: 'Billetera del bot', value: b.billetera.usd ?? b.billetera.sol, unit: b.billetera.usd !== undefined ? 'USD' : 'SOL', decimals: b.billetera.usd !== undefined ? 2 : 3, alert: b.billetera.locked, note: `${b.billetera.sol.toFixed(4)} SOL · ${b.billetera.locked ? 'bloqueada por pérdida total' : b.billetera.off ? 'bot apagado' : 'bot encendido'}${b.billetera.open ? ` · ${b.billetera.open} abiertas` : ''}` });
     if (b.cripto?.open.length) { const net = Math.round(b.cripto.open.reduce((t, o) => t + (o.pnl ?? 0), 0) * 100) / 100;
       cards.push({ id: 'papel', icon: '📄', label: 'Papel abiertas', value: b.cripto.open.length, alert: true, note: `van ${net > 0 ? '+' : ''}${net} USD en papel`, list: b.cripto.open.slice(0, 3).map((o) => `#${o.id} ${o.name}${o.pct !== undefined ? ` · ${o.pct > 0 ? '+' : ''}${o.pct} %` : ''}${o.auto ? ' · auto' : ''}`) }); }
     if (b.cripto && (b.cripto.found || b.cripto.closed)) cards.push({ id: 'cripto', icon: '🔎', label: 'Escucha cripto', value: b.cripto.found, note: `papel: ${b.cripto.closed} cerradas desde ayer, neto ${b.cripto.net} USD`, list: b.cripto.names });
