@@ -1428,7 +1428,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     } finally { off(); }
     // 3) Lo demás del plan.
     const src = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8'), fsrc = readFileSync(join(__dirname, '..', '..', 'src', 'firmante', 'main.ts'), 'utf8');
-    must(/'CRIPTO_ESCUCHA_MIN', 1, 1\)/.test(src) && /'CRIPTO_VIGILAR_S', 15, 0\)/.test(src) && /Promise\.all\(\[this\.solUsd\(\), this\.solBalance\(\)\]\)/.test(fsrc) && /Promise\.all\(\[this\.tokenBalance\(mint\), this\.solUsd\(\)\]\)/.test(fsrc), 'escucha cada minuto, vigilancia cada 15 s y el firmante consulta en paralelo');
+    must(/'CRIPTO_ESCUCHA_MIN', 1, 1\)/.test(src) && /'CRIPTO_VIGILAR_S', 15, 0\)/.test(src) && /Promise\.all\(\[this\.solUsd\(\), this\.solBalance\(\)\]\)/.test(fsrc) && /Promise\.all\(\[this\.tokenBalance\(mint\), this\.solUsd\(\)/.test(fsrc), 'escucha cada minuto, vigilancia cada 15 s y el firmante consulta en paralelo');
     return 'salidas con la cotización en vivo de Jupiter (pérdida, ganancia, tiempo; no toca las de Javier; sin cupo no empieza; nunca dos a la vez); el comité corta con un rojo fuerte o dos votos iguales, espera un poco al tercero si van dos verdes, guarda el voto tardío y avisa si era un rojo fuerte; escucha cada minuto; firmante en paralelo';
   });
 
@@ -1481,12 +1481,23 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     }) as any;
     const fm: any = new Firmante(cfg as any, f);
     await fm.init(); signer = fm.signer;
-    fm.solBalance = async () => 1_000_000_000n; fm.tokenBalance = async () => '777';
+    fm.solBalance = async () => 1_000_000_000n; fm.tokenBalance = async () => '777'; fm.settleMs = 5;
     const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
     const b = await fm.buy(BONK, 5, 'BONK');
     must(b.ok && b.raw === '777' && b.costUsd === 5 && fm.state.positions[BONK]?.raw === '777', `compra firmada y anotada: ${JSON.stringify(b)}`);
     const s2 = await fm.sell(BONK);
     must(s2.ok && s2.receivedUsd === 0.8 && s2.pnl === -4.2 && !fm.state.positions[BONK], `venta de lo comprado y pérdida anotada: ${JSON.stringify(s2)}`);
+    must(b.measured === false && s2.measured === false, 'si el saldo no se mueve, queda la cuenta de la orden');
+    // Con el saldo de verdad moviéndose, la cuenta incluye las comisiones de la red: compra de 0,025 SOL que saca 0,0253; venta de 0,004 SOL que deja 0,0037.
+    let balNow = 1_000_000_000n; fm.solBalance = async () => balNow;
+    let side = 'buy'; const exec0 = fm.execute.bind(fm); fm.execute = async (o: any) => { const x = await exec0(o); balNow += side === 'buy' ? -25_300_000n : 3_700_000n; return x; };
+    const b2 = await fm.buy(BONK, 5, 'BONK');
+    must(b2.measured && b2.costUsd === 5.06 && b2.feesUsd === 0.06, `la compra cuenta lo que bajó el saldo: ${JSON.stringify(b2)}`);
+    side = 'sell'; const s3 = await fm.sell(BONK);
+    must(s3.measured && s3.receivedUsd === 0.74 && s3.feesUsd === 0.06 && s3.pnl === -4.32, `la venta cuenta lo que entró de verdad: ${JSON.stringify(s3)}`);
+    fm.execute = async (o: any) => { const x = await exec0(o); balNow += 500_000_000n; return x; }; // un depósito que llega justo entonces
+    const b3 = await fm.buy(BONK, 5, 'BONK'); must(b3.measured === false && b3.costUsd === 5, 'un cambio de saldo fuera de lo razonable no se usa');
+    fm.execute = exec0; fm.solBalance = async () => 1_000_000_000n; await fm.sell(BONK);
     let e1 = ''; try { await fm.sell(BONK); } catch (e) { e1 = (e as Error).message; }
     must(/solo vende lo que compró/.test(e1), 'no vende lo que no compró');
     fm.setOff(true, 'prueba'); let e2 = ''; try { await fm.buy(BONK, 1); } catch (e) { e2 = (e as Error).message; }

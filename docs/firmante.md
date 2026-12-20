@@ -25,6 +25,10 @@ con su propio plan, y espera a que el papel cumpla la condición acordada.
 - Bloqueo por pérdida total: al llegar a `FIRMANTE_PERDIDA_TOTAL` deja de comprar. Solo se quita poniendo en el firmante
   `FIRMANTE_DESBLOQUEO` con un valor nuevo (cualquier texto que no hayas usado antes) y volviendo a desplegar. El avatar
   no puede quitarlo.
+- Ganancia y pérdida se cuentan por el **saldo real** de la billetera: lo que bajó al comprar y lo que entró al vender,
+  con las comisiones de la red y de Jupiter incluidas. Los topes de pérdida usan esa cuenta. Si el saldo no se puede
+  leer a tiempo, o cambia por algo ajeno (un depósito en ese instante), se usa el monto de la orden y la respuesta lo
+  dice (`measured: false`).
 - Una operación a la vez. Bitácora propia en `/data/estado.json` (últimas 300).
 
 ## Montarlo en Easypanel

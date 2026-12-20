@@ -92,7 +92,24 @@ export class Firmante {
   private async solUsdNow(): Promise<number> { const o = await this.order(SOL, USDC, '1000000000'); const v = Number(o.outAmount) / 1e6; if (!(v > 0)) throw new Error('sin precio del SOL'); return v; }
 
   // ---- Solana RPC ----
-  private async solBalance(): Promise<bigint> { return BigInt((await this.rpc.getBalance(address(this.address)).send()).value); }
+  private async solBalance(fresh = false): Promise<bigint> { return BigInt((await this.rpc.getBalance(address(this.address), fresh ? { commitment: 'confirmed' } : undefined).send()).value); }
+  /**
+   * Cuánto SOL cambió de verdad la billetera con una operación (incluye comisiones de la red y de Jupiter, que los
+   * montos de la orden no traen). Espera a que el saldo se mueva (hasta ~2,5 s) y solo acepta un cambio dentro de lo
+   * razonable [min, max] (un depósito que llegue justo entonces no debe torcer la cuenta); si no, undefined y se usa
+   * el monto de la orden, como antes. No retrasa la operación: corre cuando ya se ejecutó.
+   */
+  settleMs = 350;
+  private async moved(before: bigint, sign: 1n | -1n, min: bigint, max: bigint): Promise<bigint | undefined> {
+    for (let i = 0; i < 7; i++) {
+      await new Promise((r) => setTimeout(r, this.settleMs));
+      let now: bigint; try { now = await this.solBalance(true); } catch { continue; }
+      const d = (now - before) * sign;
+      if (d === 0n) continue;
+      return d >= min && d <= max ? d : undefined;
+    }
+    return undefined;
+  }
   private async tokenBalance(mint: string): Promise<string> {
     const r: any = await this.rpc.getTokenAccountsByOwner(address(this.address), { mint: address(mint) }, { encoding: 'jsonParsed' }).send();
     return (r.value ?? []).reduce((t: bigint, a: any) => t + BigInt(a.account?.data?.parsed?.info?.tokenAmount?.amount ?? '0'), 0n).toString();
@@ -122,10 +139,13 @@ export class Firmante {
       if (impact > this.c.limits.maxImpactPct) { const note = `la compra movería el precio ${impact.toFixed(1)} % (máximo ${this.c.limits.maxImpactPct} %)`; log(this.state, { at: now.toISOString(), kind: 'rechazo', mint, usd, ok: false, note, by }); this.save(); throw new Error(note); }
       const x = await this.execute(o);
       const raw = String(x.totalOutputAmount ?? x.outputAmountResult ?? o.outAmount);
-      const cost = (Number(x.totalInputAmount ?? lam) / 1e9) * price;
+      const t3 = Date.now(), order = BigInt(String(x.totalInputAmount ?? lam));
+      // Costo REAL: lo que bajó el saldo (orden + comisiones). Aceptado entre el monto de la orden y ese monto + 50 % + 0,01 SOL.
+      const spent = await this.moved(bal, -1n, order, order + order / 2n + 10_000_000n);
+      const cost = (Number(spent ?? order) / 1e9) * price, fees = spent !== undefined ? (Number(spent - order) / 1e9) * price : undefined;
       noteBuy(this.state, mint, name, raw, cost, String(x.signature ?? ''), now, this.c.tz);
       this.save();
-      return { ok: true, signature: x.signature, raw, costUsd: Math.round(cost * 100) / 100, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: Date.now() - t2, total: Date.now() - t0 } };
+      return { ok: true, signature: x.signature, raw, costUsd: Math.round(cost * 100) / 100, feesUsd: fees === undefined ? undefined : Math.round(fees * 1000) / 1000, measured: spent !== undefined, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: t3 - t2, total: t3 - t0 } };
     });
   }
 
@@ -134,15 +154,18 @@ export class Firmante {
       const now = this.now(), p = this.state.positions[mint];
       if (!p) throw new Error('el bot no tiene una posición en ese token (solo vende lo que compró)');
       const t0 = Date.now();
-      const [bal, price] = await Promise.all([this.tokenBalance(mint), this.solUsd()]);
+      const [bal, price, solBefore] = await Promise.all([this.tokenBalance(mint), this.solUsd(), this.solBalance().catch(() => undefined)]);
       const have = BigInt(bal), want = BigInt(p.raw), amount = have < want ? have : want, t1 = Date.now();
       if (amount <= 0n) { delete this.state.positions[mint]; log(this.state, { at: now.toISOString(), kind: 'venta', mint, usd: 0, pnl: -p.costUsd, ok: false, note: 'la billetera ya no tiene ese token', by }); this.save(); throw new Error('la billetera ya no tiene ese token'); }
       const o = await this.order(mint, SOL, amount.toString(), this.address), t2 = Date.now();
       const x = await this.execute(o);
-      const received = (Number(x.totalOutputAmount ?? o.outAmount) / 1e9) * price;
+      const t3 = Date.now(), out = BigInt(String(x.totalOutputAmount ?? o.outAmount));
+      // Lo que de verdad ENTRÓ a la billetera (venta menos comisiones). Aceptado entre la mitad de la orden y la orden + 0,01 SOL (cierre de la cuenta del token).
+      const got = solBefore === undefined ? undefined : await this.moved(solBefore, 1n, out / 2n, out + 10_000_000n);
+      const received = (Number(got ?? out) / 1e9) * price, fees = got !== undefined ? (Number(out - got) / 1e9) * price : undefined;
       const pnl = noteSell(this.state, mint, received, String(x.signature ?? ''), this.c.limits, now, this.c.tz);
       this.save();
-      return { ok: true, signature: x.signature, receivedUsd: Math.round(received * 100) / 100, pnl, locked: this.state.locked, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: Date.now() - t2, total: Date.now() - t0 } };
+      return { ok: true, signature: x.signature, receivedUsd: Math.round(received * 100) / 100, pnl, locked: this.state.locked, feesUsd: fees === undefined ? undefined : Math.round(fees * 1000) / 1000, measured: got !== undefined, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: t3 - t2, total: t3 - t0 } };
     });
   }
 
