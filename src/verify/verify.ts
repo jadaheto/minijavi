@@ -1479,6 +1479,11 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       const ok = !!tx.signatures[signer.address];
       return new Response(JSON.stringify(ok ? { status: 'Success', signature: 'firma1', totalInputAmount: '25000000', totalOutputAmount: q.get('x') ?? (calls.filter((c) => c.endsWith('/execute')).length === 1 ? '777' : '4000000') } : { status: 'Failed', code: -1003, error: 'sin firma' }));
     }) as any;
+    const empty = mkdtempSync(join(tmpdir(), 'firmante-vacio-')); let noKey = '';
+    try { await new Firmante({ ...cfg, dir: empty } as any, f).init(); } catch (e) { noKey = (e as Error).message; }
+    must(/FIRMANTE_CREAR=1/.test(noKey) && !existsSync(join(empty, 'llave.cifrada')), 'sin llave y sin permiso explícito no crea una billetera nueva');
+    await new Firmante({ ...cfg, dir: empty, create: true } as any, f).init(); must(existsSync(join(empty, 'llave.cifrada')), 'con FIRMANTE_CREAR=1 sí la crea');
+    writeFileSync(join(dir, 'llave.cifrada'), readFileSync(join(dir, 'k'))); // la llave de la prueba, donde el firmante la busca
     const fm: any = new Firmante(cfg as any, f);
     await fm.init(); signer = fm.signer;
     fm.solBalance = async () => 1_000_000_000n; fm.tokenBalance = async () => '777'; fm.settleMs = 5;

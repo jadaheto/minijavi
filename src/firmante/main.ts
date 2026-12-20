@@ -29,12 +29,12 @@ const env = (k: string, d = '') => (process.env[k] ?? d).trim();
 const num = (k: string, d: number) => { const v = Number(env(k)); return Number.isFinite(v) && env(k) !== '' ? v : d; };
 const isAddr = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 
-export interface FirmanteConfig { dir: string; pass: string; token: string; port: number; rpcUrl: string; jupKey: string; withdrawTo: string; unlock: string; tz: string; limits: Limits }
+export interface FirmanteConfig { dir: string; pass: string; token: string; port: number; rpcUrl: string; jupKey: string; withdrawTo: string; unlock: string; tz: string; limits: Limits; /** Permiso explícito para crear una billetera nueva si no hay llave (FIRMANTE_CREAR=1). */ create?: boolean }
 export function readConfig(): FirmanteConfig {
   const c: FirmanteConfig = {
     dir: env('FIRMANTE_DATOS', '/data'), pass: env('FIRMANTE_CLAVE'), token: env('FIRMANTE_TOKEN'), port: num('PORT', 4100),
     rpcUrl: env('SOLANA_RPC_URL', 'https://api.mainnet-beta.solana.com'), jupKey: env('JUPITER_API_KEY'), withdrawTo: env('FIRMANTE_RETIRO_A'),
-    unlock: env('FIRMANTE_DESBLOQUEO'), tz: env('TIMEZONE', 'America/Bogota'),
+    create: env('FIRMANTE_CREAR') === '1', unlock: env('FIRMANTE_DESBLOQUEO'), tz: env('TIMEZONE', 'America/Bogota'),
     limits: { perTrade: num('FIRMANTE_MAX_OPERACION', 10), dayLoss: num('FIRMANTE_PERDIDA_DIA', 20), totalLoss: num('FIRMANTE_PERDIDA_TOTAL', 50), maxOpen: num('FIRMANTE_MAX_ABIERTAS', 3), maxImpactPct: num('FIRMANTE_IMPACTO_MAX', 3), reserveSol: num('FIRMANTE_RESERVA_SOL', 0.01) },
   };
   if (c.token.length < 32) throw new Error('FIRMANTE_TOKEN debe tener al menos 32 caracteres');
@@ -56,6 +56,10 @@ export class Firmante {
   get address() { return String(this.signer.address); }
 
   async init(): Promise<{ created: boolean }> {
+    // Sin llave NO se crea otra en silencio: un volumen mal montado dejaría una billetera vacía y la anterior sin llave
+    // (pasó el 2026-12-20). Crear una nueva exige FIRMANTE_CREAR=1, puesto a propósito.
+    if (!existsSync(resolve(this.c.dir, 'llave.cifrada')) && !this.c.create)
+      throw new Error(`no hay llave en ${this.c.dir}. Si es la primera vez, pon FIRMANTE_CREAR=1 para crear la billetera y quítala después. Si ya había una billetera, NO la crees: falta montar el volumen en ${this.c.dir} (la llave anterior no está aquí).`);
     const { secret, created } = loadOrCreate(resolve(this.c.dir, 'llave.cifrada'), this.c.pass);
     this.signer = await createKeyPairSignerFromBytes(new Uint8Array(secret));
     secret.fill(0);

@@ -39,6 +39,8 @@ con su propio plan, y espera a que el papel cumpla la condición acordada.
      ejemplo `http://minijavi-firmante:4100` (en Easypanel se ve como *project_servicio*).
    - **Volumen** montado en `/data` (si no, la billetera se pierde al redesplegar).
 2. **Variables del firmante** (solo en este servicio):
+   - `FIRMANTE_CREAR=1`: **solo la primera vez**, para que cree la billetera. Sin esto y sin llave, el firmante no
+     arranca (así un volumen mal montado da un error claro en vez de una billetera vacía). Quítala después del primer arranque.
    - `FIRMANTE_CLAVE`: frase larga y al azar (24 caracteres o más). **Guárdala aparte** (por ejemplo en tu gestor de
      contraseñas): sin ella la llave no se abre nunca más.
    - `FIRMANTE_TOKEN`: otra frase al azar de 32 caracteres o más (la misma va en el avatar).
@@ -49,6 +51,8 @@ con su propio plan, y espera a que el papel cumpla la condición acordada.
      `FIRMANTE_PERDIDA_TOTAL=50`, `FIRMANTE_MAX_ABIERTAS=3`, `FIRMANTE_IMPACTO_MAX=3`, `FIRMANTE_RESERVA_SOL=0.01`.
 3. **Variables del avatar**: `FIRMANTE_URL=http://<nombre interno>:4100` y `FIRMANTE_TOKEN` (el mismo). **Nunca**
    `FIRMANTE_CLAVE` en el avatar (no arranca).
+4. **Comprueba el volumen antes de cargar dinero:** despliega, mira la dirección en el registro, quita `FIRMANTE_CREAR`
+   y despliega OTRA vez: debe salir la misma dirección, sin «(NUEVA)». Si no arranca, el volumen no está en `/data`.
 4. Despliega el firmante. En su registro sale `billetera <dirección> (NUEVA)`. Despliega el avatar.
 5. Panel → Cripto → **Billetera del bot**: se ve la dirección con su QR.
 
