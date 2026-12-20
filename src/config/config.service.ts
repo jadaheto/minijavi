@@ -280,6 +280,9 @@ export class ConfigService {
   readonly criptoListenRules: { minLiq: number; minHours: number; maxDays: number; maxTop10: number };
   /** X3a: cotizaciones reales de Jupiter (solo cotizar, nunca firmar) en las posiciones en papel. Clave opcional. */
   readonly criptoQuotes: boolean; readonly jupiterKey: string;
+  /** Velocidad (2026-12-20): cada cuántos segundos se vigilan las posiciones abiertas con Jupiter (0 = apagado), espera de cada voto,
+   *  espera extra del tercer voto cuando ya hay dos verdes, y espera de las lecturas del gateway. */
+  readonly criptoWatchS: number; readonly criptoVoteS: number; readonly criptoGreenWaitS: number; readonly criptoGatewayS: number;
   /** X3b: el firmante (servicio aparte con la llave). El avatar solo tiene su dirección y el token para pedirle cosas. */
   readonly firmanteUrl: string; readonly firmanteToken: string;
   readonly criptoPaperAuto: boolean; readonly criptoPaperRules: { usd: number; stopPct: number; takePct: number; hours: number; maxOpen: number }; readonly criptoReadyTrades: number;
@@ -573,10 +576,11 @@ export class ConfigService {
     this.deskGatewayTokens = Object.fromEntries(['scout', 'rug', 'whale'].map((k) => [k, str(`DESK_GATEWAY_TOKEN_${k.toUpperCase()}`)]).filter(([, v]) => v));
     this.criptoTimeoutS = Math.min(600, int('CRIPTO_TIEMPO_S', 120, 20)); this.geckoMinute = Math.min(30, int('CRIPTO_GECKO_POR_MINUTO', 8, 1));
     this.criptoPerDay = Math.min(500, int('CRIPTO_ANALISIS_DIA', 30, 0)); this.criptoClaudeModel = str('CRIPTO_MODELO_CLAUDE');
-    this.criptoListen = this.cripto && process.env.CRIPTO_ESCUCHA !== '0'; this.criptoListenMin = Math.min(120, int('CRIPTO_ESCUCHA_MIN', 5, 2)); this.criptoListenPerDay = Math.min(200, int('CRIPTO_ESCUCHA_DIA', 20, 0));
+    this.criptoListen = this.cripto && process.env.CRIPTO_ESCUCHA !== '0'; this.criptoListenMin = Math.min(120, int('CRIPTO_ESCUCHA_MIN', 1, 1)); this.criptoListenPerDay = Math.min(200, int('CRIPTO_ESCUCHA_DIA', 20, 0));
     this.criptoListenRules = { minLiq: int('CRIPTO_ESCUCHA_LIQUIDEZ', 20000, 0), minHours: Math.min(720, int('CRIPTO_ESCUCHA_HORAS', 6, 0)), maxDays: Math.min(90, int('CRIPTO_ESCUCHA_MAX_DIAS', 7, 1)), maxTop10: Math.min(100, int('CRIPTO_ESCUCHA_TOP10', 40, 1)) };
     this.criptoPaperAuto = this.cripto && process.env.CRIPTO_PAPEL_AUTO !== '0';
     this.criptoQuotes = this.cripto && process.env.CRIPTO_COTIZAR !== '0'; this.jupiterKey = str('JUPITER_API_KEY');
+    this.criptoWatchS = Math.min(300, int('CRIPTO_VIGILAR_S', 15, 0)); this.criptoVoteS = Math.min(300, int('CRIPTO_VOTO_S', 30, 5)); this.criptoGreenWaitS = Math.min(60, int('CRIPTO_VERDE_ESPERA_S', 8, 0)); this.criptoGatewayS = Math.min(60, int('CRIPTO_GATEWAY_S', 6, 1));
     this.firmanteUrl = this.cripto ? str('FIRMANTE_URL').replace(/\/+$/, '') : ''; this.firmanteToken = str('FIRMANTE_TOKEN');
     this.criptoPaperRules = { usd: Math.min(100000, int('CRIPTO_PAPEL_USD', 100, 1)), stopPct: Math.min(99, int('CRIPTO_PAPEL_PERDIDA', 30, 1)), takePct: Math.min(10000, int('CRIPTO_PAPEL_GANANCIA', 50, 1)), hours: Math.min(720, int('CRIPTO_PAPEL_HORAS', 48, 1)), maxOpen: Math.min(20, int('CRIPTO_PAPEL_MAX', 3, 1)) };
     this.criptoReadyTrades = Math.min(1000, int('CRIPTO_LISTO_OPERACIONES', 50, 1));

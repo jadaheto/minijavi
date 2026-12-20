@@ -86,7 +86,10 @@ export class Firmante {
     return j;
   }
   /** Precio del SOL en USD (cotización de 1 SOL a USDC). */
-  private async solUsd(): Promise<number> { const o = await this.order(SOL, USDC, '1000000000'); const v = Number(o.outAmount) / 1e6; if (!(v > 0)) throw new Error('sin precio del SOL'); return v; }
+  /** Precio del SOL en USD, con memoria de 15 s (solo sirve para convertir montos; no decide nada). */
+  private solPx = { at: 0, v: 0 };
+  private async solUsd(): Promise<number> { if (Date.now() - this.solPx.at < 15_000 && this.solPx.v > 0) return this.solPx.v; const v = await this.solUsdNow(); this.solPx = { at: Date.now(), v }; return v; }
+  private async solUsdNow(): Promise<number> { const o = await this.order(SOL, USDC, '1000000000'); const v = Number(o.outAmount) / 1e6; if (!(v > 0)) throw new Error('sin precio del SOL'); return v; }
 
   // ---- Solana RPC ----
   private async solBalance(): Promise<bigint> { return BigInt((await this.rpc.getBalance(address(this.address)).send()).value); }
@@ -110,10 +113,11 @@ export class Firmante {
       if (!isAddr(mint) || mint === SOL || mint === USDC) throw new Error('token inválido');
       const no = buyRefusal(this.state, mint, usd, this.c.limits, now, this.c.tz);
       if (no) { log(this.state, { at: now.toISOString(), kind: 'rechazo', mint, usd, ok: false, note: no, by }); this.save(); throw new Error(no); }
-      const price = await this.solUsd(), lam = BigInt(Math.round((usd / price) * 1e9));
-      const bal = await this.solBalance(), keep = BigInt(Math.round(this.c.limits.reserveSol * 1e9));
+      const t0 = Date.now();
+      const [price, bal] = await Promise.all([this.solUsd(), this.solBalance()]); // en paralelo: cada consulta en serie es tiempo con el precio moviéndose
+      const lam = BigInt(Math.round((usd / price) * 1e9)), keep = BigInt(Math.round(this.c.limits.reserveSol * 1e9)), t1 = Date.now();
       if (bal < lam + keep) throw new Error(`saldo insuficiente: hay ${(Number(bal) / 1e9).toFixed(4)} SOL y hacen falta ${(Number(lam + keep) / 1e9).toFixed(4)} con la reserva`);
-      const o = await this.order(SOL, mint, lam.toString(), this.address);
+      const o = await this.order(SOL, mint, lam.toString(), this.address), t2 = Date.now();
       const impact = Math.abs(Number(o.priceImpact ?? 0));
       if (impact > this.c.limits.maxImpactPct) { const note = `la compra movería el precio ${impact.toFixed(1)} % (máximo ${this.c.limits.maxImpactPct} %)`; log(this.state, { at: now.toISOString(), kind: 'rechazo', mint, usd, ok: false, note, by }); this.save(); throw new Error(note); }
       const x = await this.execute(o);
@@ -121,7 +125,7 @@ export class Firmante {
       const cost = (Number(x.totalInputAmount ?? lam) / 1e9) * price;
       noteBuy(this.state, mint, name, raw, cost, String(x.signature ?? ''), now, this.c.tz);
       this.save();
-      return { ok: true, signature: x.signature, raw, costUsd: Math.round(cost * 100) / 100 };
+      return { ok: true, signature: x.signature, raw, costUsd: Math.round(cost * 100) / 100, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: Date.now() - t2, total: Date.now() - t0 } };
     });
   }
 
@@ -129,15 +133,16 @@ export class Firmante {
     return this.serial(async () => {
       const now = this.now(), p = this.state.positions[mint];
       if (!p) throw new Error('el bot no tiene una posición en ese token (solo vende lo que compró)');
-      const have = BigInt(await this.tokenBalance(mint)), want = BigInt(p.raw), amount = have < want ? have : want;
+      const t0 = Date.now();
+      const [bal, price] = await Promise.all([this.tokenBalance(mint), this.solUsd()]);
+      const have = BigInt(bal), want = BigInt(p.raw), amount = have < want ? have : want, t1 = Date.now();
       if (amount <= 0n) { delete this.state.positions[mint]; log(this.state, { at: now.toISOString(), kind: 'venta', mint, usd: 0, pnl: -p.costUsd, ok: false, note: 'la billetera ya no tiene ese token', by }); this.save(); throw new Error('la billetera ya no tiene ese token'); }
-      const price = await this.solUsd();
-      const o = await this.order(mint, SOL, amount.toString(), this.address);
+      const o = await this.order(mint, SOL, amount.toString(), this.address), t2 = Date.now();
       const x = await this.execute(o);
       const received = (Number(x.totalOutputAmount ?? o.outAmount) / 1e9) * price;
       const pnl = noteSell(this.state, mint, received, String(x.signature ?? ''), this.c.limits, now, this.c.tz);
       this.save();
-      return { ok: true, signature: x.signature, receivedUsd: Math.round(received * 100) / 100, pnl, locked: this.state.locked };
+      return { ok: true, signature: x.signature, receivedUsd: Math.round(received * 100) / 100, pnl, locked: this.state.locked, ms: { datos: t1 - t0, orden: t2 - t1, ejecutar: Date.now() - t2, total: Date.now() - t0 } };
     });
   }
 

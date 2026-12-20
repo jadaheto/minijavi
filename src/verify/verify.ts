@@ -1372,6 +1372,66 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     }
   });
 
+  await check('Modo cripto, velocidad: las salidas se vigilan con la cotización en vivo y el comité decide sin esperar al más lento', async () => {
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { Jupiter } = await import('../cripto/jupiter.client');
+    const { onNotice } = await import('../notices/bus');
+    const db = noJev.db, biz = 'cripto-veloz', usage = { add: () => {} } as any;
+    const pr = { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 };
+    const sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: true, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota',
+      criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, undefined, undefined, db, alerts);
+    svc.gecko = new Gecko(1000, (async () => new Response(JSON.stringify({ data: [] }))) as any);
+    // 1) Salidas rápidas: lo que de verdad daría Jupiter por los tokens decide el cierre.
+    const worth: Record<string, number> = { A: 95, B: 65, C: 160 }, jup: string[] = [];
+    svc.jupiter = new Jupiter('', (async (url: string) => { const q = new URL(url).searchParams, m = q.get('inputMint')!; jup.push(m); if (m === 'FALLA') return new Response('{}', { status: 500 });
+      return new Response(JSON.stringify({ inAmount: q.get('amount'), outAmount: String(worth[m] * 1e6), inUsdValue: worth[m] + 1, outUsdValue: worth[m], priceImpact: -0.4, transaction: null })); }) as any);
+    const now = new Date().toISOString(), ins = async (mint: string, origin: string, q = '1000', at = now) => (await db.query<{ id: number }>(
+      "INSERT INTO cripto_paper (business, at, mint, name, usd, status, origin, price_in, at_in, q_tokens, q_in_usd) VALUES ($1, $2, $3, $4, 100, 'abierta', $5, 2, $6, $7, 100) RETURNING id", [biz, now, mint, mint, origin, at, q]))[0].id;
+    const a = await ins('A', 'auto'), b = await ins('B', 'auto'), c = await ins('C', 'auto'), mine = await ins('B', ''), bare = await ins('A', 'auto', ''), fail = await ins('FALLA', 'auto');
+    const notices: any[] = []; const off = onNotice((n) => { if (n.source === 'cripto') notices.push(n); });
+    try {
+      const n = await svc.fastWatch();
+      const row = async (id: number) => (await db.query<any>('SELECT status, exit_reason, price_out, q_out_usd FROM cripto_paper WHERE id = $1', [id]))[0];
+      const [ra, rb, rc, rm, r0, rf] = await Promise.all([a, b, c, mine, bare, fail].map(row));
+      must(n === 3 && ra.status === 'abierta' && rb.status === 'cerrada' && rb.exit_reason === 'perdida' && Number(rb.q_out_usd) === 65 && rc.status === 'cerrada' && rc.exit_reason === 'ganancia' && Number(rc.q_out_usd) === 160, `−35 % cierra por pérdida, +60 % por ganancia, −5 % sigue: ${JSON.stringify([ra, rb, rc])}`);
+      must(Math.abs(Number(rb.price_out) - 2 * 0.66) < 1e-9 && Math.abs(Number(rc.price_out) - 2 * 1.61) < 1e-9, `el precio de salida del papel sigue al valor de los tokens: ${rb.price_out} ${rc.price_out}`);
+      must(rm.status === 'abierta' && r0.status === 'abierta' && rf.status === 'abierta', 'no toca las de Javier, las que no tienen cotización de entrada ni las que Jupiter no pudo cotizar');
+      must(jup.length === 4 && sent.filter((t) => /Cerré en papel/.test(t)).length === 2 && notices.length === 2 && svc.fastStats.rounds === 1 && svc.fastStats.errors === 1, `una cotización por posición y un aviso por cierre: ${jup.length} ${sent.length} ${notices.length}`);
+      const before = jup.length; svc.fastBusy = true; must((await svc.fastWatch()) === 0 && jup.length === before, 'nunca dos vueltas a la vez'); svc.fastBusy = false;
+      await db.query("UPDATE cripto_paper SET at_in = $1 WHERE id = $2", [new Date(Date.now() - 49 * 3600_000).toISOString(), a]);
+      await svc.fastWatch(); must((await row(a)).exit_reason === 'tiempo', 'a las 48 h cierra por tiempo');
+      svc.jupiter.room = () => 0; const j2 = jup.length; await ins('A', 'auto'); must((await svc.fastWatch()) === 0 && jup.length === j2, 'sin cupo de cotizaciones no empieza la vuelta');
+      // 2) El comité decide en cuanto está claro.
+      const B = (voter: string, light: string, confidence: number, ms: number) => ({ id: voter, label: voter, ask: () => new Promise((r) => setTimeout(() => r({ voter, label: voter, ok: true, vote: { light, confidence, reasons: ['x'], missing: [] }, seconds: ms / 1000 }), ms)) });
+      const run = async (mint: string, voters: any[]) => { svc.voters = () => voters; const t = Date.now(); const an = await svc.analyze(mint, undefined, { auto: true }); return { an, ms: Date.now() - t }; };
+      const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'];
+      const r1 = await run(M[0], [B('a', 'rojo', 0.9, 20), B('b', 'verde', 0.8, 900), B('c', 'verde', 0.8, 900)]);
+      must(r1.an.verdict.light === 'rojo' && r1.an.verdict.by === 'piso' && r1.ms < 600 && r1.an.ballots.filter((x: any) => x.late).length === 2, `un rojo fuerte corta de inmediato: ${r1.ms} ms ${r1.an.verdict.by}`);
+      const r2 = await run(M[1], [B('a', 'amarillo', 0.6, 20), B('b', 'amarillo', 0.6, 40), B('c', 'verde', 0.9, 900)]);
+      must(r2.an.verdict.light === 'amarillo' && r2.an.verdict.by === 'mayoria' && r2.ms < 600, `dos amarillos bastan: ${r2.ms} ms`);
+      await new Promise((r) => setTimeout(r, 1100));
+      const saved = JSON.parse((await db.query<any>('SELECT ballots FROM cripto_analyses WHERE id = $1', [r2.an.row]))[0].ballots);
+      must(saved.find((x: any) => x.voter === 'c')?.vote?.light === 'verde' && saved.find((x: any) => x.voter === 'c').late === true, 'el voto que llegó tarde queda en la bitácora para el ranking, marcado como tardío');
+      const r3 = await run(M[2], [B('a', 'verde', 0.8, 20), B('b', 'verde', 0.8, 40), B('c', 'rojo', 0.9, 200)]);
+      must(r3.an.verdict.light === 'rojo' && r3.an.verdict.by === 'piso', `con dos verdes se espera un poco al tercero, y su rojo fuerte veta: ${r3.an.verdict.light}`);
+      sent.length = 0;
+      const r4 = await run(M[3], [B('a', 'verde', 0.8, 20), B('b', 'verde', 0.8, 40), B('c', 'rojo', 0.9, 900)]);
+      must(r4.an.verdict.light === 'verde' && r4.ms < 800, `si el tercero tarda más que la espera, decide la mayoría verde: ${r4.ms} ms`);
+      await new Promise((r) => setTimeout(r, 1100));
+      must(sent.some((t) => /votó ROJO fuerte/.test(t)), 'un rojo fuerte que llega tarde tras un verde se avisa');
+      const r5 = await run(M[4], [B('a', 'verde', 0.8, 20), B('b', 'amarillo', 0.6, 40), B('c', 'rojo', 0.5, 60)]);
+      must(r5.an.verdict.by === 'sin_mayoria' && r5.an.ballots.every((x: any) => !x.late), 'votos repartidos: espera a los tres');
+    } finally { off(); }
+    // 3) Lo demás del plan.
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8'), fsrc = readFileSync(join(__dirname, '..', '..', 'src', 'firmante', 'main.ts'), 'utf8');
+    must(/'CRIPTO_ESCUCHA_MIN', 1, 1\)/.test(src) && /'CRIPTO_VIGILAR_S', 15, 0\)/.test(src) && /Promise\.all\(\[this\.solUsd\(\), this\.solBalance\(\)\]\)/.test(fsrc) && /Promise\.all\(\[this\.tokenBalance\(mint\), this\.solUsd\(\)\]\)/.test(fsrc), 'escucha cada minuto, vigilancia cada 15 s y el firmante consulta en paralelo');
+    return 'salidas con la cotización en vivo de Jupiter (pérdida, ganancia, tiempo; no toca las de Javier; sin cupo no empieza; nunca dos a la vez); el comité corta con un rojo fuerte o dos votos iguales, espera un poco al tercero si van dos verdes, guarda el voto tardío y avisa si era un rojo fuerte; escucha cada minuto; firmante en paralelo';
+  });
+
   await check('Firmante (X3b): la llave vive cifrada solo en el firmante, los topes los aplica él y el avatar no puede tener la llave', async () => {
     const { Firmante, handler } = await import('../firmante/main');
     const R = await import('../firmante/rules');

@@ -50,7 +50,7 @@ export class CriptoService implements OnModuleInit {
   private watchers = new Map<string, Set<(p: CriptoPanel) => void>>();
   private day = { key: '', n: 0 };
   private autoDay = { key: '', n: 0 };
-  private listenTimer?: NodeJS.Timeout;
+  private listenTimer?: NodeJS.Timeout; private fastTimer?: NodeJS.Timeout;
   constructor(private readonly cfg: ConfigService, @Optional() private readonly deepseek?: DeepSeekService, @Optional() private readonly capable?: CapableModelService,
     @Optional() private readonly usage?: UsageService, @Optional() private readonly tools?: ToolsService,
     @Optional() private readonly decisions?: DecisionsService, @Optional() private readonly db?: DbService, @Optional() private readonly alerts?: AlertsService) {
@@ -70,7 +70,8 @@ export class CriptoService implements OnModuleInit {
     if (this.db) {
       const t = setTimeout(() => void this.tick(), 60_000); t.unref?.();
       this.listenTimer = setInterval(() => void this.tick(), this.cfg.criptoListenMin * 60_000); this.listenTimer.unref?.();
-      this.log.log(`escucha ${this.cfg.criptoListen ? `encendida (cada ${this.cfg.criptoListenMin} min, ${this.cfg.criptoListenPerDay} análisis al día)` : 'apagada'}; papel automático ${this.cfg.criptoPaperAuto ? 'encendido' : 'apagado'}`);
+      if (this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes) { this.fastTimer = setInterval(() => void this.fastWatch(), this.cfg.criptoWatchS * 1000); this.fastTimer.unref?.(); }
+      this.log.log(`escucha ${this.cfg.criptoListen ? `encendida (cada ${this.cfg.criptoListenMin} min, ${this.cfg.criptoListenPerDay} análisis al día)` : 'apagada'}; papel automático ${this.cfg.criptoPaperAuto ? 'encendido' : 'apagado'}; vigilancia de salidas ${this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes ? `cada ${this.cfg.criptoWatchS} s con Jupiter` : 'solo la lenta'}`);
     }
     if (!this.tools) return;
     this.tools.addOwnerTool('cripto_papel', {
@@ -339,7 +340,9 @@ export class CriptoService implements OnModuleInit {
   }
 
   // ---- X1 escucha y X2 papel automático (aprobados el 2026-12-18) ----
-  private ticking = false; private round = 0;
+  private ticking = false; private round = 0; private lastSlowWatch = 0; private fastBusy = false;
+  /** Últimas vueltas de la vigilancia rápida (para el estado): cuándo, cuántas posiciones y cuánto tardó. */
+  private fastStats = { at: '', positions: 0, ms: 0, rounds: 0, errors: 0 };
   private misses = new Map<number, number>();
   private today = { key: '', rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} as Record<string, number> };
   private lastRound = ''; private lastError = '';
@@ -364,7 +367,10 @@ export class CriptoService implements OnModuleInit {
     if (!this.enabled || !this.db || this.ticking) return;
     this.ticking = true;
     try {
-      await this.watchOpen(now);
+      // La vigilancia lenta (GeckoTerminal: liquidez, creador, pool desaparecido) va cada 5 min; las salidas por precio las
+      // lleva la rápida (fastWatch, Jupiter). Sin la rápida, la lenta corre en cada vuelta como antes.
+      const fast = this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes;
+      if (!fast || now - this.lastSlowWatch >= 5 * 60_000 - 1000) { this.lastSlowWatch = now; await this.watchOpen(now); }
       if (this.cfg.criptoListen && !(await this.paused())) await this.listen(now);
       this.lastError = '';
     } catch (e) { this.lastError = (e as Error).message.slice(0, 200); this.log.warn(`escucha: ${this.lastError}`); }
@@ -456,12 +462,42 @@ ${a.mint}${link}`,
     return done;
   }
 
-  private async closeAuto(p: { id: number; mint: string; name: string; usd: number; price_in: number | null }, price: number, why: Exclude<ExitReason, ''>) {
+  /**
+   * Vigilancia RÁPIDA de salidas (V1, 2026-12-20): cada CRIPTO_VIGILAR_S segundos pide a Jupiter cuánto llegaría de verdad
+   * vendiendo cada posición automática abierta, y la cierra en cuanto ese valor toca −stop % o +take % del monto, o se
+   * cumple el tiempo. Es cotización en vivo (no el precio de GeckoTerminal, que va con ~1 min de retraso). Nunca dos a la vez.
+   */
+  async fastWatch(now = Date.now()): Promise<number> {
+    if (!this.enabled || !this.db || !this.cfg.criptoQuotes || this.fastBusy) return 0;
+    this.fastBusy = true; const t0 = Date.now(); let done = 0;
+    try {
+      const rows = await this.db.query<{ id: number; mint: string; name: string; usd: number; price_in: number | null; at_in: string; q_tokens: string; q_in_usd: number | null }>(
+        "SELECT id, mint, name, usd, price_in, at_in, q_tokens, q_in_usd FROM cripto_paper WHERE business = $1 AND status = 'abierta' AND origin = 'auto' AND q_tokens <> '' ORDER BY id LIMIT 10", [this.cfg.businessId]);
+      if (!rows.length || this.jupiter.room() < rows.length) return 0;
+      const r = this.cfg.criptoPaperRules;
+      await Promise.all(rows.map(async (p) => {
+        let q; try { q = await this.jupiter.sell(p.mint, p.q_tokens); } catch { this.fastStats.errors++; return; } // sin cotización: la vigilancia lenta sigue ahí
+        done++;
+        const usd = Number(p.usd), pct = ((q.usd - usd) / usd) * 100;
+        const why: ExitReason = pct <= -r.stopPct ? 'perdida' : pct >= r.takePct ? 'ganancia' : now - Date.parse(p.at_in) >= r.hours * 3_600_000 ? 'tiempo' : '';
+        if (!why) return;
+        // Precio de salida del papel: el de entrada movido lo mismo que el valor de mercado de los tokens (o, sin ese dato, lo recibido).
+        const ratio = q.inUsd && p.q_in_usd ? q.inUsd / Number(p.q_in_usd) : q.usd / usd;
+        await this.closeAuto(p, Number(p.price_in ?? 0) * ratio, why, { usd: q.usd, impact: q.priceImpact });
+      }));
+      this.fastStats = { at: new Date(now).toISOString(), positions: rows.length, ms: Date.now() - t0, rounds: this.fastStats.rounds + 1, errors: this.fastStats.errors };
+    } catch (e) { this.log.warn(`vigilancia rápida: ${(e as Error).message}`); }
+    finally { this.fastBusy = false; }
+    return done;
+  }
+
+  private async closeAuto(p: { id: number; mint: string; name: string; usd: number; price_in: number | null }, price: number, why: Exclude<ExitReason, ''>, live?: { usd: number; impact?: number }) {
     if (!this.db) return;
     const now = new Date().toISOString();
     const r = await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3, exit_reason = $4 WHERE id = $5 AND status = 'abierta' AND origin = 'auto' RETURNING id", [price, now, now, why, p.id]);
     if (!r.length) return;
-    await this.quoteOut(p.id);
+    if (live) await this.db.query('UPDATE cripto_paper SET q_out_usd = $1, q_out_impact = $2 WHERE id = $3', [live.usd, live.impact ?? null, p.id]); // ya viene de la cotización que disparó el cierre
+    else await this.quoteOut(p.id);
     this.misses.delete(p.id); this.count('closed');
     const pnl = paperPnl(Number(p.usd), p.price_in, price), name = p.name || `${p.mint.slice(0, 6)}…`;
     const real = (await this.db.query<{ q_out_usd: number | null }>('SELECT q_out_usd FROM cripto_paper WHERE id = $1', [p.id]))[0]?.q_out_usd;
@@ -485,7 +521,7 @@ ${a.mint}${link}`,
     const key = new Date().toISOString().slice(0, 10);
     return { on: this.cfg.criptoListen, paused: await this.paused(), paperAuto: this.cfg.criptoPaperAuto, everyMin: this.cfg.criptoListenMin, perDay: this.cfg.criptoListenPerDay,
       rules: this.cfg.criptoListenRules, paperRules: this.cfg.criptoPaperRules, today: this.today.key === key ? this.today : { ...this.today, key, rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} },
-      lastRound: this.lastRound, lastError: this.lastError, recent, paper: await this.autoStats() };
+      lastRound: this.lastRound, lastError: this.lastError, recent, paper: await this.autoStats(), fast: { everyS: this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes ? this.cfg.criptoWatchS : 0, ...this.fastStats } };
   }
 
   /** Para el resumen de la mañana: lo que encontró la escucha y lo que pasó en el papel automático desde `since`. */
@@ -592,7 +628,7 @@ ${a.mint}${link}`,
     if (accion === 'prueba') {
       const BONK = 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
       const b = await f.buy(BONK, 1, 'BONK (prueba)', 'panel-prueba');
-      await new Promise((r) => setTimeout(r, 5000));
+      await new Promise((r) => setTimeout(r, 2000));
       const s = await f.sell(BONK, 'panel-prueba');
       void this.alerts?.send(`🧪 Prueba del bot con dinero real: compró 1 USD de BONK (costó ${b.costUsd}) y lo vendió por ${s.receivedUsd} USD (${s.pnl >= 0 ? '+' : ''}${s.pnl}).`);
       return { ok: true, buy: b, sell: s };
@@ -605,7 +641,7 @@ ${a.mint}${link}`,
     let gecko = null, geckoError: string | undefined;
     try { gecko = await this.gecko.snapshot(mint); } catch (err) { geckoError = (err as Error).message; }
     const gateway: Record<string, GatewayResult> = {};
-    if (this.gateway.configured) await Promise.all(EVIDENCE_TOOLS.map(async (t) => { const a = t.args(mint, gecko?.developer); if (a) gateway[t.name] = await this.gateway.call(t.name, a, 25_000); }));
+    if (this.gateway.configured) await Promise.all(EVIDENCE_TOOLS.map(async (t) => { const a = t.args(mint, gecko?.developer); if (a) gateway[t.name] = await this.gateway.call(t.name, a, (this.cfg.criptoGatewayS ?? 6) * 1000); }));
     return buildEvidence(mint, gecko, gateway, geckoError);
   }
 
@@ -630,8 +666,22 @@ ${a.mint}${link}`,
       step(buildPanel({ mint: clean, stage: 'datos', members }));
       const e = await this.evidence(clean);
       step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members }));
-      const left = Math.max(20_000, this.cfg.criptoTimeoutS * 1000 - (Date.now() - t0));
-      const ballots = await Promise.all(voters.map(async (v) => { const b = await v.ask(e, left); done.push(b); step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members, ballots: done })); return b; }));
+      const tVote = Date.now(), voteMs = Math.min((this.cfg.criptoVoteS ?? 30) * 1000, Math.max(5000, this.cfg.criptoTimeoutS * 1000 - (tVote - t0)));
+      const pending = voters.map((v) => v.ask(e, voteMs).then((b) => { done.push(b); step(buildPanel({ mint: clean, stage: 'votando', evidence: e, members, ballots: done })); return b; }));
+      // V2 (2026-12-20): se decide en cuanto el resultado está claro, sin esperar al más lento: un rojo fuerte (piso), dos
+      // votos iguales rojo o amarillo, o todos. Con dos VERDES se espera al tercero unos segundos más (CRIPTO_VERDE_ESPERA_S):
+      // verde es lo único que abre posiciones y un rojo fuerte del tercero debe poder vetarlo.
+      await new Promise<void>((res) => {
+        let grace: NodeJS.Timeout | undefined;
+        const two = (l: string) => done.filter((b) => b.vote?.light === l).length >= 2;
+        const check = () => {
+          if (done.length === voters.length || floorHit(done) || two('rojo') || two('amarillo')) { clearTimeout(grace); return res(); }
+          if (two('verde') && !grace) grace = setTimeout(res, (this.cfg.criptoGreenWaitS ?? 8) * 1000);
+        };
+        for (const p of pending) void p.then(check); check();
+      });
+      const voteSecs = Math.round((Date.now() - tVote) / 100) / 10;
+      const ballots: Ballot[] = voters.map((v) => done.find((b) => b.voter === v.id) ?? { voter: v.id, label: v.label, ok: false, abstain: 'no alcanzó a votar antes de la decisión', seconds: Math.round(voteSecs), late: true });
       this.usage?.add('cripto_analisis'); this.usage?.add('cripto_votos', ballots.filter((b) => b.vote).length); this.usage?.add('cripto_abstenciones', ballots.filter((b) => !b.vote).length);
       const verdict = decideLight(ballots, floorHit(ballots) ? undefined : await this.askJev(e, ballots));
       const candles = opts.auto ? {} : await this.candles(e); // la escucha no tiene pantalla: ahorra tres consultas
@@ -639,7 +689,15 @@ ${a.mint}${link}`,
       a.text = `${ballotsText(e, ballots)}\nDECISIÓN: ${verdict.light.toUpperCase()} (${BY_TEXT[verdict.by]}; ${verdict.reason}).${verdict.review ? ' Queda marcado para que Javier lo revise en el panel.' : ''}`;
       a.row = await this.save(a, opts.auto ? 'escucha' : '');
       this.recent = [a, ...this.recent].slice(0, 30);
-      this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} → ${verdict.light} (${verdict.by}) en ${a.seconds} s`);
+      this.log.log(`comité ${clean.slice(0, 6)}…: ${JSON.stringify(tally(ballots))} → ${verdict.light} (${verdict.by}) en ${a.seconds} s (datos ${Math.round((tVote - t0) / 100) / 10} s, votos ${voteSecs} s)`);
+      // Los votos que llegan tarde no cambian la decisión, pero quedan en la bitácora para el ranking.
+      if (ballots.some((b) => b.late)) void Promise.all(pending).then(async (all) => {
+        a.ballots = voters.map((v) => { const real = all.find((b) => b.voter === v.id)!, was = ballots.find((b) => b.voter === v.id)!; return was.late ? { ...real, late: true } : was; });
+        if (a.row && this.db) await this.db.query('UPDATE cripto_analyses SET ballots = $1 WHERE id = $2', [JSON.stringify(a.ballots), a.row]);
+        const veto = verdict.light !== 'rojo' ? floorHit(a.ballots.filter((b) => b.late)) : undefined;
+        if (veto) this.tell(`⚠️ Comité: ${veto.label} votó ROJO fuerte sobre ${e.gecko?.name || clean.slice(0, 6) + '…'} después de que ya se había decidido ${verdict.light}. Revísalo${verdict.light === 'verde' ? ' (si se abrió una posición en papel, mírala)' : ''}.`,
+          { source: 'cripto', title: 'Voto tardío en rojo', body: `${e.gecko?.name || clean.slice(0, 6)}: ${veto.label} votó rojo tarde`, word: 'Ojo', tone: 'warn', untrusted: true, ref: { kind: 'cripto', id: a.row ?? 0 } });
+      }).catch(() => undefined);
       return a;
     })().finally(() => { this.running.delete(clean); this.watchers.delete(clean); });
     this.running.set(clean, job);

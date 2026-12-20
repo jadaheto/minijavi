@@ -16,7 +16,7 @@ export const VOTERS = ['deepseek', 'claude', 'gpt'] as const;
 export type VoterId = (typeof VOTERS)[number];
 
 export interface Vote { light: Light; confidence: number; reasons: string[]; missing: string[] }
-export interface Ballot { voter: VoterId; label: string; ok: boolean; vote?: Vote; abstain?: string; seconds: number }
+export interface Ballot { voter: VoterId; label: string; ok: boolean; vote?: Vote; abstain?: string; seconds: number; /** Llegó después de que el comité ya había decidido (cuenta para el ranking, no para la decisión). */ late?: boolean }
 export interface Evidence { mint: string; at: string; gecko: TokenSnapshot | null; geckoError?: string; gateway: Record<string, GatewayResult>; facts: string[]; text: string }
 
 /** Ninguna herramienta del gateway es la fuente de verdad: lo que falló se dice como "sin dato". */

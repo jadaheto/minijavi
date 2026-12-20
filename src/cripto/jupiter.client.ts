@@ -16,7 +16,9 @@ export class Jupiter {
   private calls: number[] = [];
   constructor(private readonly key = '', private readonly f: typeof fetch = fetch) {}
   /** Tope propio por debajo del de Jupiter (sin clave 30 por minuto). */
-  private get perMinute() { return this.key ? 50 : 20; }
+  private get perMinute() { return this.key ? 55 : 24; }
+  /** Cotizaciones que quedan en este minuto (la vigilancia rápida no empieza una vuelta que no pueda terminar). */
+  room(): number { this.calls = this.calls.filter((t) => Date.now() - t < 60_000); return Math.max(0, this.perMinute - this.calls.length); }
 
   /** Cotización de `amount` (unidad mínima) de `input` a `output`. Lanza con un motivo claro si no hay ruta o falla. */
   async quote(input: string, output: string, amount: string, signal?: AbortSignal): Promise<Quote> {

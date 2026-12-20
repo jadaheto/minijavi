@@ -86,7 +86,7 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 
 ## Escucha y papel automático (X1 y X2)
 
-- **Escucha** (`src/cripto/listen.ts`, `CriptoService.tick`): cada `CRIPTO_ESCUCHA_MIN` (5) minutos pide a GeckoTerminal los
+- **Escucha** (`src/cripto/listen.ts`, `CriptoService.tick`): cada `CRIPTO_ESCUCHA_MIN` (1) minuto pide a GeckoTerminal los
   pools en tendencia de Solana (`/networks/solana/trending_pools`, alterna 1 h y 6 h; leído en su especificación el
   2026-12-18). Primer filtro sin gastar consultas: liquidez de 20.000 USD o más, entre 6 horas y 7 días de vida, que el
   token base no sea SOL ni una estable. Segundo filtro con la ficha del token: autoridad de emisión y de congelar CERRADAS,
@@ -133,6 +133,21 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
   dinero real exige además neto real positivo cuando hay cotizaciones.
 - Dato real del 2026-12-18: comprar y vender de inmediato 100 USD de BONK costaba 0,22 USD; en un token con poca
   liquidez, solo la compra movía el precio 7,8 %.
+
+## Velocidad (2026-12-20)
+
+- **Salidas rápidas** (`CriptoService.fastWatch`): cada `CRIPTO_VIGILAR_S` (15) segundos se pide a Jupiter cuánto llegaría
+  de verdad vendiendo cada posición automática abierta; si ese valor toca −30 % o +50 % del monto, o pasan las 48 h, se
+  cierra en ese momento. Una vuelta con una posición tarda ~0,25 s (medido). La vigilancia lenta de GeckoTerminal
+  (liquidez, creador, pool desaparecido, posiciones de Javier) sigue cada 5 minutos.
+- **Comité**: decide en cuanto el resultado está claro: un rojo fuerte (piso), dos votos rojos o dos amarillos, o todos.
+  Con dos verdes espera al tercero hasta `CRIPTO_VERDE_ESPERA_S` (8) segundos, porque verde es lo único que abre
+  posiciones. El voto que llega tarde queda en la bitácora (marcado «tarde») y cuenta para el ranking; si era un rojo
+  fuerte tras un verde o amarillo, se avisa. Cada voto espera como mucho `CRIPTO_VOTO_S` (30) y las lecturas del gateway
+  `CRIPTO_GATEWAY_S` (6). Medido con los tres modelos reales: 2,6 s (rojo por piso) y 4,9 s (amarillo); antes 6 a 40 s.
+- **Escucha**: cada minuto (antes 5). El tope de análisis al día no cambia.
+- **Firmante**: precio del SOL y saldo en paralelo; cada compra y venta devuelve sus tiempos (`ms`).
+- Límite: esto no compite con los bots que compran en el primer segundo de un token; sirve para salir a tiempo.
 
 ## Billetera del bot (X3b)
 
