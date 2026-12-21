@@ -21,7 +21,7 @@ export class SaludController {
     if (st !== 'ok') throw new HttpException({ error: 'no_autorizado' }, 401);
     const r = await this.health.ingest(body);
     if (!r.ok) throw new HttpException({ error: 'sin_datos', message: r.text }, 400);
-    return { ok: true, dia: r.day, guardado: r.saved, no_reconocido: r.rejected }; // nunca devuelve valores
+    return { ok: true, dia: r.day, guardado: r.saved, no_reconocido: r.rejected, por_que: r.why }; // nunca devuelve valores
   }
 
   private require(req: Request) { if (!this.owner.verify(req.headers.cookie)) throw new HttpException({ error: 'no_autorizado' }, 401); }

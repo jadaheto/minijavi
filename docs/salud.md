@@ -49,7 +49,10 @@ son opcionales; manda los que tengas:
 - Sin `dia` se toma hoy. Se acepta hasta 7 días atrás (para reenviar días que faltaron).
 - Los números pueden ir como texto y con coma decimal («6,8»). Un campo vacío se ignora (no cuenta como cero).
 - Lo último que llega de un día reemplaza lo anterior de ese día.
-- La respuesta dice qué se guardó y qué no se reconoció; nunca devuelve tus valores.
+- Si un campo trae varias muestras (una lista o varios renglones), el servidor suma lo que se acumula (pasos, energía,
+  ejercicio, distancia, horas de pie, sueño) y promedia lo demás.
+- La respuesta dice qué se guardó y, en `por_que`, el motivo de cada campo descartado (nombre que no existe, llegó en
+  cero, no llegó un número, fuera de rango); nunca devuelve tus valores.
 
 ## Armar el atajo en el iPhone
 

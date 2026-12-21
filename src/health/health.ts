@@ -10,7 +10,7 @@ type Metric = { label: string; unit: string; min: number; max: number; decimals:
 
 export const METRICS = {
   pasos: { label: 'Pasos', unit: 'pasos', min: 0, max: 200_000, decimals: 0, group: 'actividad', agg: 'sum', alias: ['steps', 'step_count'] },
-  energia_kcal: { label: 'Energía activa', unit: 'kcal', min: 0, max: 20_000, decimals: 0, group: 'actividad', agg: 'sum', alias: ['energia', 'active_energy', 'calorias'] },
+  energia_kcal: { label: 'Energía activa', unit: 'kcal', min: 0, max: 20_000, decimals: 0, group: 'actividad', agg: 'sum', alias: ['energia', 'active_energy', 'calorias', 'energia_activa', 'energia_activa_kcal', 'calorias_activas', 'kcal'] },
   ejercicio_min: { label: 'Ejercicio', unit: 'min', min: 0, max: 1440, decimals: 0, group: 'actividad', agg: 'sum', alias: ['ejercicio', 'exercise_minutes'] },
   de_pie_h: { label: 'Horas de pie', unit: 'h', min: 0, max: 24, decimals: 0, group: 'actividad', agg: 'avg', alias: ['de_pie', 'stand_hours'] },
   distancia_km: { label: 'Distancia', unit: 'km', min: 0, max: 300, decimals: 1, group: 'actividad', agg: 'sum', alias: ['distancia', 'distance'] },
@@ -29,7 +29,7 @@ const ALIAS = new Map<string, MetricKey>(); for (const k of METRIC_KEYS) { ALIAS
 
 export type NoteKind = 'entrenamiento' | 'medicamento' | 'ciclo';
 export type HealthNote = { kind: NoteKind; text: string };
-export type Payload = { day: string; metrics: Partial<Record<MetricKey, number>>; notes: HealthNote[]; kinds: NoteKind[]; rejected: string[] };
+export type Payload = { day: string; metrics: Partial<Record<MetricKey, number>>; notes: HealthNote[]; kinds: NoteKind[]; rejected: string[]; why: string[] };
 
 const clean = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const norm = (k: string) => k.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s-]+/g, '_');
@@ -39,6 +39,15 @@ export function num(v: unknown): number | undefined {
   if (typeof v !== 'string') return undefined;
   const m = /-?\d+(?:[.,]\d+)?/.exec(v.replace(/(\d)[.\u00a0 ](\d{3})(?!\d)/g, '$1$2')); // 12.345 pasos → 12345
   if (!m) return undefined; const n = Number(m[0].replace(',', '.')); return Number.isFinite(n) ? n : undefined;
+}
+/** Lo que llegue en un campo: un numero, un texto, varias muestras (lista o renglones: se suman o se promedian) o un diccionario con el valor dentro. */
+function amount(v: unknown, agg: string): number | undefined {
+  if (v && typeof v === 'object' && !Array.isArray(v)) { const o = v as Record<string, unknown>; for (const k of ['valor', 'value', 'Value', 'Valor', 'cantidad', 'quantity']) if (k in o) return amount(o[k], agg); return undefined; }
+  const parts = Array.isArray(v) ? v : typeof v === 'string' && /\n/.test(v.trim()) ? v.trim().split(/\n+/) : undefined;
+  if (!parts) return num(v);
+  const ns = parts.slice(0, 2000).map((x) => amount(x, agg)).filter((x): x is number => x !== undefined);
+  if (!ns.length) return undefined;
+  const sum = ns.reduce((a, b) => a + b, 0); return agg === 'sum' ? sum : sum / ns.length;
 }
 const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T12:00:00Z`));
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : typeof v === 'string' && v.trim() ? v.split(/\n|;/) : v && typeof v === 'object' ? [v] : []);
@@ -56,14 +65,17 @@ export function parsePayload(body: unknown, today: string): Payload | undefined 
   // Solo hoy o hasta 7 dias atras (un atajo que corre en la mañana manda el sueño y el dia anterior). Nunca el futuro.
   const diff = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${day}T12:00:00Z`)) / 86_400_000);
   if (diff < 0 || diff > 7) return undefined;
-  const out: Payload = { day, metrics: {}, notes: [], kinds: [], rejected: [] };
+  const out: Payload = { day, metrics: {}, notes: [], kinds: [], rejected: [], why: [] };
+  const bad = (rawKey: string, why: string) => { if (out.rejected.length < 20) { out.rejected.push(clean(rawKey, 30)); out.why.push(`${clean(rawKey, 30)}: ${why}`); } };
   for (const [rawKey, v] of Object.entries(src)) {
     const k = norm(rawKey);
     if (['dia', 'day', 'datos', 'entrenamientos', 'entrenamiento', 'medicamentos', 'medicamento', 'ciclo'].includes(k)) continue;
-    const key = ALIAS.get(k); if (!key) { if (out.rejected.length < 20) out.rejected.push(clean(rawKey, 30)); continue; }
+    const key = ALIAS.get(k); if (!key) { bad(rawKey, 'ese nombre no existe; mira la lista en docs/salud.md'); continue; }
     if (v === '' || v === null || v === undefined) continue; // el atajo no encontro muestras: no es un cero
-    const n = num(v), m = METRICS[key] as Metric;
-    if (n === undefined || n < m.min || n > m.max) { if (out.rejected.length < 20) out.rejected.push(clean(rawKey, 30)); continue; }
+    const m = METRICS[key] as Metric, n = amount(v, m.agg === 'sum' || key === 'sueno_h' ? 'sum' : 'avg'); // varias muestras: lo que se acumula se suma (el sueño llega por tramos)
+    if (n === undefined) { bad(rawKey, `no llegó un número (llegó ${Array.isArray(v) ? 'una lista sin números' : typeof v === 'object' ? 'un diccionario' : 'un texto sin cifras'}); pásalo por «Calcular estadísticas»`); continue; }
+    if (n === 0 && m.min > 0) { bad(rawKey, 'llegó en cero: el atajo no encontró muestras de ese dato'); continue; }
+    if (n < m.min || n > m.max) { bad(rawKey, `fuera de rango (se espera entre ${m.min} y ${m.max} ${m.unit}); revisa la unidad`); continue; }
     out.metrics[key] = Math.round(n * 10 ** m.decimals) / 10 ** m.decimals;
   }
   const notes = (kind: NoteKind, v: unknown, text: (x: unknown) => string) => {

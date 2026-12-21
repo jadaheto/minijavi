@@ -56,7 +56,7 @@ export class HealthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Guarda lo que mando el atajo. Devuelve que se guardo y que no se reconocio (sin repetir valores). */
-  async ingest(body: unknown): Promise<{ ok: boolean; text: string; day?: string; saved?: string[]; rejected?: string[] }> {
+  async ingest(body: unknown): Promise<{ ok: boolean; text: string; day?: string; saved?: string[]; rejected?: string[]; why?: string[] }> {
     const p = parsePayload(body, this.today());
     if (!p) return { ok: false, text: 'No llegó ninguna medida reconocida, o el día no es de esta semana.' };
     const at = new Date().toISOString();
@@ -68,7 +68,7 @@ export class HealthService implements OnModuleInit, OnModuleDestroy {
     for (const kind of p.kinds) await this.db.query('DELETE FROM health_notes WHERE day = $1 AND kind = $2', [p.day, kind]);
     for (const n of p.notes) await this.db.query('INSERT INTO health_notes (day, kind, text, at) VALUES ($1, $2, $3, $4)', [p.day, n.kind, n.text, at]);
     this.lastAt = at; this.usage?.add('salud_envios');
-    return { ok: true, text: 'Guardado.', day: p.day, saved: [...Object.keys(p.metrics), ...p.kinds], rejected: p.rejected };
+    return { ok: true, text: 'Guardado.', day: p.day, saved: [...Object.keys(p.metrics), ...p.kinds], rejected: p.rejected, why: p.why };
   }
 
   /** Los ultimos `n` dias con datos (hasta 90). */
