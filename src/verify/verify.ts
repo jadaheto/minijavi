@@ -4476,7 +4476,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     await H.erase(); must((await H.days(30)).length === 0, 'borrar todo'); H.onModuleDestroy();
   });
 
-  await check('Flujos de n8n desde el avatar: plantillas como dato, el taller lo construye, el servidor revisa su forma y solo CREA un borrador con el «sí» de Javier (sin credenciales, sin publicar)', async () => {
+  await check('Flujos de n8n desde el avatar: plantillas como dato, el taller lo construye, el servidor revisa su forma y crea un borrador o ACTUALIZA el que ya creó, con el «sí» de Javier (sin publicar)', async () => {
     const { cleanFlow, checkFlow, flowGateOutput, FLOW_FILE, FLOW_NOTES } = await import('../n8n/flow');
     const { N8nFlowsService, FLOW_RULES } = await import('../n8n/n8n-flows.service');
     const { detectGates, runGate } = await import('../workshop/gates');
@@ -4507,11 +4507,14 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(!g1.ok && /No existe/.test(g1.output) && !g2.ok && /PENDIENTES/.test(g2.output) && g3.ok && flowGateOutput(dir).ok, `comprobación: ${g1.output} / ${g2.output} / ${g3.output}`);
     must(/NUNCA pongas "credentials"/.test(FLOW_RULES) && /NO se publica ni se ejecuta/.test(FLOW_RULES), 'las reglas del taller para un flujo');
     // El servicio: plantillas (las de pago no salen), crear con la clave en su cabecera, sin duplicar, y errores dichos claro.
-    const prev = globalThis.fetch, calls: { url: string; method: string; key: string; idem: string; body: any }[] = []; let status = 200;
+    const prev = globalThis.fetch, calls: { url: string; method: string; key: string; idem: string; body: any }[] = []; let status = 200; let remote: any = {}, remoteStatus = 200, putStatus = 200;
     globalThis.fetch = (async (url: any, init?: any) => { const u = String(url), h = new Headers(init?.headers);
       calls.push({ url: u, method: init?.method ?? 'GET', key: h.get('X-N8N-API-KEY') ?? '', idem: h.get('Idempotency-Key') ?? '', body: init?.body ? JSON.parse(init.body) : undefined });
       if (u.includes('/templates/search')) return Response.json({ workflows: [{ id: 11, name: 'Bot <b>de</b> WhatsApp', description: 'Responde mensajes.', totalViews: 900, nodes: [{ name: 'n8n-nodes-base.webhook', displayName: 'Webhook' }], user: { name: 'Ana' } }, { id: 12, name: 'De pago', price: 20, purchaseUrl: 'https://x' }, { id: 13, name: 'Hoja a Telegram', description: '', nodes: [] }] });
       if (u.includes('/workflows/templates/11')) return Response.json(tpl);
+      if (u.includes('/api/v1/workflows/wf_777')) { if (remoteStatus !== 200) return Response.json({ message: 'x' }, { status: remoteStatus });
+        if ((init?.method ?? 'GET') === 'PUT') { if (putStatus !== 200) return Response.json({ message: 'no' }, { status: putStatus }); remote = { ...remote, ...JSON.parse(init.body) }; return Response.json({ id: 'wf_777' }); }
+        return Response.json(remote); }
       if (u.endsWith('/api/v1/workflows')) return status === 200 ? Response.json({ id: 'wf_777', name: init ? JSON.parse(init.body).name : '' }) : Response.json({ message: 'no' }, { status });
       return new Response('{}', { status: 404 }); }) as any;
     try {
@@ -4557,6 +4560,48 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       const i1 = await run({ accion: 'importar', proyecto: 'avisos' }, ctx); ctx.turn = 3; const i2 = await run({ accion: 'importar', proyecto: 'avisos' }, ctx);
       must(/NO se ha creado nada/.test(i1.text) && calls.filter((c) => c.method === 'POST').length === before + 1 && /borrador/.test(i2.text) && i2.card?.link === 'https://n8n.ejemplo.co/workflow/wf_777' && /^data:image\/png/.test(i2.card.qr) && i2.untrusted && /NO está publicado/.test(i2.text), `importar pide el «sí» y deja la tarjeta: ${i2.text.slice(0, 120)}`);
       must(!JSON.stringify(started).includes('clave-n8n-de-prueba') && !/clave-n8n-de-prueba/.test(i2.text + b2.text), 'la clave de n8n no llega al taller ni al modelo');
+      // F4: cambiar un flujo ya importado. Se lee de n8n, el taller lo cambia y se actualiza EL MISMO flujo (nunca otro borrador).
+      const { diffFlow, withCreds, nodeCreds } = await import('../n8n/flow');
+      const cred = (n: any, c: object) => ({ ...n, credentials: c });
+      remote = { id: 'wf_777', name: 'Avisos por Telegram', active: false, activeVersionId: null, versionId: 'v1', isArchived: false, tags: [], meta: {}, nodes: [good.nodes[0], cred(good.nodes[1], { httpHeaderAuth: { id: '4', name: 'Tienda' } }), cred(good.nodes[2], { telegramApi: { id: '9', name: 'Mi bot' } })], connections: good.connections, settings: { executionOrder: 'v1', binaryMode: 'separate' } };
+      const posts = () => calls.filter((c) => c.method === 'POST').length, puts = () => calls.filter((c) => c.method === 'PUT');
+      const p0 = posts(), change = { accion: 'cambiar', flujo: 'avisos', encargo: 'Cambia el nodo Buscar por uno de Google Sheets que lea la hoja de pedidos.' };
+      must(/NO se hizo/.test((await run(change, { ...ctx, auto: true })).text) && /NO se hizo/.test((await run(change, { ...ctx, tainted: true })).text), 'no se cambia en un aviso automático ni tras leer terceros');
+      ctx.turn = 4; const c1 = await run(change, ctx); ctx.turn = 5; const c2 = await run(change, ctx);
+      const seeded = JSON.parse(readFileSync(join(dir, FLOW_FILE), 'utf8'));
+      must(/NO se ha/.test(c1.text) && /Encargo iniciado/.test(c2.text) && started.length === 2 && started[1][3] === false && seeded.nodes.length === 3 && !JSON.stringify(seeded).includes('credentials') && !JSON.stringify(seeded).includes('Mi bot') && !JSON.stringify(started[1]).includes('Mi bot') && seeded.id === undefined, `cambiar pide el «sí», lee n8n y deja al taller la versión actual sin credenciales: ${c1.text.slice(0, 90)} / ${c2.text.slice(0, 90)}`);
+      const sheet = node('Hoja', 'n8n-nodes-base.googleSheets', 200), edited = { name: 'Avisos por Telegram', nodes: [good.nodes[0], sheet, good.nodes[2]], connections: { Webhook: link('Hoja'), Hoja: link('Avisar') }, settings: { executionOrder: 'v1' } };
+      const d = diffFlow(seeded, edited as any);
+      must(d.added.join() === 'Hoja' && d.removed.join() === 'Buscar' && !d.changed.length && d.wiring && !d.same && diffFlow(seeded, { ...seeded, nodes: seeded.nodes.map((n: any) => ({ ...n, position: [9, 9] })) }).changed.length === 0, `la diferencia va por nombre de nodo: ${JSON.stringify(d)}`);
+      must(withCreds(edited as any, nodeCreds({ nodes: [cred({ name: 'Avisar', type: 'otro.tipo' }, { x: { id: '1' } })] })).kept.length === 0, 'un nodo que cambió de tipo no hereda la credencial');
+      writeFileSync(join(dir, FLOW_FILE), JSON.stringify(edited));
+      ctx.turn = 6; const u1 = await run({ accion: 'actualizar', flujo: 'avisos' }, ctx);
+      must(/NO se ha/.test(u1.text) && /entran: Hoja/.test(u1.text) && /salen: Buscar/.test(u1.text) && /no se crea otro/.test(u1.text) && !puts().length, `actualizar muestra la diferencia y pide el «sí»: ${u1.text.slice(0, 200)}`);
+      ctx.turn = 7; const u2 = await run({ accion: 'actualizar', flujo: 'avisos' }, ctx), put = puts()[0];
+      must(puts().length === 1 && put.url === 'https://n8n.ejemplo.co/api/v1/workflows/wf_777?publishIfActive=false' && put.key === 'clave-n8n-de-prueba' && Object.keys(put.body).sort().join() === 'connections,name,nodes,settings' && posts() === p0, `actualiza el mismo flujo, sin publicar y sin crear otro: ${JSON.stringify(put?.url)} ${u2.text.slice(0, 120)}`);
+      const sent = Object.fromEntries(put.body.nodes.map((n: any) => [n.name, n]));
+      must(sent.Avisar.credentials?.telegramApi?.id === '9' && !sent.Hoja.credentials && !sent.Webhook.credentials && !sent.Buscar && /mismo flujo/.test(u2.text) && /Conservaron su credencial: Avisar/.test(u2.text) && /SIN credencial/.test(u2.text) && u2.card?.link === 'https://n8n.ejemplo.co/workflow/wf_777' && u2.card.lines.some((l: string) => /Entran: Hoja/.test(l)), `conserva la credencial del nodo que sigue y deja sin ella al nuevo: ${u2.text.slice(0, 260)}`);
+      // «Importar» otra vez ese proyecto no crea otro borrador; y sin leer antes n8n no se actualiza a ciegas.
+      writeFileSync(join(dir, FLOW_FILE), JSON.stringify({ ...edited, nodes: [edited.nodes[0], { ...sheet, parameters: { hoja: 'PENDIENTE: id' } }, edited.nodes[2]] }));
+      ctx.turn = 8; const again = await run({ accion: 'importar', proyecto: 'avisos' }, ctx);
+      must(/NO se actualizó/.test(again.text) && /cambiar/.test(again.text) && posts() === p0 && puts().length === 1, `importar un proyecto ya importado no crea otro borrador: ${again.text.slice(0, 160)}`);
+      must(/accion "cambiar"/.test((await run({ ...build }, { ...ctx, turn: 9 })).text) && started.length === 2, 'construir sobre un flujo ya importado manda a cambiar');
+      // Si Javier lo tocó en n8n entre la lectura y la actualización, no se pisa.
+      ctx.turn = 10; await run(change, ctx); ctx.turn = 11; await run(change, ctx);
+      remote = { ...remote, nodes: remote.nodes.map((n: any) => (n.name === 'Avisar' ? { ...n, parameters: { chatId: '123' } } : n)) };
+      writeFileSync(join(dir, FLOW_FILE), JSON.stringify({ ...edited, name: 'Avisos v2' }));
+      ctx.turn = 12; const clash = await run({ accion: 'actualizar', flujo: 'avisos' }, ctx);
+      must(/cambió en n8n/.test(clash.text) && puts().length === 1, `un flujo que cambió en n8n no se pisa: ${clash.text.slice(0, 160)}`);
+      // Publicado: se guarda como borrador (publishIfActive=false) y se dice. Sin permiso: lo dice. Borrado en n8n: lo dice.
+      remote = { ...remote, activeVersionId: 'av1' };
+      ctx.turn = 13; await run(change, ctx); ctx.turn = 14; const c4 = await run(change, ctx);
+      writeFileSync(join(dir, FLOW_FILE), JSON.stringify({ ...cleanFlow(remote)!, name: 'Avisos v3' }));
+      ctx.turn = 15; const pu1 = await run({ accion: 'actualizar' }, ctx); putStatus = 403; ctx.turn = 16; const denied = await run({ accion: 'actualizar' }, ctx); putStatus = 200; ctx.turn = 17; await run({ accion: 'actualizar' }, ctx); ctx.turn = 18; const pu2 = await run({ accion: 'actualizar' }, ctx);
+      must(/publicado/.test(c4.text) && /publicado/.test(pu1.text) && /workflow:update/.test(denied.text) && /lo que corre NO cambió/.test(pu2.text) && puts().every((c) => c.url.endsWith('?publishIfActive=false')) && remote.name === 'Avisos v3' && remote.nodes.find((n: any) => n.name === 'Avisar').credentials.telegramApi.id === '9', `publicado y sin permiso: ${pu1.text.slice(0, 120)} / ${denied.text.slice(0, 100)} / ${pu2.text.slice(0, 120)}`);
+      remoteStatus = 404; ctx.turn = 19; await run(change, ctx); ctx.turn = 20; const gone = await run(change, ctx); remoteStatus = 200;
+      must(/ya no existe en n8n/.test(gone.text), `borrado en n8n: ${gone.text.slice(0, 100)}`);
+      must(!(await svc.update({ id: 99999, at: '', n8n_id: 'ajeno', name: 'x', slug: 'x', nodes: 1 }, edited)).ok && !calls.some((c) => /ajeno/.test(c.url)), 'solo se actualizan flujos que el avatar creó');
+      must(!calls.some((c) => /\/(publish|unpublish|activate|deactivate|run|execut)/i.test(new URL(c.url).pathname) || ['DELETE', 'PATCH'].includes(c.method)) && posts() === p0, 'la F4 nunca publica, ejecuta ni borra, y no creó ningún flujo más');
     } finally { globalThis.fetch = prev; }
   });
 

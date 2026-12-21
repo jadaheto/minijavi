@@ -113,3 +113,37 @@ export function flowGateOutput(dir: string): { ok: boolean; output: string } {
   const issues = [...c.issues, ...(notes ? [] : [`Falta ${FLOW_NOTES}: una lista corta de lo que Javier debe hacer en n8n (qué credencial asignar a qué nodo, qué datos completar).`])];
   return issues.length ? { ok: false, output: issues.map((i) => `- ${i}`).join('\n') } : { ok: true, output: `Flujo bien formado: ${c.nodes} nodos${c.triggers.length ? `, disparador ${c.triggers.slice(0, 2).join(' y ')}` : ''}.${c.warnings.length ? ` Avisos: ${c.warnings.join(' ')}` : ''}` };
 }
+
+// ---------- F4: cambiar un flujo que ya está en n8n ----------
+/** JSON con las claves ordenadas: dos lecturas del mismo flujo dan el mismo texto aunque n8n cambie el orden de los campos. */
+export function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (isObj(v)) return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
+  return JSON.stringify(v ?? null);
+}
+export type FlowDiff = { added: string[]; removed: string[]; changed: string[]; wiring: boolean; renamed: boolean; same: boolean };
+/** Qué cambia de un flujo a otro, por NOMBRE de nodo. La posición en el lienzo y el id interno no cuentan. */
+export function diffFlow(a: FlowJson, b: FlowJson): FlowDiff {
+  const key = (n: Record<string, unknown>) => text(n.name, 80), body = (n: Record<string, unknown>) => { const { position: _p, id: _i, ...rest } = n; return canonical(rest); };
+  const A = new Map(a.nodes.map((n) => [key(n), n])), B = new Map(b.nodes.map((n) => [key(n), n]));
+  const added = [...B.keys()].filter((k) => !A.has(k)), removed = [...A.keys()].filter((k) => !B.has(k));
+  const changed = [...B.keys()].filter((k) => A.has(k) && body(A.get(k)!) !== body(B.get(k)!));
+  const wiring = canonical(a.connections) !== canonical(b.connections), renamed = a.name !== b.name;
+  return { added, removed, changed, wiring, renamed, same: !added.length && !removed.length && !changed.length && !wiring && !renamed && canonical(a.settings) === canonical(b.settings) && canonical(a.nodes) === canonical(b.nodes) };
+}
+export function diffText(d: FlowDiff): string {
+  const part = (label: string, l: string[]) => (l.length ? `${label}: ${l.slice(0, 8).join(', ')}${l.length > 8 ? ` y ${l.length - 8} más` : ''}` : '');
+  return [part('entran', d.added), part('salen', d.removed), part('cambian', d.changed), d.wiring ? 'cambian las conexiones' : '', d.renamed ? 'cambia el nombre' : ''].filter(Boolean).join('; ') || (d.same ? 'nada' : 'solo ajustes o posiciones');
+}
+/** Las credenciales que cada nodo tiene asignadas en n8n (tipo → {id, name}; no son secretos), por nombre de nodo. */
+export function nodeCreds(raw: unknown): Map<string, { type: string; credentials: Record<string, unknown> }> {
+  const out = new Map<string, { type: string; credentials: Record<string, unknown> }>();
+  if (isObj(raw) && Array.isArray(raw.nodes)) for (const n of raw.nodes.filter(isObj)) if (isObj(n.credentials) && Object.keys(n.credentials).length) out.set(text(n.name, 80), { type: String(n.type ?? ''), credentials: n.credentials });
+  return out;
+}
+/** Repone a cada nodo que conserva su nombre y su tipo la credencial que ya tenía en n8n. Los nodos nuevos quedan sin credencial. */
+export function withCreds(flow: FlowJson, creds: Map<string, { type: string; credentials: Record<string, unknown> }>): { flow: FlowJson; kept: string[] } {
+  const kept: string[] = [];
+  const nodes = flow.nodes.map((n) => { const c = creds.get(text(n.name, 80)); if (!c || c.type !== String(n.type ?? '')) return n; kept.push(text(n.name, 80)); return { ...n, credentials: c.credentials }; });
+  return { flow: { ...flow, nodes }, kept };
+}

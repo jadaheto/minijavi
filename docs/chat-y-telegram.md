@@ -279,7 +279,7 @@ En la página, lo que devuelve un conector sale además en una tarjeta a la dere
 
 ### Flujos de n8n
 
-Por voz o por el chat de la página: buscar plantillas, mandar a construir un flujo e importarlo a tu n8n como borrador. Detalle en [n8n.md](n8n.md). Por Telegram todavía no.
+Por voz o por el chat de la página: buscar plantillas, mandar a construir un flujo e importarlo a tu n8n como borrador. También cambiar un flujo ya importado («cámbiale el nodo de correo por Telegram»): actualiza ese mismo flujo, no crea otro. Detalle en [n8n.md](n8n.md). Por Telegram todavía no.
 
 ### Analizar el riesgo de un token (modo cripto)
 

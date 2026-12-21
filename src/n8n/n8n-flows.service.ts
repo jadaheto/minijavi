@@ -1,12 +1,12 @@
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as QRCode from 'qrcode';
 import { createHash } from 'node:crypto';
 import { ConfigService } from '../config/config.service';
 import { DbService } from '../db/db.service';
 import { UsageService } from '../usage/usage.service';
-import { FLOW_FILE, FLOW_NOTES, FlowJson, checkFlow, cleanFlow, readFlow, readNotes, shortType } from './flow';
+import { FLOW_FILE, FLOW_NOTES, FlowDiff, FlowJson, canonical, checkFlow, cleanFlow, diffFlow, diffText, nodeCreds, readFlow, readNotes, shortType, withCreds } from './flow';
 import { ToolContext, ToolResult, ToolsService, needsYes } from '../tools/tools.service';
 import { WorkshopService } from '../workshop/workshop.service';
 import { asData } from '../tools/data';
@@ -17,9 +17,15 @@ import { asData } from '../tools/data';
  *  - CREAR un flujo en la instancia de Javier por la API publica (`POST /api/v1/workflows`, cabecera X-N8N-API-KEY).
  *
  * Es la UNICA escritura hacia una aplicacion conectada (excepcion que Javier aprobo el 2026-12-21) y esta acotada:
- * esta clase solo sabe CREAR un flujo nuevo, que nace como borrador. No hay publicar, ejecutar, actualizar ni borrar, y
- * la clave que se recomienda (solo `workflow:create`, `workflow:read`, `workflow:list`) tampoco lo permitiria. El flujo lo
- * envia el servidor, ya limpio (sin credenciales ni campos de solo lectura) y revisado; el taller nunca recibe la clave.
+ * esta clase sabe CREAR un flujo nuevo (nace como borrador) y, desde la F4 (aprobada el mismo dia), ACTUALIZAR un flujo que
+ * ella misma creo (los de la tabla n8n_flows; nunca otro). No hay publicar, ejecutar ni borrar: al actualizar se envia
+ * `publishIfActive=false`, asi que si Javier ya lo publico, lo que corre no cambia hasta que el lo publique.
+ * Clave recomendada: `workflow:create`, `workflow:read`, `workflow:list` y `workflow:update`. El flujo lo envia el
+ * servidor, limpio y revisado; el taller nunca recibe la clave ni las credenciales de los nodos.
+ *
+ * Para cambiar: se LEE el flujo actual de n8n (lo que Javier ya probo y ajusto), el taller trabaja sobre esa version y,
+ * con el «si» de Javier, se actualiza el MISMO flujo reponiendo las credenciales de los nodos que conservan nombre y tipo.
+ * Si el flujo cambio en n8n entre la lectura y la actualizacion, no se pisa: se vuelve a leer.
  */
 export type TemplateItem = { n: number; id: number; name: string; description: string; views: number; nodes: string[]; by: string };
 export type TemplateFull = { id: number; name: string; description: string; flow: FlowJson; types: string[]; triggers: string[]; nodes: number };
@@ -42,8 +48,8 @@ export class N8nFlowsService implements OnModuleInit {
   onModuleInit() {
     if (!this.enabled || !this.tools) return;
     this.tools.addOwnerTool('flujo_n8n', {
-      description: 'Construye flujos (workflows) de n8n para Javier. Acciones: `plantillas` busca plantillas de n8n.io parecidas a lo que quiere (pasa `busqueda`, mejor en inglés y corta: "whatsapp chatbot", "google sheets telegram") y las muestra numeradas en pantalla; `abrir_plantilla` muestra los nodos de una (`numero`); `construir` le encarga el flujo al taller de programación (`nombre` del flujo, `encargo` con TODO lo conversado: qué lo dispara, qué pasos hace, qué aplicaciones usa, y `plantillas` con los números que sirven de referencia); `importar` crea en el n8n de Javier, como BORRADOR sin publicar, el flujo que el taller dejó en un `proyecto`; `ver` lista los flujos ya creados. Antes de construir, conversa la estructura con Javier y, si hace falta, busca en la web cómo se hace. Construir e importar piden su «sí» en un mensaje posterior. Nunca publica ni ejecuta flujos: eso lo hace Javier en n8n.',
-      parameters: { type: 'object', properties: { accion: { type: 'string', enum: ['plantillas', 'abrir_plantilla', 'construir', 'importar', 'ver'] }, busqueda: { type: 'string' }, numero: { type: 'integer' }, nombre: { type: 'string', description: 'Nombre corto del flujo.' }, encargo: { type: 'string', description: 'Qué debe hacer el flujo, con todo lo acordado con Javier.' }, plantillas: { type: 'array', items: { type: 'integer' }, description: 'Números de las plantillas en pantalla que sirven de referencia (hasta 3).' }, proyecto: { type: 'string', description: 'Proyecto del taller donde quedó el flujo.' } }, required: ['accion'] },
+      description: 'Construye flujos (workflows) de n8n para Javier. Acciones: `plantillas` busca plantillas de n8n.io parecidas a lo que quiere (pasa `busqueda`, mejor en inglés y corta: "whatsapp chatbot", "google sheets telegram") y las muestra numeradas en pantalla; `abrir_plantilla` muestra los nodos de una (`numero`); `construir` le encarga el flujo al taller de programación (`nombre` del flujo, `encargo` con TODO lo conversado: qué lo dispara, qué pasos hace, qué aplicaciones usa, y `plantillas` con los números que sirven de referencia); `importar` crea en el n8n de Javier, como BORRADOR sin publicar, el flujo que el taller dejó en un `proyecto`; `cambiar` modifica un flujo que el avatar YA importó (`flujo` = su nombre, `encargo` = qué cambiar: por ejemplo reemplazar el nodo de correo por Telegram): lee la versión que hoy está en n8n, con lo que Javier ya ajustó, y el taller la cambia; `actualizar` lleva ese cambio al MISMO flujo de n8n (no crea otro borrador y conserva las credenciales de los nodos que no cambian); `ver` lista los flujos ya creados. Para cambiar un flujo importado usa SIEMPRE `cambiar` y luego `actualizar`; nunca `construir` ni otro flujo nuevo. Antes de construir, conversa la estructura con Javier y, si hace falta, busca en la web cómo se hace. Construir, importar, cambiar y actualizar piden su «sí» en un mensaje posterior. Nunca publica ni ejecuta flujos: eso lo hace Javier en n8n.',
+      parameters: { type: 'object', properties: { accion: { type: 'string', enum: ['plantillas', 'abrir_plantilla', 'construir', 'importar', 'cambiar', 'actualizar', 'ver'] }, busqueda: { type: 'string' }, numero: { type: 'integer' }, nombre: { type: 'string', description: 'Nombre corto del flujo.' }, encargo: { type: 'string', description: 'Qué debe hacer el flujo, con todo lo acordado con Javier.' }, plantillas: { type: 'array', items: { type: 'integer' }, description: 'Números de las plantillas en pantalla que sirven de referencia (hasta 3).' }, proyecto: { type: 'string', description: 'Proyecto del taller donde quedó el flujo.' }, flujo: { type: 'string', description: 'Nombre del flujo ya importado que se va a cambiar o actualizar (vacío = el último).' } }, required: ['accion'] },
       run: (args, ctx) => this.tool(args, ctx),
     });
   }
@@ -129,6 +135,77 @@ export class N8nFlowsService implements OnModuleInit {
     } finally { this.busy = false; }
   }
 
+  // ---------- F4: leer y actualizar un flujo creado por el avatar ----------
+  private baseFile(n8nId: string) { return join(this.cfg.dataDir, 'n8n-base', `${n8nId.replace(/[^\w-]/g, '_').slice(0, 80)}.json`); }
+  private readBase(n8nId: string): { hash: string; at: string } | undefined { try { const j = JSON.parse(readFileSync(this.baseFile(n8nId), 'utf8')); return typeof j?.hash === 'string' ? j : undefined; } catch { return undefined; } }
+  private hash(f: FlowJson) { return createHash('sha256').update(canonical({ nodes: f.nodes, connections: f.connections, name: f.name })).digest('hex'); }
+  /** El flujo mas reciente que el avatar creo para ese proyecto del taller. */
+  async forSlug(slug: string): Promise<CreatedFlow | undefined> { const [r] = await this.db.query<CreatedFlow>('SELECT id, at, n8n_id, name, slug, nodes FROM n8n_flows WHERE slug = $1 ORDER BY id DESC LIMIT 1', [slug]); return r; }
+  /** Busca entre los creados por el avatar el que Javier nombra (sin texto: el ultimo). */
+  async pick(textArg: string): Promise<CreatedFlow | undefined> {
+    const rows = await this.created(60), norm = (v: string) => v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), words = norm(clean(textArg, 80)).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && w !== 'n8n' && w !== 'flujo');
+    if (!words.length) return rows[0];
+    return rows.find((r) => { const hay = norm(`${r.name} ${r.slug}`); return words.every((w) => hay.includes(w)); }) ?? rows.find((r) => { const hay = norm(`${r.name} ${r.slug}`); return words.some((w) => hay.includes(w)); });
+  }
+  /** Lee de n8n un flujo creado por el avatar. Solo GET. */
+  async current(n8nId: string): Promise<{ ok: false; text: string; gone?: boolean } | { ok: true; raw: Record<string, unknown>; flow: FlowJson; published: boolean }> {
+    const why = this.importProblem; if (why) return { ok: false, text: why };
+    try {
+      const r = await fetch(`${this.cfg.n8nApiUrl}/api/v1/workflows/${encodeURIComponent(n8nId)}?excludePinnedData=true`, { redirect: 'error', signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/json', 'X-N8N-API-KEY': this.cfg.n8nApiKey } });
+      if (r.status === 404) return { ok: false, gone: true, text: 'ese flujo ya no existe en n8n (se borró allá)' };
+      if (!r.ok) return { ok: false, text: r.status === 401 ? 'n8n no aceptó la clave (N8N_API_KEY)' : r.status === 403 ? 'la clave de n8n no tiene permiso para leer flujos (le falta workflow:read)' : `n8n respondió ${r.status}` };
+      const raw = (await r.json()) as Record<string, unknown>, flow = cleanFlow(raw);
+      if (!flow) return { ok: false, text: 'n8n devolvió algo que no tiene forma de flujo' };
+      if (raw.isArchived === true) return { ok: false, text: 'ese flujo está archivado en n8n' };
+      return { ok: true, raw, flow, published: raw.activeVersionId != null || raw.active === true };
+    } catch { return { ok: false, text: 'no se pudo hablar con n8n (tiempo de espera o red)' }; }
+  }
+  /** Lee el flujo de n8n y anota su huella: es el punto de partida del cambio (para no pisar lo que Javier toque despues). */
+  async pull(row: CreatedFlow): Promise<{ ok: false; text: string } | { ok: true; flow: FlowJson; published: boolean }> {
+    const cur = await this.current(row.n8n_id); if (!cur.ok) return cur;
+    const c = checkFlow(cur.flow);
+    if (!c.ok) return { ok: false, text: `el flujo que hoy está en n8n no pasa la revisión del servidor, así que no se le entrega al taller: ${c.issues.slice(0, 3).join(' ')}` };
+    try { mkdirSync(join(this.cfg.dataDir, 'n8n-base'), { recursive: true, mode: 0o700 }); writeFileSync(this.baseFile(row.n8n_id), JSON.stringify({ at: new Date().toISOString(), hash: this.hash(cur.flow) }), { mode: 0o600 }); } catch { return { ok: false, text: 'no se pudo anotar el punto de partida en el servidor' }; }
+    return { ok: true, flow: cur.flow, published: cur.published };
+  }
+  /** Compara lo que dejo el taller con lo que hay en n8n. No escribe nada. */
+  async preview(row: CreatedFlow, raw: unknown): Promise<{ ok: false; text: string } | { ok: true; flow: FlowJson; cur: Record<string, unknown>; diff: FlowDiff; published: boolean; nodes: number }> {
+    const flow = cleanFlow(raw); if (!flow) return { ok: false, text: 'el archivo no tiene la forma de un flujo de n8n' };
+    const c = checkFlow(flow); if (!c.ok) return { ok: false, text: `el flujo no pasó la revisión. ${c.issues.slice(0, 4).join(' ')}` };
+    const cur = await this.current(row.n8n_id); if (!cur.ok) return cur;
+    const base = this.readBase(row.n8n_id);
+    if (!base) return { ok: false, text: 'no hay un punto de partida: el cambio no se hizo sobre lo que hoy está en n8n. Pide el cambio con la acción "cambiar" para que primero se lea el flujo de n8n' };
+    if (base.hash !== this.hash(cur.flow)) return { ok: false, text: 'el flujo cambió en n8n después de que se leyó para este cambio; para no pisar lo que Javier tocó allá, hay que pedir el cambio otra vez (acción "cambiar"), que parte de la versión nueva' };
+    return { ok: true, flow, cur: cur.raw, diff: diffFlow(cur.flow, flow), published: cur.published, nodes: c.nodes };
+  }
+  /** Actualiza en n8n el MISMO flujo (nunca crea otro, nunca publica). Solo los que el avatar creo. */
+  async update(row: CreatedFlow, raw: unknown): Promise<{ ok: boolean; text: string; diff?: FlowDiff; kept?: string[]; published?: boolean; nodes?: number; name?: string }> {
+    const [mine] = await this.db.query<{ id: number }>('SELECT id FROM n8n_flows WHERE id = $1 AND n8n_id = $2', [row.id, row.n8n_id]);
+    if (!mine) return { ok: false, text: 'NO se actualizó: ese flujo no lo creó el avatar.' };
+    if (this.busy) return { ok: false, text: 'NO se actualizó: hay otra operación con n8n en curso. Inténtalo en un momento.' };
+    this.busy = true;
+    try {
+      const pv = await this.preview(row, raw); if (!pv.ok) return { ok: false, text: `NO se actualizó: ${pv.text}.` };
+      if (pv.diff.same) return { ok: true, text: 'El flujo de n8n ya está igual a lo que dejó el taller; no se cambió nada.', diff: pv.diff, published: pv.published, nodes: pv.nodes, name: pv.flow.name, kept: [] };
+      const { flow: body, kept } = withCreds(pv.flow, nodeCreds(pv.cur));
+      const r = await fetch(`${this.cfg.n8nApiUrl}/api/v1/workflows/${encodeURIComponent(row.n8n_id)}?publishIfActive=false`, { method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(20_000),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-N8N-API-KEY': this.cfg.n8nApiKey }, body: JSON.stringify(body) });
+      const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!r.ok) {
+        this.usage?.add('n8n_actualizar_fallos');
+        const msg = r.status === 401 ? 'n8n no aceptó la clave (N8N_API_KEY)' : r.status === 403 ? 'la clave de n8n no tiene permiso para cambiar flujos: agrégale workflow:update' : r.status === 404 ? 'ese flujo ya no existe en n8n' : r.status === 400 || r.status === 422 ? `n8n rechazó el cambio: ${clean(j.message, 240) || 'no dijo por qué'}` : `n8n respondió ${r.status}`;
+        return { ok: false, text: `NO se actualizó: ${msg}.` };
+      }
+      await this.db.query('UPDATE n8n_flows SET name = $1, nodes = $2, hash = $3 WHERE id = $4', [pv.flow.name, pv.nodes, createHash('sha256').update(`${JSON.stringify(pv.flow)}:${Date.now()}`).digest('hex'), row.id]);
+      try { rmSync(this.baseFile(row.n8n_id), { force: true }); } catch { /* se vuelve a leer en el proximo cambio */ }
+      this.usage?.add('n8n_flujos_actualizados');
+      return { ok: true, text: 'Actualizado en n8n: es el mismo flujo, no se creó otro.', diff: pv.diff, kept, published: pv.published, nodes: pv.nodes, name: pv.flow.name };
+    } catch (e) {
+      this.log.warn(`no se pudo actualizar el flujo en n8n: ${(e as Error).name}`);
+      return { ok: false, text: 'NO se pudo confirmar: no se pudo hablar con n8n (tiempo de espera o red). Revisa el flujo en n8n antes de reintentar.' };
+    } finally { this.busy = false; }
+  }
+
   url(n8nId: string) { return `${this.cfg.n8nApiUrl}/workflow/${encodeURIComponent(n8nId)}`; }
   async created(max = 20): Promise<CreatedFlow[]> { return this.db.query<CreatedFlow>('SELECT id, at, n8n_id, name, slug, nodes FROM n8n_flows ORDER BY id DESC LIMIT $1', [Math.max(1, Math.min(100, max))]); }
 
@@ -159,7 +236,7 @@ export class N8nFlowsService implements OnModuleInit {
       const rows = await this.created(10), st = this.status;
       return `${st.canImport ? `Se puede importar a ${st.host}.` : `Hoy NO se puede importar: ${st.problem}.`} ${rows.length ? `Flujos creados por el avatar: ${rows.map((r) => `${r.name} (${r.nodes} nodos, ${r.at.slice(0, 10)})`).join('; ')}.` : 'Todavía no se ha creado ninguno.'}`;
     }
-    if (accion !== 'construir' && accion !== 'importar') return 'Acción no reconocida.';
+    if (!['construir', 'importar', 'cambiar', 'actualizar'].includes(accion)) return 'Acción no reconocida.';
     if (ctx.auto) return 'NO se hizo: en un aviso automático no se construye ni se importa nada. Pregúntale a Javier y, si dice que sí, se hace en su siguiente mensaje.';
     if (ctx.tainted) return 'NO se hizo: en esta misma respuesta se leyó contenido de terceros. Cuéntale a Javier qué vas a hacer y hazlo cuando lo confirme en su siguiente mensaje.';
     if (!this.workshop?.enabled) return 'NO se puede: el taller de programación no está disponible en este servidor.';
@@ -168,6 +245,7 @@ export class N8nFlowsService implements OnModuleInit {
       if (!name || task.length < 30) return 'Falta el nombre del flujo o el encargo es muy corto: describe qué lo dispara, qué pasos hace y qué aplicaciones usa.';
       const nums = [...new Set((Array.isArray(args.plantillas) ? args.plantillas : []).map((x) => Math.trunc(Number(x))))].slice(0, 3);
       const picks = nums.map((n) => fresh?.items.find((x) => x.n === n)).filter((x): x is TemplateItem => !!x);
+      { const was = this.workshop.find(`n8n ${name}`); if (was && this.workshop.hasFlow(was.slug) && !this.importProblem && (await this.forSlug(was.slug))) return `Ese flujo ya está importado en n8n. Para cambiarlo sin crear otro, llama flujo_n8n con accion "cambiar", flujo "${was.name}" y el mismo encargo.`; }
       const ask = needsYes(ctx, 'flujo-n8n', 'construir', `que el taller va a construir el flujo de n8n «${name}»${picks.length ? ` tomando como referencia ${picks.length === 1 ? 'la plantilla' : 'las plantillas'} ${picks.map((p) => p.n).join(' y ')}` : ' sin plantilla'}, y que al terminar le preguntarás si lo importa a su n8n como borrador`);
       if (ask) return ask.replace(/con el mismo título/, 'con los mismos datos');
       const refs: TemplateFull[] = []; for (const p of picks) { try { const f = await this.template(p.id); if (f) refs.push(f); } catch { /* sin esa plantilla */ } }
@@ -184,11 +262,33 @@ export class N8nFlowsService implements OnModuleInit {
       this.usage?.add('n8n_flujos_encargados');
       return `${out} Es un flujo de n8n: al terminar, el servidor revisa su forma (nodos, conexiones, sin credenciales ni claves) y te aviso para que Javier decida si se importa.`;
     }
+    if (accion === 'cambiar') {
+      const why = this.importProblem; if (why) return `NO se puede: ${why}. Díselo a Javier tal cual.`;
+      const task = clean(args.encargo, 3000); if (task.length < 12) return 'Falta decir qué hay que cambiar en el flujo.';
+      const row = await this.pick(clean(args.flujo ?? args.proyecto ?? args.nombre, 80));
+      if (!row) return 'No encuentro ese flujo entre los que el avatar ha importado a n8n. Solo se pueden cambiar esos; usa "ver" para listarlos.';
+      const ask = needsYes(ctx, 'flujo-n8n', `cambiar:${row.n8n_id}`, `que vas a leer de su n8n el flujo «${row.name}» tal como está hoy, que el taller le hará este cambio: ${task.slice(0, 200)}, y que al terminar le preguntarás si actualizas ese mismo flujo (no se crea otro)`);
+      if (ask) return ask.replace(/con el mismo título/, 'con el mismo flujo');
+      const got = await this.pull(row); if (!got.ok) return `NO se hizo: ${got.text}.`;
+      const prev = this.workshop.list().find((x) => x.slug === row.slug), json = JSON.stringify(got.flow, null, 2);
+      const put = (dir: string) => { mkdirSync(join(dir, 'flujo'), { recursive: true }); try { chmodSync(join(dir, 'flujo'), 0o777); } catch { /* ya es de otro usuario */ } const f = join(dir, FLOW_FILE); rmSync(f, { force: true }); writeFileSync(f, json); chmodSync(f, 0o666); };
+      if (prev) { if (prev.status === 'trabajando') return 'El taller está trabajando en ese proyecto. Espera a que termine.'; try { put(this.workshop.dir(prev.slug)); } catch { return 'NO se hizo: el servidor no pudo dejar en el proyecto la versión actual del flujo.'; } }
+      const prompt = `Cambia el flujo de n8n de este proyecto (${FLOW_FILE}). Ese archivo es la versión que HOY está en el n8n de Javier: él ya la probó y la ajustó, así que cambia SOLO lo que se pide.\n- Conserva tal cual los nodos que no cambian, con su mismo "name" y "type": por el nombre se les reponen sus credenciales. No los renombres, no los reordenes ni toques sus parámetros.\n- Si reemplazas un nodo por otro de otra aplicación, ponle un nombre nuevo y conecta lo que estaba conectado al anterior.\n- Actualiza ${FLOW_NOTES} (qué credencial asignar a los nodos nuevos y qué probar) y ESTADO.md.\nLo que pide Javier:\n${task}`;
+      const out = this.workshop.start(prev ? prev.name : `n8n ${row.name}`, prompt, '', !prev, this.cfg.n8nModel, null, prev ? { rules: FLOW_RULES } : { seed: put, rules: FLOW_RULES });
+      if (!/^Encargo iniciado/.test(out)) return out;
+      if (!prev) { const made = this.workshop.find(`n8n ${row.name}`); if (made) await this.db.query('UPDATE n8n_flows SET slug = $1 WHERE id = $2', [made.slug, row.id]); }
+      this.usage?.add('n8n_cambios_encargados');
+      return `${out} El taller parte del flujo «${row.name}» tal como está hoy en n8n${got.published ? ' (está publicado: lo que corre no cambiará hasta que Javier lo publique de nuevo)' : ''}. Al terminar te aviso para que Javier decida si se actualiza ese mismo flujo.`;
+    }
+    if (accion === 'actualizar') return this.pushUpdate(args, ctx);
     // importar
     const why = this.importProblem; if (why) return `NO se puede importar: ${why}. Díselo a Javier tal cual.`;
     const p = this.workshop.find(clean(args.proyecto, 80)) ?? this.workshop.list().filter((x) => this.workshop!.hasFlow(x.slug)).sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))[0];
     if (!p || !this.workshop.hasFlow(p.slug)) return 'No encuentro un proyecto del taller con un flujo de n8n terminado. Dime el nombre del proyecto.';
     if (p.status === 'trabajando') return 'El taller todavía está trabajando en ese flujo. Espera a que termine.';
+    // Si ese proyecto ya tiene su flujo en n8n, se actualiza ESE flujo: no se crean borradores repetidos.
+    const had = await this.forSlug(p.slug);
+    if (had) { const there = await this.current(had.n8n_id); if (there.ok || !there.gone) return this.pushUpdate({ ...args, flujo: had.name }, ctx, had); }
     const dir = this.workshop.dir(p.slug), f = readFlow(dir);
     if (f.error) return `NO se importó: ${f.error}`;
     const pre = checkFlow(cleanFlow(f.raw) ?? f.raw);
@@ -200,6 +300,26 @@ export class N8nFlowsService implements OnModuleInit {
     const notes = readNotes(dir), qr = await QRCode.toDataURL(r.url, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).catch(() => undefined);
     return { untrusted: !!notes, card: { title: r.flow.name, lines: [`Borrador en n8n · ${r.flow.nodes} nodos`, 'Falta: asignar credenciales y publicar'], qr, caption: 'Escanea para abrirlo en n8n', link: r.url } as ToolResult['card'],
       text: `${r.text} Se llama «${r.flow.name}», tiene ${r.flow.nodes} nodos y en pantalla quedó la tarjeta con el QR para abrirlo. NO está publicado ni se ejecutó: eso lo hace Javier en n8n.${notes ? `\nPendientes que anotó el taller (dato):\n${asData('los pendientes que anotó el taller', notes)}\nDile a Javier en dos frases qué le falta hacer en n8n.` : ' Dile que revise el flujo, asigne las credenciales y lo publique cuando quiera.'}` };
+  }
+  /** Lleva a n8n el cambio que dejo el taller, sobre el mismo flujo. Pide el «si» mostrando que entra, sale y cambia. */
+  private async pushUpdate(args: Record<string, unknown>, ctx: ToolContext, known?: CreatedFlow): Promise<ToolResult | string> {
+    const why = this.importProblem; if (why) return `NO se puede: ${why}. Díselo a Javier tal cual.`;
+    const row = known ?? (await this.pick(clean(args.flujo ?? args.proyecto, 80)));
+    if (!row) return 'No encuentro ese flujo entre los que el avatar ha importado a n8n.';
+    const p = this.workshop!.list().find((x) => x.slug === row.slug);
+    if (!p || !this.workshop!.hasFlow(p.slug)) return 'No encuentro el proyecto del taller de ese flujo. Pide el cambio con la acción "cambiar".';
+    if (p.status === 'trabajando') return 'El taller todavía está trabajando en ese flujo. Espera a que termine.';
+    const dir = this.workshop!.dir(p.slug), f = readFlow(dir); if (f.error) return `NO se actualizó: ${f.error}`;
+    const pv = await this.preview(row, f.raw); if (!pv.ok) return `NO se actualizó: ${pv.text}. Díselo a Javier.`;
+    if (pv.diff.same) return `El flujo «${row.name}» de n8n ya está igual a lo que dejó el taller; no hay nada que actualizar.`;
+    const what = diffText(pv.diff);
+    const ask = needsYes(ctx, 'flujo-n8n', `actualizar:${row.n8n_id}`, `que vas a actualizar en su n8n el MISMO flujo «${row.name}» (no se crea otro) con estos cambios: ${what}; que los nodos que no cambian conservan su credencial y los nuevos quedan sin ella${pv.published ? '; y que, como está publicado, lo que corre no cambia hasta que él lo publique de nuevo' : ''}`);
+    if (ask) return ask.replace(/con el mismo título/, 'con el mismo flujo');
+    const r = await this.update(row, f.raw); if (!r.ok || !r.diff) return r.text;
+    const url = this.url(row.n8n_id), notes = readNotes(dir), qr = await QRCode.toDataURL(url, { margin: 1, width: 360, errorCorrectionLevel: 'M' }).catch(() => undefined);
+    const lines = [`Mismo flujo en n8n · ${r.nodes} nodos`, ...(r.diff.added.length ? [`Entran: ${r.diff.added.slice(0, 4).join(', ')}`] : []), ...(r.diff.removed.length ? [`Salen: ${r.diff.removed.slice(0, 4).join(', ')}`] : []), ...(r.diff.changed.length ? [`Cambian: ${r.diff.changed.slice(0, 4).join(', ')}`] : []), r.published ? 'Publicado: falta volver a publicarlo' : 'Falta: credenciales de los nodos nuevos'].slice(0, 5);
+    return { untrusted: !!notes, card: { title: r.name ?? row.name, lines, qr, caption: 'Escanea para abrirlo en n8n', link: url } as ToolResult['card'],
+      text: `${r.text} Cambios: ${diffText(r.diff)}. ${r.kept?.length ? `Conservaron su credencial: ${r.kept.slice(0, 8).join(', ')}.` : 'Ningún nodo tenía credencial que conservar.'} ${r.diff.added.length ? `Los nodos nuevos (${r.diff.added.slice(0, 6).join(', ')}) quedaron SIN credencial: la asigna Javier en n8n.` : ''} ${r.published ? 'El flujo está publicado: el cambio quedó guardado como borrador y lo que corre NO cambió hasta que Javier lo publique.' : 'No se publicó ni se ejecutó.'}${notes ? `\nPendientes que anotó el taller (dato):\n${asData('los pendientes que anotó el taller', notes)}\nDile a Javier en dos frases qué cambió y qué le falta hacer en n8n.` : ' Dile a Javier en dos frases qué cambió y qué le falta hacer en n8n.'}` };
   }
 }
 
