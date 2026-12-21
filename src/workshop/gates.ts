@@ -1,3 +1,4 @@
+import { flowGateOutput } from '../n8n/flow';
 import { ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -39,7 +40,7 @@ export const STOP_TEXT: Record<StopReason, string> = {
   fallo: 'Claude Code no pudo terminar la pasada',
 };
 
-export interface Gate { id: string; kind: 'sitio' | 'diseno' | 'comando'; argv?: string[]; label: string; /** Programa que se ejecuta (por defecto npm). */ bin?: string; env?: Record<string, string>; }
+export interface Gate { id: string; kind: 'sitio' | 'diseno' | 'comando' | 'n8n'; argv?: string[]; label: string; /** Programa que se ejecuta (por defecto npm). */ bin?: string; env?: Record<string, string>; }
 
 /** Comprobaciones de un agente Google ADK hecho con la plantilla: las mismas de su CI, por el guion fijo vendor/adk/gate.sh. */
 export const ADK_GATE_SCRIPT = join(__dirname, '..', '..', 'vendor', 'adk', 'gate.sh');
@@ -47,7 +48,7 @@ const ADK_GATES: [string, string, string][] = [['adk-pruebas', 'pruebas', 'pytes
 /** ¿La carpeta es un agente ADK de la plantilla? (pyproject + agents/ + tests/). */
 export function isAdkProject(dir: string): boolean { try { return lstatSync(join(dir, 'pyproject.toml')).isFile() && lstatSync(join(dir, 'agents')).isDirectory() && lstatSync(join(dir, 'tests')).isDirectory(); } catch { return false; } }
 export interface GateResult {
-  id: string; kind: 'sitio' | 'diseno' | 'comando' | 'guardia' | 'contrato'; label: string; ok: boolean;
+  id: string; kind: 'sitio' | 'diseno' | 'comando' | 'guardia' | 'contrato' | 'n8n'; label: string; ok: boolean;
   exit: number | null;   // codigo de salida del comando (null: no es un comando, no llego a ejecutarse o se corto)
   seconds: number;
   output: string;        // salida literal (recortada)
@@ -60,6 +61,7 @@ const COMMANDS: Record<'pruebas' | 'lint', { script: string; argv: string[] }> =
 };
 const MAX_OUTPUT = 6000;
 const DESIGN_LABEL = 'revisión de diseño';
+const N8N_LABEL = 'revisión del flujo de n8n';
 
 /** Scripts del package.json de la raiz del proyecto. El archivo lo escribe el taller: se lee como dato, con tope y sin seguir enlaces. */
 function scripts(dir: string): Record<string, string> {
@@ -84,6 +86,8 @@ export function detectGates(dir: string, opts: { design?: boolean; adkVenv?: str
   try { if (lstatSync(join(dir, 'sitio', 'index.html')).isFile()) { out.push({ id: 'sitio', kind: 'sitio', label: 'revisión del sitio publicado' });
     // «diseño»: solo si hay sitio y el encargo no es de bocetos (las propuestas deben salir rapido).
     if (opts.design) out.push({ id: 'diseno', kind: 'diseno', label: DESIGN_LABEL }); } } catch { /* sin sitio */ }
+  // Flujo de n8n: si el proyecto tiene la carpeta flujo/, el servidor revisa la forma de flujo/flujo.json (no ejecuta nada).
+  try { if (lstatSync(join(dir, 'flujo')).isDirectory()) out.push({ id: 'n8n', kind: 'n8n', label: N8N_LABEL }); } catch { /* no es un proyecto de flujo */ }
   const s = scripts(dir);
   // `npm init` deja un script test que solo falla ("no test specified"): no es una prueba.
   if (s.test && !/no test specified/i.test(s.test)) out.push({ id: 'pruebas', kind: 'comando', argv: COMMANDS.pruebas.argv, label: 'npm test' });
@@ -96,6 +100,7 @@ export function missingGate(id: string): GateResult {
   // «diseño» depende de que haya sitio: si el sitio desaparece ya lo dice «sitio».
   const adk = ADK_GATES.find((g) => g[0] === id);
   if (adk) return { id, kind: 'comando', label: adk[2], ok: false, exit: null, seconds: 0, output: `La comprobación «${adk[2]}» ya no se puede ejecutar (falta pyproject.toml, agents/, tests/ o el guion que revisa). Quitar una comprobación no cuenta como pasarla: hay que restaurarlo y dejarla en verde.` };
+  if (id === 'n8n') return { id, kind: 'n8n', label: N8N_LABEL, ok: false, exit: null, seconds: 0, output: 'La carpeta flujo/ ya no existe. El flujo debe quedar en flujo/flujo.json.' };
   const label = id === 'sitio' ? 'revisión del sitio publicado' : id === 'diseno' ? DESIGN_LABEL : id === 'pruebas' ? 'npm test' : 'npm run lint';
   return { id, kind: id === 'sitio' ? 'sitio' : id === 'diseno' ? 'diseno' : 'comando', label, ok: false, exit: null, seconds: 0,
     output: id === 'sitio' ? 'El sitio publicado (sitio/index.html) ya no existe.' : `El script de "${label}" ya no está en package.json. Quitar una comprobación no cuenta como pasarla: hay que restaurarla y dejarla en verde.` };
@@ -123,6 +128,7 @@ export function runGate(gate: Gate, dir: string, r: GateRunner): Promise<GateRes
     return Promise.resolve({ id: gate.id, kind: 'sitio', label: gate.label, ok: site.ok, exit: null, seconds: 0, site,
       output: site.ok ? `Sin problemas en ${site.pages} páginas y ${site.files} archivos.` : site.issues.map((i) => `- ${i}`).join('\n') });
   }
+  if (gate.kind === 'n8n') { const f = flowGateOutput(dir); return Promise.resolve({ id: gate.id, kind: 'n8n', label: gate.label, ok: f.ok, exit: null, seconds: 0, output: clip(f.output) }); }
   if (gate.kind === 'diseno') {
     return runDesign(dir, { user: r.user, seconds: Math.min(r.seconds, 60), nice: r.nice, onProc: r.onProc })
       .then((d) => ({ id: gate.id, kind: 'diseno' as const, label: gate.label, ok: d.ok, exit: null, seconds: d.seconds, output: clip(d.output) }));

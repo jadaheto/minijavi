@@ -114,7 +114,7 @@ interface Job {
   choosing?: boolean;          // el selector aun no responde: todavia no hay pasada en curso
   readers?: Set<ChildProcess>; // lectores en curso (revisor o auditoria), para poder cancelarlos
 }
-const GATE_ORDER = ['guardia', 'contrato', 'sitio', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
+const GATE_ORDER = ['guardia', 'contrato', 'sitio', 'n8n', 'pruebas', 'lint', 'diseno']; // lo que funciona se arregla antes que lo que se ve
 /** Modelos de Claude Code que Javier puede elegir por voz (verificados con su suscripcion el 2026-11-17). */
 export const MODELS = [
   { key: 'fable', id: 'claude-fable-5-2', label: 'Fable 5.2' },
@@ -518,6 +518,8 @@ export class WorkshopService implements OnModuleInit, OnApplicationBootstrap, On
   jobs(limit = 100) { return this.db.query('SELECT id, slug, at, seconds, model, ok, repair, turns, usd, issues, task FROM jobs ORDER BY id DESC LIMIT $1', [Math.min(500, Math.max(1, limit))]); }
   list(): Project[] { return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
   dir(slug: string) { return join(this.root, slug); }
+  /** ¿El proyecto es un flujo de n8n con su archivo ya escrito? */
+  hasFlow(slug: string) { return existsSync(join(this.dir(slug), 'flujo', 'flujo.json')); }
   hasSite(slug: string) { return existsSync(join(this.dir(slug), 'sitio', 'index.html')); }
   unseen(): Project[] { return this.projects.filter((p) => p.unseen); }
   markSeen(slug: string) { const p = this.projects.find((x) => x.slug === slug); if (p?.unseen) { p.unseen = false; this.save(p); } }

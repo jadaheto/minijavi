@@ -4426,6 +4426,90 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(/function conexion\(msg\)/.test(pjs) && /conexion, cripto/.test(pjs) && !/innerHTML/.test(pjs.slice(pjs.indexOf('function conexion'), pjs.indexOf('// ---- Modo cripto'))), 'la página la dibuja sin innerHTML');
   });
 
+  await check('Flujos de n8n desde el avatar: plantillas como dato, el taller lo construye, el servidor revisa su forma y solo CREA un borrador con el «sí» de Javier (sin credenciales, sin publicar)', async () => {
+    const { cleanFlow, checkFlow, flowGateOutput, FLOW_FILE, FLOW_NOTES } = await import('../n8n/flow');
+    const { N8nFlowsService, FLOW_RULES } = await import('../n8n/n8n-flows.service');
+    const { detectGates, runGate } = await import('../workshop/gates');
+    const node = (name: string, type: string, x: number, extra: object = {}) => ({ id: `id-${name}`, name, type, typeVersion: 1, position: [x, 0], parameters: {}, ...extra });
+    const link = (to: string) => ({ main: [[{ node: to, type: 'main', index: 0 }]] });
+    const good = { name: 'Aviso de pedidos', nodes: [node('Webhook', 'n8n-nodes-base.webhook', 0), node('Buscar', 'n8n-nodes-base.httpRequest', 200), node('Avisar', 'n8n-nodes-base.telegram', 400)], connections: { Webhook: link('Buscar'), Buscar: link('Avisar') }, settings: { executionOrder: 'v1' } };
+    const okc = checkFlow(good);
+    must(okc.ok && okc.nodes === 3 && okc.triggers.join() === 'Webhook' && okc.types.includes('httpRequest'), `un flujo bien formado pasa: ${JSON.stringify(okc)}`);
+    // Lo que trae una plantilla bajada: credenciales ajenas y campos que n8n no acepta al crear.
+    const tpl = { id: 99, name: 'Plantilla', workflow: { id: 'abc', meta: { x: 1 }, tags: ['a'], active: true, versionId: 'v', pinData: {}, nodes: [{ ...node('Webhook', 'n8n-nodes-base.webhook', 0), credentials: { telegramApi: { id: '7', name: 'De otro' } }, raro: 1 }, node('Fin', 'n8n-nodes-base.noOp', 200)], connections: { Webhook: link('Fin') }, settings: { executionOrder: 'v1', callerPolicy: 'any', binaryMode: 'x' } } };
+    const cl = cleanFlow(tpl)!, cls = JSON.stringify(cl);
+    must(!/credentials|De otro|"raro"|versionId|pinData|"meta"|"tags"|"active"|callerPolicy|binaryMode/.test(cls) && Object.keys(cl).sort().join() === 'connections,name,nodes,settings' && checkFlow(cl).ok, `limpiar deja solo lo que la API acepta: ${cls.slice(0, 200)}`);
+    const bad = (f: any) => checkFlow(f).issues.join(' | ');
+    must(/credentials/.test(bad({ ...good, nodes: [{ ...good.nodes[0], credentials: { x: { id: '1' } } }, ...good.nodes.slice(1)] })), 'un nodo con credenciales no pasa');
+    must(/dos nodos llamados/.test(bad({ ...good, nodes: [...good.nodes, node('Buscar', 'n8n-nodes-base.set', 600)] })), 'nombres repetidos');
+    must(/no existe: «Nadie»/.test(bad({ ...good, connections: { Webhook: link('Nadie') } })), 'conexión a un nodo que no existe');
+    must(/sin ninguna conexión: «Avisar»/.test(bad({ ...good, connections: { Webhook: link('Buscar') } })), 'nodo suelto');
+    must(/forma de un nodo/.test(bad({ ...good, nodes: [{ ...good.nodes[0], type: 'webhook' }, ...good.nodes.slice(1)] })) && /typeVersion/.test(bad({ ...good, nodes: [{ ...good.nodes[0], typeVersion: undefined }, ...good.nodes.slice(1)] })), 'tipo y versión');
+    must(/token de Telegram/.test(bad({ ...good, nodes: [{ ...good.nodes[0], parameters: { url: 'https://api.telegram.org/bot1234567890:AAabcdefghijklmnopqrstuvwxyz0123456789/x' } }, ...good.nodes.slice(1)] })), 'una clave escrita en un parámetro no pasa');
+    must(checkFlow({ ...good, nodes: [node('Paso', 'n8n-nodes-base.set', 0)], connections: {} }).warnings.some((w) => /disparador/.test(w)), 'sin disparador: aviso');
+    // La comprobación del taller: aparece con la carpeta flujo/, falla sin archivo y sin pendientes, pasa con los dos.
+    const dir = mkdtempSync(join(tmpdir(), 'n8n-')); mkdirSync(join(dir, 'flujo'));
+    const runner = { npmBin: 'npm', user: '', seconds: 10, nice: 0 } as any, gate = detectGates(dir).find((g) => g.id === 'n8n')!;
+    must(!!gate && !detectGates(mkdtempSync(join(tmpdir(), 'no-'))).some((g) => g.id === 'n8n'), 'la comprobación solo existe en proyectos de flujo');
+    const g1 = await runGate(gate, dir, runner); writeFileSync(join(dir, FLOW_FILE), JSON.stringify(good));
+    const g2 = await runGate(gate, dir, runner); writeFileSync(join(dir, FLOW_NOTES), '- Asignar la credencial de Telegram al nodo Avisar.');
+    const g3 = await runGate(gate, dir, runner);
+    must(!g1.ok && /No existe/.test(g1.output) && !g2.ok && /PENDIENTES/.test(g2.output) && g3.ok && flowGateOutput(dir).ok, `comprobación: ${g1.output} / ${g2.output} / ${g3.output}`);
+    must(/NUNCA pongas "credentials"/.test(FLOW_RULES) && /NO se publica ni se ejecuta/.test(FLOW_RULES), 'las reglas del taller para un flujo');
+    // El servicio: plantillas (las de pago no salen), crear con la clave en su cabecera, sin duplicar, y errores dichos claro.
+    const prev = globalThis.fetch, calls: { url: string; method: string; key: string; idem: string; body: any }[] = []; let status = 200;
+    globalThis.fetch = (async (url: any, init?: any) => { const u = String(url), h = new Headers(init?.headers);
+      calls.push({ url: u, method: init?.method ?? 'GET', key: h.get('X-N8N-API-KEY') ?? '', idem: h.get('Idempotency-Key') ?? '', body: init?.body ? JSON.parse(init.body) : undefined });
+      if (u.includes('/templates/search')) return Response.json({ workflows: [{ id: 11, name: 'Bot <b>de</b> WhatsApp', description: 'Responde mensajes.', totalViews: 900, nodes: [{ name: 'n8n-nodes-base.webhook', displayName: 'Webhook' }], user: { name: 'Ana' } }, { id: 12, name: 'De pago', price: 20, purchaseUrl: 'https://x' }, { id: 13, name: 'Hoja a Telegram', description: '', nodes: [] }] });
+      if (u.includes('/workflows/templates/11')) return Response.json(tpl);
+      if (u.endsWith('/api/v1/workflows')) return status === 200 ? Response.json({ id: 'wf_777', name: init ? JSON.parse(init.body).name : '' }) : Response.json({ message: 'no' }, { status });
+      return new Response('{}', { status: 404 }); }) as any;
+    try {
+      const mk = (env: Record<string, string>) => { const old = { ...process.env }; Object.assign(process.env, { OWNER_SECRET: 'x'.repeat(20), ...env }); try { return new N8nFlowsService(new ConfigService(), P.db, usage as any); } finally { for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env, old); } };
+      const off = mk({ N8N_API_URL: '', N8N_API_KEY: '' }), on = mk({ N8N_API_URL: 'https://n8n.ejemplo.co/', N8N_API_KEY: 'clave-n8n-de-prueba' });
+      must(/N8N_API_URL/.test(off.importProblem) && !(await off.create(good, 'p')).ok && !calls.some((c) => c.method === 'POST'), 'sin dirección ni clave no se envía nada');
+      must(/N8N_API_KEY/.test(mk({ N8N_API_URL: 'https://n8n.ejemplo.co', N8N_API_KEY: '' }).importProblem) && /N8N_API_URL/.test(mk({ N8N_API_URL: 'http://inseguro.co', N8N_API_KEY: 'k' }).importProblem), 'exige https y clave');
+      const list = await on.templates('whatsapp bot');
+      must(list.length === 2 && list[0].name === 'Bot de WhatsApp' && list[0].nodes.join() === 'Webhook' && !list.some((t) => t.name === 'De pago'), `plantillas: ${JSON.stringify(list)}`);
+      const full = (await on.template(11))!;
+      must(full.nodes === 2 && !JSON.stringify(full.flow).includes('De otro'), 'la plantilla llega limpia, sin credenciales ajenas');
+      const r1 = await on.create({ ...good, id: 'x', active: true, nodes: good.nodes }, 'mi-flujo'), post = calls.filter((c) => c.method === 'POST');
+      must(r1.ok && r1.flow?.n8n_id === 'wf_777' && r1.url === 'https://n8n.ejemplo.co/workflow/wf_777' && post.length === 1 && post[0].url === 'https://n8n.ejemplo.co/api/v1/workflows' && post[0].key === 'clave-n8n-de-prueba' && post[0].idem.length === 64 && Object.keys(post[0].body).sort().join() === 'connections,name,nodes,settings', `crear: ${JSON.stringify(r1)} ${JSON.stringify(post[0])}`);
+      must(!calls.some((c) => /publish|activate|execut/i.test(c.url) || ['PUT', 'DELETE', 'PATCH'].includes(c.method)), 'nunca publica, ejecuta, cambia ni borra');
+      const r2 = await on.create({ ...good }, 'mi-flujo');
+      must(r2.ok && /ya estaba importado/.test(r2.text) && calls.filter((c) => c.method === 'POST').length === 1, 'el mismo flujo no se crea dos veces');
+      const r3 = await on.create({ ...good, nodes: [{ ...good.nodes[0], credentials: { a: { id: '1' } } }, ...good.nodes.slice(1)], name: 'Con credencial' }, 'p');
+      must(r3.ok && !JSON.stringify(calls.at(-1)!.body).includes('credentials'), 'unas credenciales que se colaron no llegan a n8n');
+      status = 403; const r4 = await on.create({ ...good, name: 'Otro' }, 'p'); status = 200;
+      must(!r4.ok && /workflow:create/.test(r4.text), 'sin permiso: lo dice');
+      must(!(await on.create({ ...good, name: 'Roto', connections: { Webhook: link('Nadie') } }, 'p')).ok && (await on.created()).length === 2, 'un flujo que no pasa la revisión no se envía');
+      // La herramienta: solo del dueño; construir e importar piden el «sí» y no corren en avisos ni tras leer terceros.
+      const started: any[] = [];
+      const ws = { enabled: true, find: (n: string) => (n === 'n8n avisos' || n === 'avisos' ? { slug: 'n8n-avisos', name: 'n8n avisos', status: 'listo' } : undefined), list: () => [{ slug: 'n8n-avisos', name: 'n8n avisos', status: 'listo', updatedAt: '2026-12-21' }], hasFlow: () => true, dir: () => dir, start: (...a: any[]) => { started.push(a); return 'Encargo iniciado en el proyecto.'; } };
+      const { ToolsService: TS } = await import('../tools/tools.service');
+      const T = new (TS as any)(P.cfg, { definitions: async () => [] }, P.leads, { enabled: false, defaultModel: { label: '' } }, { enabled: false }, usage, { enabled: false, canGenerate: false }, { visible: () => [], list: () => [] }, {}, P.actions, P.approvals);
+      const old = { ...process.env }; Object.assign(process.env, { OWNER_SECRET: 'x'.repeat(20), N8N_API_URL: 'https://n8n.ejemplo.co', N8N_API_KEY: 'clave-n8n-de-prueba' });
+      const svc = new N8nFlowsService(new ConfigService(), P.db, usage as any, T, ws as any); for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env, old);
+      svc.onModuleInit();
+      const run = async (args: object, ctx: any, owner = true): Promise<any> => { const o = await T.run('flujo_n8n', JSON.stringify(args), owner, ctx); return typeof o === 'string' ? { text: o } : o; };
+      must(/no existe/.test((await run({ accion: 'ver' }, { origin: '' }, false)).text), 'un visitante no tiene la herramienta');
+      const ctx: any = { origin: '', session: 5, turn: 1, docs: {} };
+      const found = await run({ accion: 'plantillas', busqueda: 'whatsapp' }, ctx);
+      must(found.untrusted && found.panel?.kind === 'conexion' && found.panel.items.length === 2 && /<<<DATOS/.test(found.text), 'plantillas: en pantalla y como dato');
+      const opened = await run({ accion: 'abrir_plantilla', numero: 1 }, ctx);
+      must(opened.panel?.open?.title === 'Plantilla' && opened.untrusted, 'abrir una plantilla');
+      const build = { accion: 'construir', nombre: 'avisos', encargo: 'Cuando llegue un pedido por webhook, consultar el cliente y avisar por Telegram.', plantillas: [1] };
+      must(/NO se hizo/.test((await run(build, { ...ctx, auto: true })).text) && /NO se hizo/.test((await run(build, { ...ctx, tainted: true })).text) && !started.length, 'no se construye en un aviso automático ni tras leer terceros');
+      const b1 = await run(build, ctx); ctx.turn = 2; const b2 = await run(build, ctx);
+      must(/NO se ha creado nada/.test(b1.text) && /Encargo iniciado/.test(b2.text) && started.length === 1 && started[0][4] === 'opus' && started[0][6].rules === FLOW_RULES, `construir pide el «sí» y va al taller con sus reglas: ${b1.text.slice(0, 80)} / ${b2.text.slice(0, 80)}`);
+      const before = calls.filter((c) => c.method === 'POST').length;
+      writeFileSync(join(dir, FLOW_FILE), JSON.stringify({ ...good, name: 'Avisos por Telegram' }));
+      const i1 = await run({ accion: 'importar', proyecto: 'avisos' }, ctx); ctx.turn = 3; const i2 = await run({ accion: 'importar', proyecto: 'avisos' }, ctx);
+      must(/NO se ha creado nada/.test(i1.text) && calls.filter((c) => c.method === 'POST').length === before + 1 && /borrador/.test(i2.text) && i2.card?.link === 'https://n8n.ejemplo.co/workflow/wf_777' && /^data:image\/png/.test(i2.card.qr) && i2.untrusted && /NO está publicado/.test(i2.text), `importar pide el «sí» y deja la tarjeta: ${i2.text.slice(0, 120)}`);
+      must(!JSON.stringify(started).includes('clave-n8n-de-prueba') && !/clave-n8n-de-prueba/.test(i2.text + b2.text), 'la clave de n8n no llega al taller ni al modelo');
+    } finally { globalThis.fetch = prev; }
+  });
+
   await check('Conexiones con tu cuenta (OAuth): autorización con PKCE y retorno de un solo uso, permisos cifrados que se renuevan solos, aviso si se revocan, y el bloqueo de escritura sigue igual', async () => {
     const { ConnectionsService, Refused } = await import('../connections/connections.service');
     const { ConnectionsController, ConnectionsPublicController } = await import('../connections/connections.controller');

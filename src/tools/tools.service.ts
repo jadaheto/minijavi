@@ -169,7 +169,7 @@ async function getJson(url: string): Promise<any> {
  * primera llamada solo deja anotada la propuesta (que y en que intervencion); se crea si la herramienta vuelve a llamarse
  * para lo MISMO en una intervencion posterior de Javier. Nunca en un aviso automatico. Devuelve que decir, o '' si ya puede crear.
  */
-function needsYes(ctx: ToolContext, kind: string, title: string, what: string): string {
+export function needsYes(ctx: ToolContext, kind: string, title: string, what: string): string {
   if (ctx.auto || typeof ctx.turn !== 'number') return 'NO se creó: en un aviso automático no se crea nada. Si Javier lo pide, se hace.';
   const st = (ctx.docs ??= {}), key = `${kind}:${title.toLowerCase()}`;
   if (!st.pending || st.pending.key !== key || ctx.turn <= st.pending.turn) {

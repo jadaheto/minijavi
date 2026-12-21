@@ -167,6 +167,7 @@ Mientras el taller programa o se genera una imagen, arriba sale una franja anima
 Modo cripto (en construcción, solo dueño y solo lectura): análisis de riesgo de tokens de Solana con PumpGrok y tres modelos. [docs/cripto.md](docs/cripto.md).
 
 Escucha con respaldo: si Deepgram se queda sin saldo, el avatar sigue oyendo con OpenAI. [docs/escucha.md](docs/escucha.md)
+Flujos de n8n: el avatar busca plantillas, el taller construye el flujo y queda como borrador en tu n8n. [docs/n8n.md](docs/n8n.md)
 
 ## El panel del dueño
 

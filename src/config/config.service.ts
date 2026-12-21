@@ -293,6 +293,12 @@ export class ConfigService {
   readonly tallerQueue: boolean; readonly tallerQueuePer: number; readonly tallerQueueDepth: number; readonly tallerQueueDays: number;
   /** Reglas de diseño en cada encargo y comprobacion «diseño» al cerrar (TALLER_DISENO=0 lo apaga). */
   readonly tallerDesign: boolean;
+  /** Flujos de n8n desde el avatar: direccion de la instancia, clave de la API (limitada a crear y leer flujos) y host de plantillas. */
+  readonly n8nApiUrl: string;
+  readonly n8nApiKey: string;
+  readonly n8nTemplatesHost: string;
+  readonly n8nFlows: boolean;
+  readonly n8nModel: string;
   /** npm con el que el servidor ejecuta las comprobaciones (en Docker, la ruta exacta que permite sudo). */
   readonly npmBin: string;
   /** Revisor independiente al cerrar un encargo (otro Claude Code, solo lectura). Informa, no bloquea. Modelo vacio = el del encargo. */
@@ -594,6 +600,10 @@ export class ConfigService {
     this.criptoReadyTrades = Math.min(1000, int('CRIPTO_LISTO_OPERACIONES', 50, 1));
     this.tallerQueue = process.env.TALLER_COLA !== '0'; this.tallerQueuePer = Math.min(5, int('TALLER_COLA_POR_ENCARGO', 3, 0)); this.tallerQueueDepth = Math.min(4, int('TALLER_COLA_PROFUNDIDAD', 2, 0)); this.tallerQueueDays = Math.min(90, int('TALLER_COLA_DIAS', 14, 1));
     this.tallerDesign = process.env.TALLER_DISENO !== '0';
+    { const u = str('N8N_API_URL').replace(/\/+$/, '').replace(/\/api\/v1$/, ''); let ok = ''; try { const x = new URL(u); if (x.protocol === 'https:' && !x.username && !x.password) ok = u; } catch { /* sin direccion */ }
+      this.n8nApiUrl = ok; this.n8nApiKey = str('N8N_API_KEY');
+      const t = str('N8N_PLANTILLAS_HOST') || 'https://api.n8n.io'; this.n8nTemplatesHost = /^https:\/\//.test(t) ? t.replace(/\/+$/, '') : 'https://api.n8n.io';
+      this.n8nFlows = process.env.N8N_FLUJOS !== '0'; this.n8nModel = str('N8N_MODELO') || 'opus'; }
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');
     this.tallerReview = process.env.TALLER_REVIEW !== '0';
     this.tallerReviewSeconds = int('TALLER_REVIEW_SECONDS', 240, 30);

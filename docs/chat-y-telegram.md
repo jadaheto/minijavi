@@ -273,6 +273,10 @@ Para agregar uno, en **Conexiones** hay un directorio de aplicaciones (Notion, L
 
 En la página, lo que devuelve un conector sale además en una tarjeta a la derecha, como las noticias: la lista numerada con su estado, o la ficha si es un solo elemento. Con «abre la tres», «la siguiente», «vuelve a la lista» o «quita eso» se maneja sin volver a consultar la aplicación. La tarjeta la arma el servidor con lo que ya pasó la revisión de seguridad; no muestra direcciones ni códigos internos. En la placa sale como tarjeta de lista; en Telegram no hay tarjeta, sigue en texto. `CONEXION_TARJETAS=0` la apaga.
 
+### Flujos de n8n
+
+Por voz o por el chat de la página: buscar plantillas, mandar a construir un flujo e importarlo a tu n8n como borrador. Detalle en [n8n.md](n8n.md). Por Telegram todavía no.
+
 ### Analizar el riesgo de un token (modo cripto)
 
 Solo si el servidor tiene `CRIPTO_ENABLED=true`. Pega la dirección del token (mint) y pide analizarla, por ejemplo
