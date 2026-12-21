@@ -4330,7 +4330,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       const ctl = new ConnectionsController(svc, { verify: (ck?: string) => (ck === 'buena' ? {} : null) } as any), rq = (cookie?: string) => ({ headers: { cookie } }) as any;
       const code = async (fn: () => unknown) => { try { await fn(); return 200; } catch (e: any) { return e.getStatus?.() ?? 500; } };
       must(await code(() => ctl.list(rq())) === 401 && await code(() => ctl.test(rq('mala'), String(c.id), { tool: 'list_notes' })) === 401 && await code(() => ctl.add(rq(), { name: 'X', url })) === 401 && await code(() => ctl.remove(rq(), String(c.id))) === 401, 'panel sin dispositivo registrado');
-      const listed: any = await ctl.list(rq('buena')), txt = JSON.stringify(listed);
+      const listed: any = await ctl.list(rq('buena')), txt = JSON.stringify({ ...listed, catalog: undefined }); // el directorio es texto fijo del archivo (una nota dice «secreto de cliente»): no lleva datos de conexiones
       must(listed.items.length === 2 && !txt.includes('secret') && !txt.includes('clave-de-prueba') && !txt.includes('"schema"') && listed.items[0].tools.find((t: any) => t.name === 'list_notes').params.includes('query'), `la lista del panel no trae claves: ${txt.slice(0, 300)}`);
       const pt: any = await ctl.test(rq('buena'), String(c.id), { tool: 'send_note', args: {} }), pr: any = await ctl.test(rq('buena'), String(c.id), { tool: 'list_notes', args: { query: 'hoy' } });
       must(pt.status === 'bloqueada' && pr.ok && /«hoy»/.test(pr.text), 'Probar desde el panel respeta el bloqueo');
@@ -4340,6 +4340,36 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       globalThis.fetch = simFetch; srv.close(); await P.db.query('DELETE FROM connections'); await P.db.query('DELETE FROM connection_tools'); await P.db.query('DELETE FROM connection_log');
     }
     return 'bóveda AES-GCM que no abre valores alterados ni con otra clave; el SDK oficial negocia con un conector real; todo nace bloqueado; solo corre la lectura confirmada; visitante, escritura, borrador, desconocida y desactivada no corren; segunda confirmación para nombres de escritura; herramienta que cambia pierde la confirmación; registro, bitácora y una alerta; apagado sin VAULT_KEY, sin modo dueño o en modo negocio; el panel no devuelve claves';
+  });
+
+  await check('Directorio de aplicaciones (Conexiones): entradas válidas y con https, las de Google y Plane solo muestran su estado, y el directorio no crea ni salta nada por sí solo', async () => {
+    const { parseCatalog, cleanApp, appState, matchConnection } = await import('../connections/catalog');
+    const { readFileSync: rf } = await import('node:fs');
+    const raw = JSON.parse(rf('content/conexiones-catalogo.json', 'utf8')), apps = parseCatalog(raw);
+    must(apps.length === raw.apps.length && apps.length >= 8, `todas las entradas del archivo deben ser válidas (${apps.length} de ${raw.apps.length})`);
+    must(new Set(apps.map((a) => a.id)).size === apps.length, 'no debe haber ids repetidos');
+    for (const a of apps) {
+      if (a.kind === 'mcp') must(!!a.url?.startsWith('https://') && !!a.source, `${a.id}: dirección https y página oficial anotada`);
+      if (a.kind === 'nativa') must(!a.url && !!a.native, `${a.id}: una nativa no lleva dirección`);
+    }
+    must(apps.find((a) => a.id === 'linear')?.url?.endsWith('/readonly') === true, 'Linear usa su dirección de solo lectura');
+    must(!/write|chat:write|files:write/.test(apps.find((a) => a.id === 'slack')?.scope ?? 'write'), 'a Slack solo se le piden permisos de lectura');
+    must(cleanApp({ id: 'x1', name: 'X', description: 'd', kind: 'mcp', url: 'http://inseguro.com/mcp' }) === undefined, 'una dirección sin https no entra');
+    must(cleanApp({ id: 'x2', name: 'X', description: 'd', kind: 'mcp', url: 'https://u:p@x.com/mcp' }) === undefined, 'una dirección con usuario y clave no entra');
+    must(cleanApp({ id: 'x3', name: 'X', description: 'd', kind: 'mcp', url: 'https://x.com/mcp', auth: 'magia' }) === undefined, 'una forma de entrar desconocida no entra');
+    must(cleanApp({ id: 'x4', name: '<b>X</b>', description: 'd', kind: 'mcp', url: 'https://x.com/mcp' })?.name.includes('<') === false, 'los textos se limpian');
+    const notion = apps.find((a) => a.id === 'notion')!, gmail = apps.find((a) => a.id === 'gmail')!, plane = apps.find((a) => a.id === 'plane')!;
+    must(appState(notion, [], {}).state === 'disponible', 'sin conexión: disponible');
+    must(appState(notion, [{ id: 7, name: 'Mis notas', url: 'https://mcp.notion.com/mcp', auth_kind: 'oauth', oauth: 'conectada' }], {}).state === 'conectada', 'la reconoce por su servidor');
+    must(appState(notion, [{ id: 7, name: 'Notion', url: 'https://mcp.notion.com/mcp', auth_kind: 'oauth', oauth: 'reconectar' }], {}).state === 'reconectar', 'dice cuando hay que reconectar');
+    must(matchConnection(apps.find((a) => a.id === 'n8n')!, [{ id: 3, name: 'n8n', url: 'https://mi.n8n.co/mcp-server/http' }])?.id === 3, 'las de instancia se reconocen por nombre');
+    must(appState(gmail, [], { google: { configured: true, connected: true, parts: ['agenda'] } }).state === 'falta_permiso', 'Google conectado sin ese permiso');
+    must(appState(gmail, [], { google: { configured: true, connected: true, parts: ['correo'] } }).state === 'conectada', 'Google con el permiso');
+    must(appState(plane, [], { plane: false }).state === 'sin_configurar' && appState(plane, [], { plane: true }).state === 'conectada', 'Plane según su configuración');
+    const src = rf('src/connections/catalog.ts', 'utf8');
+    must(!/fetch\(|\.query\(|ConnectionsService/.test(src), 'el directorio no llama a nada ni toca la base: solo describe');
+    const page = rf('public/dueno.html', 'utf8'), js = rf('public/js/dueno.js', 'utf8');
+    must(page.includes('id="app-grid"') && page.includes('id="app-q"') && js.includes('function drawApps') && js.includes('function openConn'), 'el panel dibuja el directorio');
   });
 
   await check('Conexiones con tu cuenta (OAuth): autorización con PKCE y retorno de un solo uso, permisos cifrados que se renuevan solos, aviso si se revocan, y el bloqueo de escritura sigue igual', async () => {
@@ -4449,7 +4479,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       must((await svc.oauthFinish(consent(s6.authorizeUrl!, 'cliente-a-mano'))).ok, 'el cliente a mano completa la autorización');
       // Nada sensible sale al panel; las rutas del panel exigen dispositivo; las publicas no devuelven datos.
       const ctl = new ConnectionsController(svc, { verify: (ck?: string) => (ck === 'buena' ? {} : null) } as any), rq = (cookie?: string) => ({ headers: { cookie } }) as any;
-      const listed: any = await ctl.list(rq('buena')), txt = JSON.stringify(listed);
+      const listed: any = await ctl.list(rq('buena')), txt = JSON.stringify({ ...listed, catalog: undefined }); // el directorio es texto fijo del archivo (una nota dice «secreto de cliente»): no lleva datos de conexiones
       must(listed.oauthRedirect === REDIRECT && listed.items.find((x: any) => x.id === s1.id).oauth === 'conectada' && !/acceso-\d|renovar-\d|secreto-del-cliente|cliente-a-mano|"secret"/.test(txt), `el panel no recibe permisos ni secretos: ${txt.slice(0, 200)}`);
       must((await Promise.resolve().then(() => ctl.oauth(rq(), { name: 'X', url })).then(() => 200, (e: any) => e.getStatus?.() ?? 500)) === 401, 'empezar sin dispositivo registrado: 401');
       const pub = new ConnectionsPublicController(svc, ccfg), doc: any = pub.client();

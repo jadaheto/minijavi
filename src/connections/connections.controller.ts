@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, Header, HttpException, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpException, Optional, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConfigService } from '../config/config.service';
 import { clientMetadata } from './oauth';
 import { OwnerService } from '../owner/owner.service';
 import { ConnectionsService, Refused } from './connections.service';
+import { GoogleService } from '../google/google.service';
+import { appState, loadCatalog } from './catalog';
 
 /**
  * Conexiones, lado del panel. Todo exige un dispositivo registrado del dueño. La clave de una conexion se puede ESCRIBIR
@@ -12,16 +14,22 @@ import { ConnectionsService, Refused } from './connections.service';
  */
 @Controller('owner/connections')
 export class ConnectionsController {
-  constructor(private readonly conns: ConnectionsService, private readonly owner: OwnerService) {}
+  constructor(private readonly conns: ConnectionsService, private readonly owner: OwnerService, @Optional() private readonly cfg?: ConfigService, @Optional() private readonly google?: GoogleService) {}
+  /** El directorio de aplicaciones con el estado de cada una (atajos: no cambia ninguna regla). */
+  private catalog(conns: { id: number; name: string; url: string; auth_kind?: string; oauth?: string }[]) {
+    const g = this.google?.status, native = { google: g ? { configured: g.configured, connected: g.connected, parts: g.parts as string[] } : undefined, plane: !!(this.cfg?.planeMcpUrl && this.cfg?.planeApiKey) };
+    return loadCatalog().map((a) => ({ ...a, ...appState(a, conns, native) }));
+  }
   private require(req: Request) { if (!this.owner.verify(req.headers.cookie)) throw new HttpException({ error: 'no_autorizado' }, 401); }
   private async safe<T>(fn: () => Promise<T>): Promise<T> { try { return await fn(); } catch (e) { if (e instanceof Refused) throw new HttpException({ error: 'rechazado', message: e.message }, 400); throw new HttpException({ error: 'fallo', message: 'No se pudo completar.' }, 500); } }
 
   @Get()
   async list(@Req() req: Request) {
     this.require(req);
-    if (this.conns.problem) return { problem: this.conns.problem, items: [], log: [] };
+    if (this.conns.problem) return { problem: this.conns.problem, items: [], log: [], catalog: this.catalog([]) };
     const items = await this.conns.list(), oauth = await this.conns.oauthStates();
-    return { problem: '', voice: this.conns.voiceOn, oauthRedirect: this.conns.oauthRedirect, items: await Promise.all(items.map(async (c) => ({ ...c, ...(c.auth_kind === 'oauth' ? { oauth: oauth[c.id] ?? 'sin_autorizar' } : {}), tools: (await this.conns.tools(c.id)).map(({ schema, fingerprint, ...t }) => ({ ...t, params: paramNames(schema) })) }))), log: await this.conns.recent(60) };
+    const withState = items.map((c) => ({ id: c.id, name: c.name, url: c.url, auth_kind: c.auth_kind, oauth: c.auth_kind === 'oauth' ? oauth[c.id] ?? 'sin_autorizar' : undefined }));
+    return { problem: '', voice: this.conns.voiceOn, oauthRedirect: this.conns.oauthRedirect, catalog: this.catalog(withState), items: await Promise.all(items.map(async (c) => ({ ...c, ...(c.auth_kind === 'oauth' ? { oauth: oauth[c.id] ?? 'sin_autorizar' } : {}), tools: (await this.conns.tools(c.id)).map(({ schema, fingerprint, ...t }) => ({ ...t, params: paramNames(schema) })) }))), log: await this.conns.recent(60) };
   }
 
   @Post()

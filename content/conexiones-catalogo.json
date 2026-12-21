@@ -1,0 +1,114 @@
+{
+  "nota": "Directorio de aplicaciones del panel (Conexiones). Cada entrada es un atajo para la ventana de conexión. Antes de agregar una, leer la dirección y la forma de entrar en la documentación oficial del proveedor y anotar la página en `source`.",
+  "apps": [
+    {
+      "id": "gmail",
+      "name": "Gmail",
+      "description": "Lee y busca tus correos, y avisa cuando llega uno nuevo.",
+      "category": "Google",
+      "color": "#d93025",
+      "kind": "nativa",
+      "native": "google",
+      "part": "correo"
+    },
+    {
+      "id": "google-calendar",
+      "name": "Google Calendar",
+      "description": "Consulta tu agenda de hoy, de mañana o de la semana.",
+      "category": "Google",
+      "color": "#1a73e8",
+      "kind": "nativa",
+      "native": "google",
+      "part": "agenda"
+    },
+    {
+      "id": "google-drive",
+      "name": "Google Drive",
+      "description": "Busca y lee tus archivos.",
+      "category": "Google",
+      "color": "#188038",
+      "kind": "nativa",
+      "native": "google",
+      "part": "drive"
+    },
+    {
+      "id": "google-docs",
+      "name": "Google Docs",
+      "description": "Lee tus documentos y crea documentos nuevos en tu carpeta minijavi.",
+      "category": "Google",
+      "color": "#4285f4",
+      "kind": "nativa",
+      "native": "google",
+      "part": "crear"
+    },
+    {
+      "id": "google-sheets",
+      "name": "Google Sheets",
+      "description": "Lee tus hojas de cálculo y crea hojas nuevas.",
+      "category": "Google",
+      "color": "#0f9d58",
+      "kind": "nativa",
+      "native": "google",
+      "part": "crear"
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "description": "Busca y lee tus páginas y bases de datos.",
+      "category": "Notas y documentos",
+      "color": "#37352f",
+      "kind": "mcp",
+      "url": "https://mcp.notion.com/mcp",
+      "auth": "oauth",
+      "note": "Entras con tu cuenta de Notion y eliges el espacio. Debes ser miembro del espacio (no invitado). Al conectar, confirma como lectura las herramientas de consulta (buscar, traer página, listar); las que crean o cambian páginas quedan bloqueadas.",
+      "source": "https://developers.notion.com/docs/get-started-with-mcp"
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "description": "Consulta tus proyectos, tareas y ciclos.",
+      "category": "Tareas",
+      "color": "#5e6ad2",
+      "kind": "mcp",
+      "url": "https://mcp.linear.app/mcp/readonly",
+      "auth": "oauth",
+      "note": "Se usa la dirección de solo lectura de Linear: ese servidor solo ofrece herramientas de consulta. Entras con tu cuenta de Linear.",
+      "source": "https://linear.app/docs/mcp"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "description": "Busca mensajes y archivos, y lee canales de tu espacio.",
+      "category": "Mensajes",
+      "color": "#4a154b",
+      "kind": "mcp",
+      "url": "https://mcp.slack.com/mcp",
+      "auth": "oauth",
+      "client": true,
+      "scope": "search:read.public search:read.private search:read.im search:read.mpim search:read.files search:read.users channels:history groups:history im:history mpim:history channels:read groups:read im:read mpim:read users:read files:read",
+      "note": "Slack exige una aplicación propia: crea una app interna en tu espacio (api.slack.com/apps), ponle como dirección de retorno la que aparece arriba en esta sección y copia aquí su identificador y su secreto de cliente (Opciones avanzadas). Un administrador del espacio debe aprobarla. Solo se piden permisos de lectura.",
+      "source": "https://docs.slack.dev/ai/mcp-server"
+    },
+    {
+      "id": "n8n",
+      "name": "n8n",
+      "description": "Consulta tus flujos y sus ejecuciones.",
+      "category": "Automatización",
+      "color": "#ea4b71",
+      "kind": "instancia",
+      "auth": "bearer",
+      "urlHint": "https://tu-n8n.com/mcp-server/http",
+      "note": "En tu n8n (versión 2.33 o posterior): Ajustes de la instancia → MCP → activa el acceso y copia la dirección (termina en /mcp-server/http) y un token de acceso personal. Solo se ven los flujos que marques como disponibles en MCP. Ejecutar, publicar o cambiar flujos queda bloqueado aquí.",
+      "source": "https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/"
+    },
+    {
+      "id": "plane",
+      "name": "Plane",
+      "description": "Consulta tus proyectos y tareas, y el tablero por voz.",
+      "category": "Tareas",
+      "color": "#3f76ff",
+      "kind": "nativa",
+      "native": "plane"
+    }
+  ]
+}

@@ -269,6 +269,8 @@ Detalles:
 
 Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consultan igual que por voz. Solo leen.
 
+Para agregar uno, en **Conexiones** hay un directorio de aplicaciones (Notion, Linear, Slack, n8n): «Conectar» abre la ventana ya llena con su dirección y te dice qué pasos te tocan. Gmail, Calendar, Drive, Docs, Sheets y Plane aparecen ahí con su estado, pero los atiende la integración propia del avatar. Cualquier otro servidor MCP se agrega con «Conectar otro servidor MCP». En todos los casos las herramientas entran bloqueadas hasta que las confirmes como lectura.
+
 ### Analizar el riesgo de un token (modo cripto)
 
 Solo si el servidor tiene `CRIPTO_ENABLED=true`. Pega la dirección del token (mint) y pide analizarla, por ejemplo

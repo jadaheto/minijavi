@@ -530,6 +530,7 @@ async function loadConnections() {
   const d = await json('connections'), items = d.items || [];
   const post = async (path, body, method = 'POST') => { const r = await api(`connections${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); return { ok: r.ok, data: await r.json().catch(() => ({})) }; };
   $('conn-count').textContent = `(${items.length})`;
+  drawApps(d);
   $('conn-open').hidden = !!d.problem;
   $('conn-note').textContent = d.problem ? `Las conexiones están apagadas: ${d.problem}.`
     : (d.oauthRedirect ? `Para conectar con tu cuenta, si la aplicación te pide una dirección de retorno, es: ${d.oauthRedirect}. ` : 'Para conectar con tu cuenta hace falta PUBLIC_URL en el servidor. ') + 'Solo existen en modo dueño y solo LEEN. Cada herramienta de un conector empieza bloqueada: mira qué hace y confírmala como lectura para poder usarla. Lo que escribe, publica o borra no se ejecuta nunca, lo pida quien lo pida. ' + (d.voice ? 'En modo dueño el avatar usa por voz las que confirmaste como lectura ("busca en mis notas…"); lo que lee se revisa antes de entregárselo al modelo, y si una consulta tarda te avisa cuando llega.' : 'El avatar NO las usa por voz (CONEXION_VOZ=0): solo se prueban aquí.');
@@ -586,6 +587,50 @@ function askToGo(name, r) {
 }
 $('conn-go-cancel')?.addEventListener('click', () => { $('conn-go').hidden = true; loadConnections(); });
 // Ventana «Conectar un servidor MCP»: tres formas de entrar (con tu cuenta, token de acceso, clave API) o ninguna.
+/**
+ * Directorio de aplicaciones: atajos que llenan la ventana de conexión. Las de Google y Plane ya las atiende el avatar
+ * por su cuenta: su tarjeta solo dice cómo están. Conectar una no salta ninguna regla (todo entra bloqueado).
+ */
+const APP_STATE = { conectada: ['Conectada', 'ok'], falta_permiso: ['Falta permiso', 'warn'], sin_configurar: ['Sin configurar', ''], reconectar: ['Hay que reconectar', 'warn'], sin_autorizar: ['Sin autorizar', 'warn'] };
+let appsData = { catalog: [], problem: '' };
+function drawApps(d) {
+  if (d) appsData = d;
+  const all = appsData.catalog || [], cat = $('app-cat'), q = $('app-q').value.trim().toLowerCase();
+  const cats = [...new Set(all.map((a) => a.category))].sort((a, b) => a.localeCompare(b, 'es'));
+  if (cat.options.length !== cats.length + 1) { const keep = cat.value; cat.replaceChildren(el('option', { value: '', textContent: 'Todas las categorías' }), ...cats.map((c) => el('option', { value: c, textContent: c }))); cat.value = cats.includes(keep) ? keep : ''; }
+  const norm = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const shown = all.filter((a) => (!cat.value || a.category === cat.value) && (!q || norm(`${a.name} ${a.description} ${a.category}`).includes(norm(q))));
+  $('app-empty').hidden = shown.length > 0 || !all.length;
+  $('app-grid').replaceChildren(...shown.map((a) => {
+    const msg = el('small', { className: 'danger-text' });
+    const side = [];
+    const st = APP_STATE[a.state];
+    if (st) side.push(el('span', { className: `chip ${st[1]}`.trim(), textContent: st[0] }));
+    const act = (text, fn, cls = 'small') => { const b = el('button', { type: 'button', className: cls, textContent: text }); b.addEventListener('click', fn); side.push(b); };
+    if (a.kind === 'nativa') {
+      if (a.native === 'google' && a.state !== 'conectada' && a.state !== 'sin_configurar') act(a.state === 'falta_permiso' ? 'Dar permiso' : 'Conectar', () => { location.hash = '#dispositivos'; }, 'small primary');
+    } else if (a.state === 'disponible') {
+      if (!appsData.problem) act('Conectar', () => openConn(a), 'small primary');
+    } else if (a.state !== 'conectada') {
+      act('Conectar', async () => { const r = await api('connections/oauth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: a.connection }) }); const j = await r.json().catch(() => ({})); if (!r.ok) { msg.textContent = j.message || 'No se pudo.'; return; } askToGo(a.name, j); }, 'small primary');
+    }
+    const extra = a.kind === 'nativa' ? (a.state === 'sin_configurar' ? (a.native === 'plane' ? 'Falta PLANE_MCP_URL en el servidor.' : 'Falta configurar Google en el servidor.') : 'Integración propia del avatar.') : '';
+    return el('li', { className: 'app-card' },
+      el('span', { className: 'app-ico', style: `background:${a.color}`, textContent: a.name.slice(0, 1).toUpperCase(), 'aria-hidden': 'true' }),
+      el('div', { className: 'app-txt' }, el('strong', { textContent: a.name }), el('small', { textContent: a.description }), ...(extra ? [el('small', { className: 'muted', textContent: extra })] : []), msg),
+      el('div', { className: 'app-side' }, ...side));
+  }));
+}
+function openConn(a) {
+  connMsg(''); const note = $('conn-app-note');
+  $('conn-dialog-title').textContent = a ? `Conectar ${a.name}` : 'Conectar un servidor MCP';
+  $('conn-name').value = a ? a.name : ''; $('conn-url').value = a?.url || ''; $('conn-url').placeholder = a?.urlHint || 'https://ejemplo.com/mcp';
+  $('conn-auth').value = a?.auth || 'oauth'; $('conn-header').value = a?.header || ''; $('conn-scope').value = a?.scope || '';
+  note.textContent = a?.note || ''; note.hidden = !a?.note;
+  connFields(); $('conn-advanced').open = !!a?.client; $('conn-dialog').showModal(); (a && a.url ? (a.auth === 'oauth' ? $('conn-name') : $('conn-secret')) : a ? $('conn-url') : $('conn-name')).focus();
+}
+$('app-q')?.addEventListener('input', () => drawApps()); $('app-cat')?.addEventListener('change', () => drawApps());
+
 const CONN_HELP = { oauth: 'Te lleva a la aplicación para que des el permiso con tu cuenta. Antes verás qué permisos pide.', bearer: 'Un token que te da la aplicación. Se envía como «Authorization: Bearer …» y queda guardado cifrado.', cabecera: 'Una clave que se envía en una cabecera propia (lo usual es X-API-Key). Queda guardada cifrada.', ninguna: 'Para servidores que no piden clave.' };
 const connMsg = (t) => { $('conn-msg').textContent = t; $('conn-dmsg').textContent = t; };
 const connFields = () => {
@@ -594,7 +639,7 @@ const connFields = () => {
   $('conn-secret').required = k === 'bearer' || k === 'cabecera';
   $('conn-secret-label').textContent = k === 'cabecera' ? 'Clave API' : 'Token de acceso'; $('conn-auth-help').textContent = CONN_HELP[k] || '';
 };
-$('conn-open')?.addEventListener('click', () => { connMsg(''); connFields(); $('conn-dialog').showModal(); $('conn-name').focus(); });
+$('conn-open')?.addEventListener('click', () => openConn());
 for (const id of ['conn-close', 'conn-cancel']) $(id)?.addEventListener('click', () => { $('conn-secret').value = $('conn-client-secret').value = ''; $('conn-dialog').close(); });
 $('conn-dialog')?.addEventListener('click', (e) => { if (e.target === $('conn-dialog')) $('conn-dialog').close(); }); // un toque fuera la cierra
 $('conn-auth')?.addEventListener('change', connFields); if ($('conn-auth')) connFields();
