@@ -309,6 +309,43 @@ function conexion(msg) {
   return wrap;
 }
 
+/** Salud (datos del iPhone y el Apple Watch de Javier): anillos del día, cifras con su tendencia, la semana en barras y las notas. */
+function salud(msg) {
+  const wrap = el('div', 'pnl-salud');
+  const d = String(msg.day || ''), when = /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : '';
+  wrap.append(el('p', `pnl-salud-day${msg.stale ? ' stale' : ''}`, msg.stale ? `Últimos datos: ${when}. De hoy no ha llegado nada.` : 'Datos de hoy'));
+  const rings = (msg.rings || []).slice(0, 3);
+  if (rings.length) {
+    const row = el('div', 'pnl-rings');
+    rings.forEach((r, i) => {
+      const box = el('div', 'pnl-ring'), R = 30, C = 2 * Math.PI * R, pct = Math.max(0, Math.min(100, Number(r.pct) || 0));
+      const s = svg('svg', { viewBox: '0 0 76 76', class: `pnl-ring-svg r${i}` });
+      s.append(svg('circle', { cx: 38, cy: 38, r: R, class: 'pnl-ring-bg' }), svg('circle', { cx: 38, cy: 38, r: R, class: 'pnl-ring-fg', 'stroke-dasharray': C.toFixed(1), 'stroke-dashoffset': (C * (1 - pct / 100)).toFixed(1), style: `--full:${C.toFixed(1)};animation-delay:${i * 120}ms` }));
+      const t = svg('text', { x: 38, y: 43, 'text-anchor': 'middle', class: 'pnl-ring-pct' }); t.textContent = `${pct}%`; s.append(t);
+      box.append(s, el('strong', '', String(r.text || '')), el('small', '', String(r.label || ''))); row.append(box);
+    });
+    wrap.append(row);
+  }
+  const stats = (msg.stats || []).slice(0, 8);
+  if (stats.length) {
+    const grid = el('div', 'pnl-salud-stats');
+    for (const st of stats) { const c = el('div', 'pnl-salud-stat'); const v = el('strong', '', String(st.value || '')); if (st.trend === 'sube' || st.trend === 'baja') v.append(el('span', `pnl-trend ${st.trend}`, st.trend === 'sube' ? ' ▲' : ' ▼')); c.append(el('small', '', String(st.label || '')), v); if (st.hint) c.append(el('small', 'hint', String(st.hint))); grid.append(c); }
+    wrap.append(grid);
+  }
+  const b = msg.bars;
+  if (b && Array.isArray(b.items) && b.items.length > 1) {
+    const max = Math.max(...b.items.map((x) => Number(x.value) || 0), Number(b.goal) || 0) || 1, box = el('div', 'pnl-salud-bars');
+    box.append(el('small', '', `${b.label || ''} · últimos ${b.items.length} días`));
+    const row = el('div', 'pnl-bars-row');
+    b.items.slice(-7).forEach((x, i) => { const col = el('div', 'pnl-bar-col'), bar = el('i', ''); bar.style.height = `${Math.max(4, Math.round(((Number(x.value) || 0) / max) * 100))}%`; bar.style.animationDelay = `${i * 60}ms`; if (b.goal && Number(x.value) >= Number(b.goal)) bar.className = 'ok'; col.append(bar, el('small', '', String(x.label || ''))); row.append(col); });
+    box.append(row); wrap.append(box);
+  }
+  const notes = (msg.notes || []).slice(0, 8);
+  if (notes.length) { const list = el('ul', 'pnl-salud-notes'); const ICON = { entrenamiento: '🏃', medicamento: '💊', ciclo: '🌙' }; for (const n of notes) { const li = el('li', ''); li.append(el('span', '', ICON[n.kind] || '•'), el('span', '', String(n.text || ''))); list.append(li); } wrap.append(list); }
+  if (!rings.length && !stats.length && !notes.length) wrap.append(el('p', 'pnl-empty', 'Todavía no han llegado datos del iPhone.'));
+  return wrap;
+}
+
 // ---- Modo cripto: el comité en vivo, el semáforo de riesgo y la gráfica (Lightweight Charts, servida desde aquí) ----
 const LIGHT = { verde: ['ok', 'Verde', 'sin señales fuertes de rug'], amarillo: ['warn', 'Amarillo', 'cuidado'], rojo: ['bad', 'Rojo', 'señales fuertes de rug'] };
 const BY = { piso: 'piso de seguridad', jev: 'Jev', mayoria: 'mayoría del comité', sin_mayoria: 'sin mayoría: queda en rojo hasta que lo revises' };
@@ -430,7 +467,7 @@ function papel(msg) {
   return wrap;
 }
 
-const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, cripto, papel };
+const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -444,7 +481,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion', 'salud'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },

@@ -299,6 +299,11 @@ export class ConfigService {
   readonly n8nTemplatesHost: string;
   readonly n8nFlows: boolean;
   readonly n8nModel: string;
+  /** Salud de Javier (datos de su iPhone): clave del atajo, dias que se guardan y metas de los anillos. */
+  readonly health: boolean;
+  readonly healthKey: string;
+  readonly healthDays: number;
+  readonly healthGoals: { pasos: number; ejercicio_min: number; energia_kcal: number; sueno_h: number };
   /** npm con el que el servidor ejecuta las comprobaciones (en Docker, la ruta exacta que permite sudo). */
   readonly npmBin: string;
   /** Revisor independiente al cerrar un encargo (otro Claude Code, solo lectura). Informa, no bloquea. Modelo vacio = el del encargo. */
@@ -604,6 +609,9 @@ export class ConfigService {
       this.n8nApiUrl = ok; this.n8nApiKey = str('N8N_API_KEY');
       const t = str('N8N_PLANTILLAS_HOST') || 'https://api.n8n.io'; this.n8nTemplatesHost = /^https:\/\//.test(t) ? t.replace(/\/+$/, '') : 'https://api.n8n.io';
       this.n8nFlows = process.env.N8N_FLUJOS !== '0'; this.n8nModel = str('N8N_MODELO') || 'opus'; }
+    { const n = (name: string, def: number, min: number, max: number) => { const v = Number(str(name)); return Number.isFinite(v) && v >= min && v <= max && str(name) ? v : def; };
+      this.health = str('SALUD') !== '0' && str('MODO').toLowerCase() !== 'negocio'; this.healthKey = str('SALUD_CLAVE'); this.healthDays = n('SALUD_DIAS', 90, 7, 730);
+      this.healthGoals = { pasos: n('SALUD_META_PASOS', 8000, 500, 100000), ejercicio_min: n('SALUD_META_EJERCICIO', 30, 5, 600), energia_kcal: n('SALUD_META_ENERGIA', 500, 50, 5000), sueno_h: n('SALUD_META_SUENO', 7, 3, 12) }; }
     this.npmBin = str('NPM_BIN', this.tallerUser ? '/usr/local/bin/npm' : 'npm');
     this.tallerReview = process.env.TALLER_REVIEW !== '0';
     this.tallerReviewSeconds = int('TALLER_REVIEW_SECONDS', 240, 30);

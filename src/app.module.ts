@@ -4,10 +4,12 @@ import { ConnectionsPublicController } from './connections/connections.controlle
 import { Module } from '@nestjs/common';
 import { CriptoService } from './cripto/cripto.service';
 import { N8nFlowsService } from './n8n/n8n-flows.service';
+import { HealthService } from './health/health.service';
+import { HealthController } from './health/health.controller';
 import { ServeStaticModule } from '@nestjs/serve-static';
 import { join } from 'node:path';
 import { ConfigService } from './config/config.service';
-import { HealthController } from './health/health.controller';
+import { SaludController } from './health/salud.controller';
 import { SessionGateway } from './session/session.gateway';
 import { DeepSeekService } from './llm/deepseek.service';
 import { DeepgramService } from './stt/deepgram.service';
@@ -103,7 +105,7 @@ import { VisitsService } from './visits/visits.service';
       exclude: ['/health', '/owner/{*path}', '/webhooks/{*path}', '/knowledge/{*path}', '/n8n/{*path}', '/p/{*path}', '/imagenes/{*path}', '/formulario', '/api/{*path}', '/mapas/{*path}', '/demo/{*path}', '/negocio/{*path}'],
     }),
   ],
-  controllers: [AttachmentsController, IdeasController, RoutinesController, OwnerTalksController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
-  providers: [CriptoService, N8nFlowsService, AttachmentsService, IdeasService, RoutinesService, OwnerTalksService, TelegramChatService, AdkTasksService, OwnerMemoryService, WebService, VisionService, KnowledgeDocsService, DocWriterService, ScoringService, ScoreMarksService, GoogleService, MailWatchService, NoticesService, ConfigService, DbService, AlertsService, OpsService, UsageService, ImagesService, PortfolioService, WorkshopService, WorkshopBackupService, SpotifyService, TeslaService, NewsService, ColombiaNewsService, PolymarketService, PanelsService, MapsService, BriefService, DemoDocsService, DemoSendService, AvatarRequestsService, AvatarGeneratorService, AvatarCareService, ConnectionsService, BusinessService, BusinessDeskService, MusicService, ElevenLabsService, DeepgramService, DeepSeekService, ToolsService, OwnerService, PlaneMcpService, WhatsAppService, KnowledgeService, LeadsService, VisitsService, CardsService, MemoryService, SessionGateway, WaChatService, SettingsService, DecisionsService, CapableModelService, PolicyService, ActionsService, ApprovalsService, CatalogService, TelegramService, OptOutService, InjectionGuard],
+  controllers: [SaludController, AttachmentsController, IdeasController, RoutinesController, OwnerTalksController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
+  providers: [CriptoService, N8nFlowsService, HealthService, AttachmentsService, IdeasService, RoutinesService, OwnerTalksService, TelegramChatService, AdkTasksService, OwnerMemoryService, WebService, VisionService, KnowledgeDocsService, DocWriterService, ScoringService, ScoreMarksService, GoogleService, MailWatchService, NoticesService, ConfigService, DbService, AlertsService, OpsService, UsageService, ImagesService, PortfolioService, WorkshopService, WorkshopBackupService, SpotifyService, TeslaService, NewsService, ColombiaNewsService, PolymarketService, PanelsService, MapsService, BriefService, DemoDocsService, DemoSendService, AvatarRequestsService, AvatarGeneratorService, AvatarCareService, ConnectionsService, BusinessService, BusinessDeskService, MusicService, ElevenLabsService, DeepgramService, DeepSeekService, ToolsService, OwnerService, PlaneMcpService, WhatsAppService, KnowledgeService, LeadsService, VisitsService, CardsService, MemoryService, SessionGateway, WaChatService, SettingsService, DecisionsService, CapableModelService, PolicyService, ActionsService, ApprovalsService, CatalogService, TelegramService, OptOutService, InjectionGuard],
 })
 export class AppModule {}

@@ -158,6 +158,14 @@ function agenda(d: Data): Tile[] {
   return n > 3 ? [head, ...listTiles(String(d.title ?? 'Agenda'), rows.slice(3)).slice(0, 2)] : [head];
 }
 
+/** Salud: los pasos con su anillo (o la primera cifra que haya) y, debajo, sueño y ritmo en reposo. */
+function salud(d: Data): Tile[] {
+  const rings: Data[] = Array.isArray(d.rings) ? d.rings : [], stats: Data[] = Array.isArray(d.stats) ? d.stats : [], steps = rings.find((r) => r.key === 'pasos');
+  const lines = stats.slice(0, 3).map((s) => clip(`${s.label}: ${s.value}`, 30));
+  if (steps) return [tile({ title: d.stale ? 'Salud (ayer)' : 'Salud', big: String(Math.round(Number(steps.value) || 0)), unit: 'pasos', ring: Number(steps.pct) || 0, tone: Number(steps.pct) >= 100 ? 'ok' : 'info', lines })];
+  return stats.length ? [tile({ title: 'Salud', big: clip(String(stats[0].value ?? ''), 9), tone: 'info', lines: stats.slice(1, 4).map((s) => clip(`${s.label}: ${s.value}`, 30)) })] : [];
+}
+
 /** Lo que devolvió una conexión: los primeros elementos de la lista, o el elemento abierto con sus datos. */
 function conexion(d: Data): Tile[] {
   const app = String(d.app ?? 'Conexión');
@@ -189,7 +197,7 @@ export function tilesFor(msg: unknown): Tile[] {
     if (m.type === 'weather') return weather(m);
     if (m.type === 'news') return news(m);
     if (m.type === 'markets') return markets(m);
-    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'conexion' ? conexion(m) : m.kind === 'cripto' ? cripto(m) : [];
+    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'conexion' ? conexion(m) : m.kind === 'salud' ? salud(m) : m.kind === 'cripto' ? cripto(m) : [];
   } catch { /* un dato con otra forma: sin tarjeta, el avatar igual lo dice */ }
   return [];
 }

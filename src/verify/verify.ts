@@ -4423,7 +4423,57 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const { tilesFor } = await import('../gadget/tiles');
     must(tilesFor({ type: 'panel', ...made.card } as any).length >= 1, 'la placa recibe su tarjeta de lista');
     const pjs = readFileSync('public/js/panels.js', 'utf8');
-    must(/function conexion\(msg\)/.test(pjs) && /conexion, cripto/.test(pjs) && !/innerHTML/.test(pjs.slice(pjs.indexOf('function conexion'), pjs.indexOf('// ---- Modo cripto'))), 'la página la dibuja sin innerHTML');
+    must(/function conexion\(msg\)/.test(pjs) && /conexion, (salud, )?cripto/.test(pjs) && !/innerHTML/.test(pjs.slice(pjs.indexOf('function conexion'), pjs.indexOf('function salud(msg)'))), 'la página la dibuja sin innerHTML');
+  });
+
+  await check('Salud: los datos del iPhone entran solo con su clave, se guardan por día, solo el dueño los consulta y el avatar informa sin diagnosticar', async () => {
+    const { parsePayload, num, describe, buildPanel, METRIC_KEYS } = await import('../health/health');
+    const { HealthService } = await import('../health/health.service');
+    const { SaludController } = await import('../health/salud.controller');
+    const goals = { pasos: 8000, ejercicio_min: 30, energia_kcal: 500, sueno_h: 7 }, today = '2026-12-21';
+    must(num('6,8 h') === 6.8 && num('12.345 pasos') === 12345 && num(58) === 58 && num('nada') === undefined, 'números como los manda Atajos');
+    const p = parsePayload({ pasos: '9.120', 'Sueño': '6,5', ritmo_reposo: 58, peso: 81.44, sistolica: 122, diastolica: 79, oxigeno: 97, energia_kcal: '', raro: 5, ritmo_medio: 900,
+      entrenamientos: [{ tipo: 'Caminata <b>', min: 42.4, kcal: 210 }], medicamentos: [{ nombre: 'Losartán', dosis: '50 mg', tomado: true }, 'Vitamina D'], ciclo: { flujo: 'ligero' } }, today)!;
+    must(p.day === today && p.metrics.pasos === 9120 && p.metrics.sueno_h === 6.5 && p.metrics.peso_kg === 81.4 && p.metrics.presion_sis === 122 && p.metrics.presion_dia === 79 && p.metrics.oxigeno_pct === 97 && !('energia_kcal' in p.metrics) && !('ritmo_medio' in p.metrics), `medidas con alias, coma decimal y rangos: ${JSON.stringify(p.metrics)}`);
+    must(p.rejected.join() === 'raro,ritmo_medio' && p.notes.length === 4 && p.notes[0].text === 'Caminata b · 42 min · 210 kcal' && p.notes[1].text === 'Losartán · 50 mg · tomado' && p.notes[3].text === 'flujo ligero' && p.kinds.join() === 'entrenamiento,medicamento,ciclo', `lo raro se anota y las notas llegan limpias: ${JSON.stringify(p.notes)} ${p.rejected}`);
+    must(parsePayload({ dia: '2026-12-25', pasos: 1 }, today) === undefined && parsePayload({ dia: '2026-12-01', pasos: 1 }, today) === undefined && parsePayload({ dia: '2026-12-20', pasos: 1 }, today)?.day === '2026-12-20' && parsePayload({ hola: 1 }, today) === undefined && parsePayload('x', today) === undefined, 'ni el futuro ni más de una semana atrás; sin medidas no entra');
+    const old = { ...process.env }; const mk = (env: Record<string, string>) => { Object.assign(process.env, { OWNER_SECRET: 'x'.repeat(20), ...env }); try { return new ConfigService(); } finally { for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env, old); } };
+    must(/SALUD_CLAVE/.test(new HealthService(mk({ SALUD_CLAVE: 'corta' }), P.db).problem) && /apagada/.test(new HealthService(mk({ SALUD: '0', SALUD_CLAVE: 'k'.repeat(30) }), P.db).problem) && !!new HealthService(mk({ MODO: 'negocio', SALUD_CLAVE: 'k'.repeat(30), NEGOCIO_ARCHIVO: 'clientes/ejemplo/negocio.json' }), P.db).problem, 'sin clave larga, apagada o en modo negocio no existe');
+    const { ToolsService: TS } = await import('../tools/tools.service');
+    const T = new (TS as any)(P.cfg, { definitions: async () => [] }, P.leads, { enabled: false, defaultModel: { label: '' } }, { enabled: false }, usage, { enabled: false, canGenerate: false }, { visible: () => [], list: () => [] }, {}, P.actions, P.approvals);
+    const brief: any = {}, H = new HealthService(mk({ SALUD_CLAVE: 'clave-del-atajo-de-prueba-0001' }), P.db, usage as any, T, brief); H.today = () => today; H.onModuleInit();
+    const ctl = new SaludController(H, { verify: (ck?: string) => (ck === 'buena' ? {} : null) } as any);
+    const rq = (auth?: string, ip = '10.0.0.1', cookie?: string) => ({ headers: { authorization: auth, cookie, 'x-forwarded-for': ip }, socket: {} }) as any;
+    const code = async (fn: () => Promise<unknown>) => { try { await fn(); return 200; } catch (e: any) { return e.getStatus?.() ?? 500; } };
+    must((await code(() => ctl.ingest(rq(), { pasos: 1 }))) === 401 && (await code(() => ctl.ingest(rq('Bearer otra-clave-cualquiera-000000'), { pasos: 1 }))) === 401 && (await code(() => ctl.ingest(rq(undefined, '10.0.0.1', 'buena'), { pasos: 1 }))) === 401, 'sin la clave del atajo no entra nada (la cookie del panel tampoco sirve para enviar)');
+    for (let i = 0; i < 3; i++) await code(() => ctl.ingest(rq('Bearer mala', '10.0.0.9'), {})); await code(() => ctl.ingest(rq('Bearer mala', '10.0.0.9'), {})); await code(() => ctl.ingest(rq('Bearer mala', '10.0.0.9'), {}));
+    must((await code(() => ctl.ingest(rq('Bearer clave-del-atajo-de-prueba-0001', '10.0.0.9'), { pasos: 1 }))) === 429, 'cinco claves malas desde una dirección: bloqueada un rato, aunque luego llegue la buena');
+    const good = rq('Bearer clave-del-atajo-de-prueba-0001');
+    const r1: any = await ctl.ingest(good, { dia: '2026-12-20', pasos: 6100, sueno_h: 7.4, ritmo_reposo: 60, peso_kg: 81.9 });
+    const r2: any = await ctl.ingest(good, { pasos: 4000, sueno_h: '6,5', ritmo_reposo: 58, ejercicio_min: 12, medicamentos: [{ nombre: 'Losartán', tomado: true }] });
+    const r3: any = await ctl.ingest(good, { pasos: 9120, medicamentos: [{ nombre: 'Losartán', tomado: true }, { nombre: 'Vitamina D', tomado: false }] });
+    must(r1.ok && r1.dia === '2026-12-20' && r3.guardado.join() === 'pasos,medicamento' && !/9120|6100|Losart/.test(JSON.stringify([r1, r2, r3])), 'la respuesta al atajo dice qué guardó y nunca devuelve valores');
+    must((await code(() => ctl.ingest(good, { raro: 1 }))) === 400, 'sin medidas reconocidas: 400');
+    const days = await H.days(14), d21 = days.find((d) => d.day === today)!;
+    must(days.length === 2 && d21.metrics.pasos === 9120 && d21.metrics.sueno_h === 6.5 && d21.metrics.ejercicio_min === 12 && d21.notes.length === 2 && d21.notes[1].text === 'Vitamina D · sin tomar', `lo último que llega gana y las notas del día se reemplazan: ${JSON.stringify(d21)}`);
+    must((await code(() => ctl.status(rq()))) === 401 && ((await ctl.status(rq(undefined, '', 'buena'))) as any).total === 2, 'el panel exige dispositivo registrado');
+    // La herramienta: solo del dueño; el texto trae las cifras y la orden de no diagnosticar; el panel, los anillos.
+    must(/no existe/.test(((await T.run('salud', '{}', false, { origin: '' })) as any).text), 'un visitante no tiene la herramienta');
+    const out: any = await T.run('salud', JSON.stringify({ que: 'hoy' }), true, { origin: '' });
+    must(/Pasos: 9[.,]?120/.test(out.text) && /no diagnostiques/.test(out.text) && out.panel?.kind === 'salud' && out.panel.rings[0].pct === 100 && out.panel.rings[1].pct === 40 && !out.untrusted, `hoy: ${out.text.slice(0, 160)} ${JSON.stringify(out.panel?.rings)}`);
+    const meds: any = await T.run('salud', JSON.stringify({ que: 'medicamentos' }), true, { origin: '' }), sleep: any = await T.run('salud', JSON.stringify({ que: 'sueno' }), true, { origin: '' });
+    must(/Losartán · tomado/.test(meds.text) && !/Pasos/.test(meds.text) && /Sueño: 6 h 30 min/.test(sleep.text) && sleep.panel.bars.label === 'Sueño', 'enfoques: medicamentos y sueño');
+    H.today = () => '2026-12-23'; const stale: any = await T.run('salud', '{}', true, { origin: '' }); H.today = () => today;
+    must(/último día con datos/.test(stale.text) && stale.panel.stale === true, 'si de hoy no ha llegado nada, lo dice');
+    must(/dormiste 6 h 30 min/.test((await brief.healthBrief())?.line ?? '') && describe([], today, 'hoy', goals).includes('ningún dato') && buildPanel([], today, 'hoy', goals) === undefined, 'la línea del resumen de la mañana, y sin datos no se inventa nada');
+    const { tilesFor } = await import('../gadget/tiles');
+    const tl = tilesFor({ type: 'panel', ...out.panel } as any);
+    must(tl.length === 1 && tl[0].unit === 'pasos' && tl[0].ring === 100, 'la placa: pasos con su anillo');
+    const { BACKUP_TABLES } = await import('../ops/ops.service');
+    must(!(BACKUP_TABLES as readonly string[]).some((t) => t.startsWith('health_')) && METRIC_KEYS.length >= 12, 'la salud no va en el respaldo diario');
+    const pjs = readFileSync('public/js/panels.js', 'utf8'), seg = pjs.slice(pjs.indexOf('function salud(msg)'), pjs.indexOf('// ---- Modo cripto'));
+    must(seg.length > 500 && !/innerHTML/.test(seg) && /conexion, salud, cripto/.test(pjs), 'la página dibuja el panel sin innerHTML');
+    await H.erase(); must((await H.days(30)).length === 0, 'borrar todo'); H.onModuleDestroy();
   });
 
   await check('Flujos de n8n desde el avatar: plantillas como dato, el taller lo construye, el servidor revisa su forma y solo CREA un borrador con el «sí» de Javier (sin credenciales, sin publicar)', async () => {
@@ -6437,7 +6487,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), pubf = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/GOOGLE_READS: Record<string, string> = \{[^}]*buscar_web: 'web', leer_pagina: 'web'/.test(gws) && /privateRead: !!s\.cxSeen && \[\.\.\.s\.cxSeen\.keys\(\)\]\.some\(\(k\) => k !== 'web'\)/.test(gws) && /else if \(note\.panel\) this\.send\(client, \{ type: 'panel'/.test(gws) && !/GATED = new Set\(\[[^\]]*buscar_web/.test(gws), 'la sesión: fuente «web», direcciones dictadas cerradas tras leer algo privado y panel del aviso tardío');
     const tl = tilesFor({ type: 'panel', kind: 'web', title: 'En la web', items: [{ n: 1, title: 'Uno' }, { n: 2, title: 'Dos' }] }) as any[], to = tilesFor({ type: 'panel', kind: 'web', open: { title: 'Una página', site: 'medio.com' } }) as any[];
-    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, conexion)?(, cripto)?(, papel)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
+    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, conexion)?(, salud)?(, cripto)?(, papel)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
     const neg = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8');
     must(/imageOpenAiKey: '', web: false, braveKey: ''/.test(neg), 'en modo negocio no existe');
     return 'Tavily primero, luego Brave y por último OpenAI (cada uno solo si tiene clave); resultados solo https de sitios públicos; la descarga comprueba la dirección real y rechaza todo lo interno; PDF y videos no se bajan; tope diario; solo el dueño; todo llega como dato de la fuente «web», revisado contra órdenes escondidas; una dirección dictada no se abre después de leer algo privado; lectura por partes; búsqueda lenta en segundo plano';
