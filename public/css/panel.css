@@ -279,3 +279,18 @@ pre.prompt { max-width: 60ch; max-height: 320px; overflow: auto; white-space: pr
 .pg-off { display: none !important; }
 .pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding-top: var(--space-3); margin-top: var(--space-2); border-top: 1px solid var(--separator); }
 .pager-info { min-width: 7.5rem; text-align: center; color: var(--label-2); font-size: .875rem; font-variant-numeric: tabular-nums; }
+
+/* Ventana «Conectar un servidor MCP» (y cualquier otra hoja modal del panel) */
+dialog.sheet { width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 0; border: 0; border-radius: var(--radius-lg); background: var(--bg-cell); color: var(--label); box-shadow: var(--shadow); overflow-y: auto; }
+dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.4); }
+dialog.sheet form { display: grid; gap: var(--space-4); padding: var(--space-6); }
+.sheet-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; }
+.sheet-head h2 { font-size: 1.25rem; line-height: 1.25; } .sheet-head p { margin-top: 2px; font-size: .875rem; }
+.sheet-icon { width: 46px; height: 46px; border-radius: 12px; background: var(--fill-2); color: var(--label); display: grid; place-items: center; }
+.sheet-close { width: 36px; height: 36px; min-height: 0; padding: 0; border-radius: 50%; background: var(--fill-2); color: var(--label-2); font: 400 1.4rem/1 var(--font); }
+.sheet-close:hover { background: var(--fill); opacity: 1; }
+.field { display: grid; gap: 6px; min-width: 0; } .field > span { font-weight: 600; font-size: .9375rem; }
+.field input, .field select { width: 100%; min-height: 44px; }
+details.field > summary { cursor: pointer; color: var(--accent-text); font-size: .9375rem; } details.field[open] { gap: var(--space-3); } details.field > label { margin-top: var(--space-3); }
+.sheet-actions { justify-content: flex-end; } .sheet-actions button { min-height: 40px; padding: 0 20px; }
+#conn-auth-help { margin-top: -8px; font-size: .8125rem; }

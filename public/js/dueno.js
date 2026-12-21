@@ -530,7 +530,7 @@ async function loadConnections() {
   const d = await json('connections'), items = d.items || [];
   const post = async (path, body, method = 'POST') => { const r = await api(`connections${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); return { ok: r.ok, data: await r.json().catch(() => ({})) }; };
   $('conn-count').textContent = `(${items.length})`;
-  $('conn-form').hidden = !!d.problem;
+  $('conn-open').hidden = !!d.problem;
   $('conn-note').textContent = d.problem ? `Las conexiones están apagadas: ${d.problem}.`
     : (d.oauthRedirect ? `Para conectar con tu cuenta, si la aplicación te pide una dirección de retorno, es: ${d.oauthRedirect}. ` : 'Para conectar con tu cuenta hace falta PUBLIC_URL en el servidor. ') + 'Solo existen en modo dueño y solo LEEN. Cada herramienta de un conector empieza bloqueada: mira qué hace y confírmala como lectura para poder usarla. Lo que escribe, publica o borra no se ejecuta nunca, lo pida quien lo pida. ' + (d.voice ? 'En modo dueño el avatar usa por voz las que confirmaste como lectura ("busca en mis notas…"); lo que lee se revisa antes de entregárselo al modelo, y si una consulta tarda te avisa cuando llega.' : 'El avatar NO las usa por voz (CONEXION_VOZ=0): solo se prueban aquí.');
   $('conn-list').replaceChildren(...items.map((c) => {
@@ -585,26 +585,37 @@ function askToGo(name, r) {
   $('conn-go').hidden = false; $('conn-go').scrollIntoView({ block: 'nearest' });
 }
 $('conn-go-cancel')?.addEventListener('click', () => { $('conn-go').hidden = true; loadConnections(); });
-const connFields = () => { const k = $('conn-auth').value; $('conn-header').hidden = k !== 'cabecera'; $('conn-secret').hidden = k === 'ninguna' || k === 'oauth'; for (const id of ['conn-client-id', 'conn-client-secret', 'conn-scope']) $(id).hidden = k !== 'oauth'; };
+// Ventana «Conectar un servidor MCP»: tres formas de entrar (con tu cuenta, token de acceso, clave API) o ninguna.
+const CONN_HELP = { oauth: 'Te lleva a la aplicación para que des el permiso con tu cuenta. Antes verás qué permisos pide.', bearer: 'Un token que te da la aplicación. Se envía como «Authorization: Bearer …» y queda guardado cifrado.', cabecera: 'Una clave que se envía en una cabecera propia (lo usual es X-API-Key). Queda guardada cifrada.', ninguna: 'Para servidores que no piden clave.' };
+const connMsg = (t) => { $('conn-msg').textContent = t; $('conn-dmsg').textContent = t; };
+const connFields = () => {
+  const k = $('conn-auth').value, wrap = (id) => $(id).closest('label');
+  wrap('conn-header').hidden = k !== 'cabecera'; wrap('conn-secret').hidden = k === 'ninguna' || k === 'oauth'; $('conn-advanced').hidden = k !== 'oauth';
+  $('conn-secret').required = k === 'bearer' || k === 'cabecera';
+  $('conn-secret-label').textContent = k === 'cabecera' ? 'Clave API' : 'Token de acceso'; $('conn-auth-help').textContent = CONN_HELP[k] || '';
+};
+$('conn-open')?.addEventListener('click', () => { connMsg(''); connFields(); $('conn-dialog').showModal(); $('conn-name').focus(); });
+for (const id of ['conn-close', 'conn-cancel']) $(id)?.addEventListener('click', () => { $('conn-secret').value = $('conn-client-secret').value = ''; $('conn-dialog').close(); });
+$('conn-dialog')?.addEventListener('click', (e) => { if (e.target === $('conn-dialog')) $('conn-dialog').close(); }); // un toque fuera la cierra
 $('conn-auth')?.addEventListener('change', connFields); if ($('conn-auth')) connFields();
 // Al volver de la aplicación: el resultado llega en la dirección (sin datos sensibles) y se quita de ahí.
 { const q = new URLSearchParams(location.search), r = q.get('conexion'); if (r && $('conn-msg')) { $('conn-msg').textContent = r === 'ok' ? 'Cuenta conectada. Sus herramientas entraron bloqueadas: confirma cuáles son de lectura.' : `No se conectó: ${q.get('motivo') || 'no se pudo completar'}.`; history.replaceState(null, '', location.pathname + location.hash); } }
 $('conn-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault(); $('conn-msg').textContent = 'Conectando…';
+  e.preventDefault(); connMsg('Conectando…');
   if ($('conn-auth').value === 'oauth') {
     const name = $('conn-name').value;
     const r = await api('connections/oauth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, url: $('conn-url').value, clientId: $('conn-client-id').value, clientSecret: $('conn-client-secret').value, scope: $('conn-scope').value }) });
     const j = await r.json().catch(() => ({}));
     $('conn-client-secret').value = ''; // el secreto no se queda en la página
-    if (!r.ok) { $('conn-msg').textContent = j.message || 'No se pudo empezar.'; loadConnections(); return; }
-    $('conn-msg').textContent = ''; $('conn-name').value = $('conn-url').value = $('conn-client-id').value = $('conn-scope').value = '';
+    if (!r.ok) { connMsg(j.message || 'No se pudo empezar.'); loadConnections(); return; }
+    connMsg(''); $('conn-dialog').close(); $('conn-name').value = $('conn-url').value = $('conn-client-id').value = $('conn-scope').value = '';
     await loadConnections(); askToGo(name, j); return;
   }
-  const r = await api('connections', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('conn-name').value, url: $('conn-url').value, authKind: $('conn-auth').value, authHeader: $('conn-header').value, secret: $('conn-secret').value }) });
+  const r = await api('connections', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('conn-name').value, url: $('conn-url').value, authKind: $('conn-auth').value, authHeader: $('conn-header').value.trim() || 'X-API-Key', secret: $('conn-secret').value }) });
   const j = await r.json().catch(() => ({}));
   $('conn-secret').value = ''; // la clave no se queda en la página
-  if (!r.ok) { $('conn-msg').textContent = j.message || 'No se pudo conectar.'; return; }
-  $('conn-msg').textContent = j.found?.error ? `Guardada, pero ${j.found.error}` : ''; $('conn-name').value = $('conn-url').value = '';
+  if (!r.ok) { connMsg(j.message || 'No se pudo conectar.'); return; }
+  connMsg(j.found?.error ? `Guardada, pero ${j.found.error}` : ''); $('conn-dialog').close(); $('conn-name').value = $('conn-url').value = '';
   loadConnections();
 });
 
