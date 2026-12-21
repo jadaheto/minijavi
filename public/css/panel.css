@@ -274,3 +274,8 @@ pre.prompt { max-width: 60ch; max-height: 320px; overflow: auto; white-space: pr
 #cr-w-box { align-items: center; gap: 16px; } #cr-w-qr { border-radius: 8px; background: #fff; padding: 4px; }
 #cr-w-bal { font-size: 2.1rem; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; color: var(--label); margin: 0 0 6px; font-variant-numeric: tabular-nums; }
 .todo .empty, .todo li.empty { border-top: 0; }
+
+/* Paginación de las listas largas (js/paginar.js) */
+.pg-off { display: none !important; }
+.pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding-top: var(--space-3); margin-top: var(--space-2); border-top: 1px solid var(--separator); }
+.pager-info { min-width: 7.5rem; text-align: center; color: var(--label-2); font-size: .875rem; font-variant-numeric: tabular-nums; }
