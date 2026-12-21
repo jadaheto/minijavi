@@ -269,7 +269,7 @@ Detalles:
 
 Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consultan igual que por voz. Solo leen.
 
-Para agregar uno, en **Conexiones** hay un directorio de aplicaciones (Notion, Linear, Slack, n8n): «Conectar» abre la ventana ya llena con su dirección y te dice qué pasos te tocan. Gmail, Calendar, Drive, Docs, Sheets y Plane aparecen ahí con su estado, pero los atiende la integración propia del avatar. Cualquier otro servidor MCP se agrega con «Conectar otro servidor MCP». En todos los casos las herramientas entran bloqueadas hasta que las confirmes como lectura. Si la aplicación es del directorio, las de consulta salen como «lectura recomendada» y el botón «Confirmar las recomendadas» las aprueba juntas (te muestra la lista antes); las que escriben se quedan bloqueadas.
+Para agregar uno, en **Conexiones** hay un directorio de aplicaciones (Notion, Linear, Slack, n8n, GitHub, Supabase, Vercel, Sentry, Hugging Face, Stripe, Airtable, monday.com, Asana, HubSpot, Intercom, Miro, Canva, Cal.com, WordPress.com y Zapier): «Conectar» abre la ventana ya llena con su dirección y te dice qué pasos te tocan. Gmail, Calendar, Drive, Docs, Sheets y Plane aparecen ahí con su estado, pero los atiende la integración propia del avatar. Cualquier otro servidor MCP se agrega con «Conectar otro servidor MCP». En todos los casos las herramientas entran bloqueadas hasta que las confirmes como lectura. Si la aplicación es del directorio, las de consulta salen como «lectura recomendada» y el botón «Confirmar las recomendadas» las aprueba juntas (te muestra la lista antes); las que escriben se quedan bloqueadas.
 
 ### Analizar el riesgo de un token (modo cripto)
 

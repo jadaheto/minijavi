@@ -38,7 +38,7 @@ export function cleanApp(raw: unknown): CatalogApp | undefined {
   if (!name || !description) return undefined;
   const color = /^#[0-9a-f]{6}$/i.test(String(r.color ?? '')) ? String(r.color) : '#5b6472';
   const app: CatalogApp = { id, name, description, category: text(r.category, 30) || 'Otras', color, kind: kind as CatalogApp['kind'] };
-  if (r.note) app.note = text(r.note, 400);
+  if (r.note) app.note = text(r.note, 500);
   if (r.source) { const s = https(r.source); if (s) app.source = s; }
   if (kind === 'nativa') {
     if (r.native !== 'google' && r.native !== 'plane') return undefined;
