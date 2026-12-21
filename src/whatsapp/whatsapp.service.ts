@@ -1,4 +1,5 @@
 import { elevenOgg } from '../tts/ogg';
+import { transcribeAudio } from '../stt/prerecorded';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
 import { DeepSeekService } from '../llm/deepseek.service';
@@ -193,16 +194,9 @@ let audio: Buffer;
     const t0 = Date.now(), { buf, mime } = await this.download(mediaId);
     caption = caption.trim().slice(0, 1000);
     if (type === 'audio') {
-      const q = new URLSearchParams({ model: this.cfg.deepgramModel, language: 'es', smart_format: 'true' });
-      const res = await fetch(`https://api.deepgram.com/v1/listen?${q}`, {
-        method: 'POST', headers: { Authorization: `Token ${this.cfg.deepgramApiKey}`, 'Content-Type': mime.split(';')[0] || 'audio/ogg' },
-        body: new Uint8Array(buf), signal: AbortSignal.timeout(30_000),
-      });
-      const d: any = await res.json().catch(() => ({}));
-      if (!res.ok) throw new WaError(`Deepgram respondió ${res.status}`, 502);
-      this.usage.add('deepgram_pre_s', Number(d.metadata?.duration) || 0);
-      const text = String(d.results?.channels?.[0]?.alternatives?.[0]?.transcript ?? '').trim();
-      this.log.log(`WhatsApp: audio transcrito (${buf.length} bytes, ${Date.now() - t0} ms)`);
+      let text = '', by = '';
+      try { const r = await transcribeAudio(this.cfg, this.usage, buf, mime); text = r.text; by = r.by; } catch (e) { throw new WaError((e as Error).message, 502); }
+      this.log.log(`WhatsApp: audio transcrito por ${by} (${buf.length} bytes, ${Date.now() - t0} ms)`);
       return { text, language: 'es', empty: !text }; // WhatsApp siempre en espanol latino (pedido por Javier el 2026-11-14)
     }
     const kind = mime.split(';')[0];

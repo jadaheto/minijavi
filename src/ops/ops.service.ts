@@ -55,7 +55,7 @@ export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
     await Promise.all([
       (async () => { try { await this.db.query('SELECT 1 AS ok'); this.alerts.set('La base de datos', true, this.db.kind); } catch (e) { this.alerts.set('La base de datos', false, (e as Error).message.slice(0, 160), 2); } })(),
       // Deepgram: se abre de verdad la escucha en vivo (la consulta de proyectos responde 200 aunque no haya saldo).
-      this.stt ? (async () => { try { await this.stt!.check(); this.alerts.set('Deepgram (escucha)', true); } catch (e) { const why = (e as Error).message; if (/HTTP 40[123]/.test(why)) this.alerts.failNow('Deepgram (escucha)', `${why}: el avatar no puede oír a nadie`); else this.alerts.set('Deepgram (escucha)', false, why.slice(0, 160)); } })() :
+      this.stt ? (async () => { try { await this.stt!.check(); this.alerts.set('Deepgram (escucha)', true); } catch (e) { const why = (e as Error).message; if (/HTTP 40[123]/.test(why)) this.alerts.failNow('Deepgram (escucha)', this.stt!.backupReady ? `${why}: mientras tanto el avatar oye con OpenAI de respaldo (más lento y sin texto mientras hablas)` : `${why}: el avatar no puede oír a nadie`); else this.alerts.set('Deepgram (escucha)', false, why.slice(0, 160)); } })() :
       probe('Deepgram (escucha)', async () => { const r = await get('https://api.deepgram.com/v1/projects', { Authorization: `Token ${this.cfg.deepgramApiKey}` }); if (!r.ok) throw new Error(r.status === 401 ? 'la clave fue rechazada' : `respondió ${r.status}`); return ''; }),
       probe('DeepSeek (modelo)', async () => {
         const r = await get('https://api.deepseek.com/user/balance', { Authorization: `Bearer ${this.cfg.deepseekApiKey}` });

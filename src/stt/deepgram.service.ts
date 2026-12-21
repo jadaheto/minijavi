@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import WebSocket from 'ws';
 import { ConfigService } from '../config/config.service';
 import { UsageService } from '../usage/usage.service';
+import { openOpenAiStt } from './openai-stt';
 
 export interface SttHandlers {
   /** Texto reconocido. isFinal: el tramo ya no cambia. speechFinal: Deepgram detecto fin de frase. */
@@ -24,6 +25,22 @@ export class DeepgramService {
   private readonly log = new Logger(DeepgramService.name);
   constructor(private readonly cfg: ConfigService, private readonly usage: UsageService) {}
 
+  // ---- Respaldo con OpenAI (2026-12-21) ----
+  /** Hasta cuándo se da a Deepgram por caído (rechazó con 401/402/403): mientras tanto las escuchas nuevas van directo a OpenAI. */
+  private dgDownUntil = 0; private dgWhy = '';
+  /** La sesión lo pone para avisar a Javier UNA vez cuando entra el respaldo. */
+  onFallback?: (why: string) => void;
+  /** Hay respaldo configurado (clave de OpenAI y no se pidió solo Deepgram). */
+  get backupReady() { return !!this.cfg.sttOpenAiKey && this.cfg.sttProvider !== 'deepgram'; }
+  /** Quién está oyendo ahora. */
+  get provider(): 'deepgram' | 'openai' { return this.backupReady && (this.cfg.sttProvider === 'openai' || Date.now() < this.dgDownUntil) ? 'openai' : 'deepgram'; }
+  private markDown(status: number) { const first = Date.now() >= this.dgDownUntil; this.dgDownUntil = Date.now() + 15 * 60_000; this.dgWhy = DeepgramService.why(status); if (first && this.backupReady) { this.log.warn(`Deepgram ${this.dgWhy}: la escucha pasa a OpenAI (${this.cfg.sttOpenAiModel}) de respaldo`); try { this.onFallback?.(this.dgWhy); } catch { /* el aviso no debe tumbar la escucha */ } } }
+  private openBackup(h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
+    this.usage.add('openai_stt_sesiones');
+    return openOpenAiStt(h, { key: this.cfg.sttOpenAiKey, model: this.cfg.sttOpenAiModel, silenceMs: this.cfg.sttOpenAiSilenceMs, language: language || (this.cfg.deepgramLanguage === 'multi' ? '' : this.cfg.deepgramLanguage), keywords: keyterms,
+      onSeconds: (s) => this.usage.add('openai_stt_s', s), log: (m) => this.log.warn(m) });
+  }
+
   /** Por qué Deepgram rechazó abrir la escucha, dicho para una persona. */
   static why(status: number) { return status === 402 ? 'la cuenta no tiene saldo (HTTP 402)' : status === 401 || status === 403 ? `la clave fue rechazada (HTTP ${status})` : `rechazó la conexión (HTTP ${status})`; }
 
@@ -37,8 +54,8 @@ export class DeepgramService {
       const ws = new WebSocket(`wss://api.deepgram.com/v1/listen?${q}`, { headers: { Authorization: `Token ${this.cfg.deepgramApiKey}` } });
       let done = false; const end = (err?: Error) => { if (done) return; done = true; clearTimeout(t); try { ws.terminate(); } catch { /* ya cerrado */ } if (err) reject(err); else resolve(); };
       const t = setTimeout(() => end(new Error('no respondió a tiempo')), ms);
-      ws.on('open', () => { try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch { /* da igual */ } end(); });
-      ws.on('unexpected-response', (req, res) => { try { res.resume(); req.destroy(); } catch { /* ya cerrado */ } end(new Error(DeepgramService.why(Number(res.statusCode) || 0))); });
+      ws.on('open', () => { try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch { /* da igual */ } this.dgDownUntil = 0; end(); }); // volvió: las escuchas nuevas regresan a Deepgram
+      ws.on('unexpected-response', (req, res) => { const st = Number(res.statusCode) || 0; try { res.resume(); req.destroy(); } catch { /* ya cerrado */ } if ([401, 402, 403].includes(st)) this.markDown(st); end(new Error(DeepgramService.why(st))); });
       ws.on('error', (e) => end(new Error(e.message.slice(0, 120))));
     });
   }
@@ -49,6 +66,8 @@ export class DeepgramService {
    * 2026-11-20: parametro `keyterm` repetido por cada termino, tambien en streaming).
    */
   open(h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
+    if (this.provider === 'openai') return this.openBackup(h, language, keyterms);
+    let backup: SttStream | undefined; // si Deepgram rechaza al abrir, esta misma escucha sigue con OpenAI sin que la conversación lo note
     const q = new URLSearchParams({
       model: this.cfg.deepgramModel, language: language || this.cfg.deepgramLanguage,
       encoding: 'linear16', sample_rate: '16000', channels: '1',
@@ -72,17 +91,25 @@ export class DeepgramService {
     ws.on('unexpected-response', (req, res) => {
       this.log.error(`Deepgram rechazo la conexion: HTTP ${res.statusCode}`);
       clearInterval(keep); try { res.resume(); req.destroy(); } catch { /* ya cerrado */ }
-      if (!closed) { closed = true; h.onClose(`HTTP ${res.statusCode}`, Number(res.statusCode) || 0); }
+      const st = Number(res.statusCode) || 0;
+      if (!closed && this.backupReady && [401, 402, 403].includes(st)) {
+        this.markDown(st);
+        backup = this.openBackup(h, language, keyterms);
+        for (const b of pending.splice(0)) backup.send(b); // lo que la persona ya dijo mientras Deepgram respondía
+        return;
+      }
+      if (!closed) { closed = true; h.onClose(`HTTP ${res.statusCode}`, st); }
     });
     ws.on('error', (e) => this.log.error(`Deepgram: ${e.message}`));
-    ws.on('close', (code) => { clearInterval(keep); if (!closed) { closed = true; h.onClose(`codigo ${code}`); } });
+    ws.on('close', (code) => { clearInterval(keep); if (!closed && !backup) { closed = true; h.onClose(`codigo ${code}`); } });
     return {
       send: (audio) => {
+        if (backup) return backup.send(audio);
         if (ws.readyState === WebSocket.OPEN) { ws.send(audio); this.usage.add('deepgram_s', audio.length / 32000); } // PCM 16 bits a 16 kHz
         else if (ws.readyState === WebSocket.CONNECTING && pending.length < 100) pending.push(audio);
       },
       close: () => {
-        closed = true; clearInterval(keep);
+        closed = true; clearInterval(keep); backup?.close();
         try { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'CloseStream' })); ws.close(); } catch { /* ya cerrado */ }
       },
     };

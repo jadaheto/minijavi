@@ -1372,6 +1372,74 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     }
   });
 
+  await check('Escucha de respaldo con OpenAI: entra sola cuando Deepgram rechaza, con la misma interfaz, y cubre las notas de voz', async () => {
+    const O = await import('../stt/openai-stt');
+    const { transcribeAudio } = await import('../stt/prerecorded');
+    const { DeepgramService } = await import('../stt/deepgram.service');
+    const { EventEmitter } = await import('node:events');
+    // 1) De 16 a 24 kHz: 3 muestras por cada 2, continuo entre tramos.
+    const pcm = (v: number[]) => { const b = Buffer.alloc(v.length * 2); v.forEach((x, i) => b.writeInt16LE(x, i * 2)); return b; };
+    const rd = (b: Buffer) => Array.from({ length: b.length / 2 }, (_, i) => b.readInt16LE(i * 2));
+    const up = new O.Upsampler(), o1 = rd(up.push(pcm([0, 300, 600, 900])));
+    must(o1.length === 6 && o1[0] === 0 && o1[1] === 200 && o1[2] === 400 && o1[3] === 600 && o1[4] === 800, `rampa conservada: ${o1}`);
+    must(rd(new O.Upsampler().push(Buffer.alloc(640))).length === 480, '20 ms a 16 kHz → 20 ms a 24 kHz');
+    // 2) Configuración de la sesión.
+    const su: any = O.sessionUpdate({ model: 'gpt-transcribe', silenceMs: 400, language: 'es', keywords: ['Javi', 'ma<lo>\nx', ''] }).session.audio.input;
+    must(su.format.rate === 24000 && su.transcription.model === 'gpt-transcribe' && su.transcription.languages[0] === 'es' && su.transcription.keywords.length === 2 && !/[<>\n]/.test(su.transcription.keywords.join('')) && su.turn_detection.type === 'server_vad' && su.turn_detection.silence_duration_ms === 400, 'sesión: 24 kHz, español, palabras clave limpias y fin de frase del servidor');
+    must(!('languages' in (O.sessionUpdate({ model: 'm', silenceMs: 400, language: '' }).session.audio.input.transcription as any)), 'sin idioma fijo no se envía la lista');
+    // 3) La escucha con un OpenAI SIMULADO: misma interfaz que Deepgram.
+    const socks: any[] = [];
+    class FakeWS extends EventEmitter { static OPEN = 1; readyState = 0; sent: any[] = []; url: string; headers: any;
+      constructor(url: string, opt: any) { super(); this.url = url; this.headers = opt.headers; socks.push(this); setTimeout(() => { this.readyState = 1; this.emit('open'); }, 5); }
+      send(x: string) { this.sent.push(JSON.parse(x)); } ping() {} close() { this.readyState = 3; } terminate() { this.readyState = 3; }
+      say(m: any) { this.emit('message', Buffer.from(JSON.stringify(m))); } }
+    const heard: any[] = []; let closedWith: any; let secs = 0;
+    const h = { onTranscript: (t: string, f: boolean, sf: boolean, l?: string, c?: number) => heard.push([t, f, sf, c]), onUtteranceEnd: () => heard.push('fin'), onClose: (r: string, st?: number) => { closedWith = [r, st]; } };
+    const st = O.openOpenAiStt(h, { key: 'sk-prueba', model: 'gpt-transcribe', silenceMs: 400, language: 'es', keywords: ['Javi'], onSeconds: (x) => { secs += x; }, ws: FakeWS as any });
+    st.send(Buffer.alloc(640)); // llega antes de que la sesión esté lista: se guarda
+    await new Promise((r) => setTimeout(r, 20));
+    const w = socks[0];
+    must(w.url === 'wss://api.openai.com/v1/realtime?intent=transcription' && w.headers.Authorization === 'Bearer sk-prueba' && w.sent[0].type === 'session.update' && w.sent.length === 1, 'abre la sesión de transcripción y no manda audio antes de que la acepten');
+    w.say({ type: 'session.updated' });
+    must(w.sent.length === 2 && w.sent[1].type === 'input_audio_buffer.append' && Buffer.from(w.sent[1].audio, 'base64').length === 960, 'el audio guardado sale al quedar lista, ya a 24 kHz');
+    st.send(Buffer.alloc(640)); must(w.sent.length === 3 && Math.abs(secs - 0.04) < 1e-9, 'cuenta los segundos enviados');
+    w.say({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'a', delta: '¿Qué ho' }); w.say({ type: 'conversation.item.input_audio_transcription.delta', item_id: 'a', delta: 'ra es?' });
+    w.say({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'a', transcript: ' ¿Qué hora es? ' });
+    w.say({ type: 'conversation.item.input_audio_transcription.completed', item_id: 'b', transcript: '  ' });
+    must(JSON.stringify(heard) === JSON.stringify([['¿Qué ho', false, false, undefined], ['¿Qué hora es?', false, false, undefined], ['¿Qué hora es?', true, true, undefined]]), `parciales acumulados y un definitivo con fin de frase; lo vacío no cuenta: ${JSON.stringify(heard)}`);
+    w.say({ type: 'error', error: { message: 'algo menor' } }); must(closedWith === undefined, 'un error con la sesión ya abierta no la tumba');
+    st.close(); w.emit('close', 1000); must(closedWith === undefined, 'cerrar a propósito no avisa de corte');
+    // Rechazo al configurar y rechazo HTTP: se avisa con código (no es un corte pasajero).
+    closedWith = undefined; O.openOpenAiStt(h, { key: 'k', model: 'x', silenceMs: 400, ws: FakeWS as any }); await new Promise((r) => setTimeout(r, 20));
+    socks[1].say({ type: 'error', error: { message: 'modelo no válido' } }); must(closedWith?.[1] === 400 && /modelo no válido/.test(closedWith[0]), `configuración rechazada: ${closedWith}`);
+    closedWith = undefined; O.openOpenAiStt(h, { key: 'k', model: 'x', silenceMs: 400, ws: FakeWS as any }); await new Promise((r) => setTimeout(r, 20));
+    socks[2].emit('unexpected-response', { destroy() {} }, { statusCode: 401, resume() {} }); must(closedWith?.[1] === 401, 'clave rechazada');
+    // 4) Quién oye: solo Deepgram, respaldo listo, o siempre OpenAI.
+    const dg = (c: any) => new DeepgramService({ deepgramModel: 'nova-3', deepgramLanguage: 'es', deepgramApiKey: 'k', sttOpenAiModel: 'gpt-transcribe', sttOpenAiSilenceMs: 400, ...c } as any, { add: () => {} } as any) as any;
+    const a = dg({ sttProvider: 'auto', sttOpenAiKey: 'sk' }), b = dg({ sttProvider: 'auto', sttOpenAiKey: '' }), c = dg({ sttProvider: 'openai', sttOpenAiKey: 'sk' }), d = dg({ sttProvider: 'deepgram', sttOpenAiKey: 'sk' });
+    must(a.backupReady && a.provider === 'deepgram' && !b.backupReady && c.provider === 'openai' && !d.backupReady && d.provider === 'deepgram', 'automático usa Deepgram mientras responda; sin clave de OpenAI no hay respaldo');
+    let told = ''; a.onFallback = (w2: string) => { told = w2; }; a.markDown(402);
+    must(a.provider === 'openai' && /no tiene saldo/.test(told), 'tras un 402 las escuchas nuevas van a OpenAI y se avisa'); told = ''; a.markDown(402); must(told === '', 'el aviso sale una sola vez');
+    b.markDown(402); must(b.provider === 'deepgram', 'sin respaldo no cambia nada');
+    // 5) Notas de voz: Deepgram primero; con 402 la transcribe OpenAI; otros fallos no.
+    const calls: string[] = [], use: any[] = [];
+    const ff = (dgStatus: number) => (async (url: string, init: any) => { calls.push(url.split('?')[0]);
+      if (url.includes('deepgram')) return new Response(JSON.stringify(dgStatus === 200 ? { metadata: { duration: 3 }, results: { channels: [{ alternatives: [{ transcript: 'hola de deepgram' }] }] } } : {}), { status: dgStatus });
+      must(init.headers.Authorization === 'Bearer sk' && init.body.get('model') === 'gpt-transcribe' && init.body.get('language') === 'es' && /^nota\.(ogg|mp3)$/.test(init.body.get('file').name), 'pedido a OpenAI bien formado');
+      return new Response(JSON.stringify({ text: ' hola de openai ', usage: { type: 'duration', seconds: 4 } })); }) as any;
+    const cfgP: any = { deepgramModel: 'nova-3', deepgramApiKey: 'k', sttProvider: 'auto', sttOpenAiKey: 'sk', sttOpenAiModel: 'gpt-transcribe' }, u: any = { add: (k: string, v: number) => use.push([k, v]) };
+    const p1 = await transcribeAudio(cfgP, u, Buffer.from('x'), 'audio/ogg; codecs=opus', ff(200)), p2 = await transcribeAudio(cfgP, u, Buffer.from('x'), 'audio/ogg', ff(402));
+    must(p1.by === 'deepgram' && p1.text === 'hola de deepgram' && p2.by === 'openai' && p2.text === 'hola de openai' && JSON.stringify(use) === JSON.stringify([['deepgram_pre_s', 3], ['openai_stt_pre_s', 4]]), `con saldo, Deepgram; con 402, OpenAI: ${JSON.stringify([p1, p2, use])}`);
+    let e500 = ''; try { await transcribeAudio(cfgP, u, Buffer.from('x'), 'audio/ogg', ff(500)); } catch (e) { e500 = (e as Error).message; }
+    let eNo = ''; try { await transcribeAudio({ ...cfgP, sttOpenAiKey: '' }, u, Buffer.from('x'), 'audio/ogg', ff(402)); } catch (e) { eNo = (e as Error).message; }
+    must(/500/.test(e500) && /402/.test(eNo), 'un fallo que no es de saldo o clave, o no tener respaldo, se dice tal cual');
+    calls.length = 0; const p3 = await transcribeAudio({ ...cfgP, sttProvider: 'openai' }, u, Buffer.from('x'), 'audio/mpeg', ff(200));
+    must(p3.by === 'openai' && calls.length === 1 && calls[0].includes('openai'), 'con STT_PROVIDER=openai no se pregunta a Deepgram');
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'whatsapp', 'whatsapp.service.ts'), 'utf8') + readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
+    must(!/api\.deepgram\.com/.test(src) && (src.match(/transcribeAudio\(/g) ?? []).length === 2, 'WhatsApp y Telegram transcriben por el mismo camino con respaldo');
+    return 'sube el audio a 24 kHz; sesión en español con fin de frase del servidor; parciales y definitivo con la interfaz de Deepgram; rechazos con código; tras un 401/402/403 de Deepgram las escuchas van a OpenAI y se avisa una vez; notas de voz con el mismo respaldo';
+  });
+
   await check('Modo cripto, velocidad: las salidas se vigilan con la cotización en vivo y el comité decide sin esperar al más lento', async () => {
     const { CriptoService } = await import('../cripto/cripto.service');
     const { Gecko } = await import('../cripto/gecko.client');
@@ -5913,8 +5981,8 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       dgFail = undefined; await ops.check(); must(sent3.some((t) => /Deepgram \(escucha\) volvió a funcionar/.test(t)), 'cuando la escucha abre de nuevo, avisa que volvió');
     } finally { globalThis.fetch = prevF; }
     const dg = readFileSync(join(__dirname, '..', '..', 'src', 'stt', 'deepgram.service.ts'), 'utf8'), gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8');
-    must(/ws\.on\('unexpected-response', \(req, res\) => \{[\s\S]{0,400}h\.onClose\(`HTTP \$\{res\.statusCode\}`, Number\(res\.statusCode\) \|\| 0\)/.test(dg), 'un rechazo al abrir llega a la sesión con su código (antes quedaba abierta y sorda)');
-    must(/if \(status\) \{\n\s+this\.alerts\.failNow\('Deepgram \(escucha\)'[\s\S]{0,500}this\.send\(client, \{ type: 'error', reason: 'sin_escucha' \}\); client\.close\(1011, 'stt'\); return;\n\s+\}/.test(gw), 'la sesión avisa a Javier, le dice a la página el motivo y se cierra');
+    must(/ws\.on\('unexpected-response', \(req, res\) => \{[\s\S]{0,900}h\.onClose\(`HTTP \$\{res\.statusCode\}`, st\)/.test(dg), 'un rechazo al abrir llega a la sesión con su código (antes quedaba abierta y sorda)');
+    must(/if \(status\) \{\n\s+this\.alerts\.failNow\([\s\S]{0,700}this\.send\(client, \{ type: 'error', reason: 'sin_escucha' \}\); client\.close\(1011, 'stt'\); return;\n\s+\}/.test(gw), 'la sesión avisa a Javier, le dice a la página el motivo y se cierra');
     must(/sin_escucha: 'En este momento no puedo oírte/.test(mj) && /msg\.reason === 'sin_escucha'\) retryAt = performance\.now\(\) \+ 60000/.test(mj), 'la página muestra que no puede oír y no vuelve a abrir con cada ruido');
     return 'un rechazo de Deepgram al abrir (402 sin saldo, 401/403 clave) corta la sesión con su motivo; alerta inmediata a Telegram y a la placa, una sola vez, y otra al volver; la vigilancia abre la escucha en vivo de verdad; la página dice que no puede oír y espera un minuto antes de reintentar';
   });
@@ -5935,7 +6003,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     answered.length = 0; sent.length = 0; const asleep = mkS({ suspended: true, waking: true }); typed(asleep, 'despierta, ¿qué hora es?'); await new Promise((r) => setTimeout(r, 5));
     must(asleep.suspended === false && sent.some((m) => m.type === 'suspend' && m.on === false) && answered[0].suspended === false, 'si estaba suspendido, escribirle lo despierta y responde');
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8'), cj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'chat.js'), 'utf8'), aj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'audio.js'), 'utf8');
-    must(/if \(msg\?\.type === 'text'\) \{ this\.onTyped\(client, s, msg\.text, msg\.files\); return; \}/.test(gw) && /if \(canType\(s\)\) \{ s\.stt = undefined; s\.deaf = true; this\.send\(client, \{ type: 'deaf' \}\); return; \}/.test(gw) && /this\.alerts\.failNow\('Deepgram \(escucha\)'[^\n]*\n[^\n]*\n\s+if \(canType\(s\)\)/.test(gw), 'con la escucha rechazada, la sesión del dueño sigue abierta para escribir (y la alerta sale igual); a los demás se les cierra con el aviso');
+    must(/if \(msg\?\.type === 'text'\) \{ this\.onTyped\(client, s, msg\.text, msg\.files\); return; \}/.test(gw) && /if \(canType\(s\)\) \{ s\.stt = undefined; s\.deaf = true; this\.send\(client, \{ type: 'deaf' \}\); return; \}/.test(gw) && /this\.alerts\.failNow\([^\n]*\n[^\n]*\n\s+if \(canType\(s\)\)/.test(gw), 'con la escucha rechazada, la sesión del dueño sigue abierta para escribir (y la alerta sale igual); a los demás se les cierra con el aviso');
     must(/if \(turn\.spoken && canType\(s\)\) this\.send\(client, \{ type: 'reply', id: turn\.id, text: turn\.spoken \}\)/.test(gw), 'la respuesta va también como texto, solo al dueño en la página');
     must(/fetch\(new URL\('owner\/devices', location\.href\)[^\n]*if \(r\.ok\) chat\.show\(true\)/.test(mj) && /if \(!CAR && !DEMO_PAGE && !NEGOCIO\) fetch/.test(mj) && /socket\.send\(\{ type: 'text', text, files \}\)/.test(mj) && /case 'deaf':/.test(mj) && /case 'reply':/.test(mj), 'la caja solo aparece en un dispositivo registrado del dueño (ni carro, ni demo, ni modo negocio)');
     must(!/innerHTML/.test(cj) && /textContent: t/.test(cj) && /e\.key === 'Enter' && !e\.shiftKey/.test(cj) && /setMuted\(m\) \{ this\.out\.gain\.value = m \? 0 : 1; \}/.test(aj) && /src\.connect\(this\.out\)/.test(aj), 'el chat dibuja el texto sin interpretarlo, Enter envía, y la voz se puede silenciar');

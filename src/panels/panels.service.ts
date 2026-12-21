@@ -88,7 +88,7 @@ export class PanelsService {
   /** Consumo de los ultimos dias, del mas antiguo al mas reciente, en las medidas que mas pesan. */
   async consumption(days: number): Promise<{ days: { day: string; sesiones: number; escucha_min: number; tokens: number; voz: number; usd?: number }[]; priced: boolean }> {
     const rows = await this.usage.days(days), n = (v?: number) => Number(v) || 0;
-    const out = rows.map((d: UsageDay) => ({ day: d.day, sesiones: n(d.sesiones), escucha_min: Math.round((n(d.deepgram_s) + n(d.deepgram_pre_s)) / 60), tokens: n(d.deepseek_in) + n(d.deepseek_out), voz: n(d.eleven_chars), usd: d.estimado_usd })).reverse();
+    const out = rows.map((d: UsageDay) => ({ day: d.day, sesiones: n(d.sesiones), escucha_min: Math.round((n(d.deepgram_s) + n(d.deepgram_pre_s) + n(d.openai_stt_s) + n(d.openai_stt_pre_s)) / 60), tokens: n(d.deepseek_in) + n(d.deepseek_out), voz: n(d.eleven_chars), usd: d.estimado_usd })).reverse();
     return { days: out, priced: Object.keys(this.cfg.usagePrices).length > 0 };
   }
 }

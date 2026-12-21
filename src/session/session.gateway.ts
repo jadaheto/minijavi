@@ -487,6 +487,8 @@ export class SessionGateway implements OnGatewayConnection {
     this.workshop.onProgress((w) => { for (const [, client] of this.owners) this.send(client, { type: 'work', ...w, spoken: undefined }); });
     // Modo cripto: Javier aprobó o cerró una posición en papel en el panel → si tiene el avatar abierto, ve el panel ahí.
     // El panel sale de inmediato; el avatar lo cuenta en voz cuando nadie esté hablando (como los avisos del taller).
+    // Escucha de respaldo: cuando Deepgram rechaza y entra OpenAI, Javier se entera una vez (la vigilancia avisa cuando vuelva).
+    this.stt.onFallback = (why) => this.alerts.failNow('Deepgram (escucha)', `${why}: mientras tanto el avatar oye con OpenAI de respaldo (más lento y sin texto mientras hablas)`);
     onPaperPanel((p) => { for (const [s, client] of this.owners) if (s.ready && !s.gadget && !s.callerPhone) { this.send(client, { type: 'panel', ...p }); s.lastActivity = Date.now(); s.notes.push({ text: paperNote(p) }); this.pumpNotes(client, s); } });
   }
   private readonly owners = new Map<Session, WebSocket>();
@@ -732,7 +734,7 @@ export class SessionGateway implements OnGatewayConnection {
         this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`);
         // Rechazo al abrir (sin saldo o clave mala): no es un corte pasajero. Se avisa a Javier de inmediato y a la persona se le dice que no se le puede oir.
         if (status) {
-          this.alerts.failNow('Deepgram (escucha)', `${DeepgramService.why(status)}: el avatar no puede oír a nadie`);
+          this.alerts.failNow(this.stt.provider === 'openai' ? 'OpenAI (escucha de respaldo)' : 'Deepgram (escucha)', `${this.stt.provider === 'openai' ? `rechazó la conexión (${reason})` : DeepgramService.why(status)}: el avatar no puede oír a nadie`);
           // El dueño en la página puede seguir ESCRIBIENDO: la conversación queda abierta en solo texto. A los demás se les dice que no se les puede oír.
           if (canType(s)) { s.stt = undefined; s.deaf = true; this.send(client, { type: 'deaf' }); return; }
           this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return;
