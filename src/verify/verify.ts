@@ -4387,6 +4387,45 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(page.includes('id="app-grid"') && page.includes('id="app-q"') && js.includes('function drawApps') && js.includes('function openConn'), 'el panel dibuja el directorio');
   });
 
+  await check('Tarjeta en pantalla para lo que devuelve una conexión: la arma el servidor, entiende respuestas recortadas, no muestra direcciones y abre un elemento sin volver a consultar', async () => {
+    const { parseLoose, findRows, buildCard, openCard, listCard, rowText } = await import('../connections/cards');
+    const flows = { data: [{ id: 'a1', name: 'Bot de WhatsApp <b>Feria</b>', active: true, updatedAt: '2026-12-18T13:02:41.611Z', url: 'https://n8n.ejemplo.co/workflow/a1', nodes: [{ x: 1 }] }, { id: 'b2', name: 'Revista semanal', active: false, updatedAt: '2026-12-09T15:23:22.852Z' }, { id: 'c3', name: 'Copia de seguridad', active: false }], count: 3 };
+    const made = buildCard({ app: 'n8n', color: '#ea4b71', slug: 'n8n', tool: 'search_workflows', raw: JSON.stringify(flows) })!;
+    must(made.card.kind === 'conexion' && made.card.items?.length === 3 && made.card.total === 3 && !made.card.cut, 'lista de tres');
+    const [f1, f2] = made.card.items!;
+    must(f1.title === 'Bot de WhatsApp b Feria /b' && f1.tag === 'Activo' && f1.tone === 'ok' && f2.tag === 'Inactivo' && f1.detail === '18/12/2026 13:02', `título limpio, estado y fecha: ${JSON.stringify(f1)}`);
+    must(!JSON.stringify(made.card).includes('http'), 'las direcciones no llegan a la tarjeta');
+    // Una respuesta cortada a media lista: se queda con los elementos completos y lo dice.
+    const long = JSON.stringify({ entries: Array.from({ length: 40 }, (_, i) => ({ id: i, action: 'saved', resourceName: `Flujo ${i}`, at: '2026-12-18T13:02:41.611Z', detail: { nodeCount: 8 } })) });
+    const cutRaw = `${long.slice(0, 1500)}\n[... resultado recortado]`, loose = parseLoose(cutRaw)!;
+    must(loose.cut && findRows(loose.value)!.rows.length >= 8, 'JSON recortado: se reparó');
+    const cutCard = buildCard({ app: 'n8n', color: 'rojo', slug: 'n8n', tool: 'get_instance_activity', raw: cutRaw })!;
+    must(cutCard.card.cut === true && cutCard.card.color === '#5b6472' && cutCard.card.items![0].title === 'Flujo 0' && cutCard.card.items![0].tag === 'Guardado' && /8 nodos/.test(cutCard.card.items![0].detail), `recortada: ${JSON.stringify(cutCard.card.items![0])}`);
+    must(buildCard({ app: 'x', color: '', slug: 'x', tool: 't', raw: 'Texto libre sin estructura.' }) === undefined && buildCard({ app: 'x', color: '', slug: 'x', tool: 't', raw: '[1,2,3]' }) === undefined, 'sin lista ni objeto: no hay tarjeta');
+    const one = buildCard({ app: 'Notion', color: '#37352f', slug: 'notion', tool: 'notion-fetch', raw: JSON.stringify({ title: 'Plan de diciembre', status: 'done', owner: { name: 'Javier' }, url: 'https://notion.so/x' }) })!;
+    must(!!one.card.open && one.card.open.title === 'Plan de diciembre' && one.card.open.tag === 'Hecho' && !JSON.stringify(one.card).includes('notion.so'), `un solo objeto sale como ficha: ${JSON.stringify(one.card.open)}`);
+    const opened = openCard(made.state, 2)!;
+    must(opened.open?.n === 2 && opened.open.of === 3 && opened.open.title === 'Revista semanal' && opened.open.fields.some((f) => f.k === 'Actualizado') && !opened.open.fields.some((f) => f.k === 'Id') && opened.title === 'n8n' && opened.what === 'search workflows' && openCard(made.state, 9) === undefined && listCard(made.state).items?.length === 3 && rowText(made.state, 2).includes('Revista'), 'abrir un elemento y volver a la lista');
+    // La herramienta: sin lista dice que no hay; abre por numero, siguiente y anterior; lo abierto vuelve como dato de la misma conexion.
+    const fakeCx = { enabled: true, voiceDefinitions: async () => [], ask: async () => ({ text: 'x', slug: 'n8n', read: true, raw: 'crudo', card: made }) };
+    const { ToolsService: TS } = await import('../tools/tools.service');
+    const T = new (TS as any)(P.cfg, { definitions: async () => [] }, P.leads, { enabled: false, defaultModel: { label: '' } }, { enabled: false }, usage, { enabled: false, canGenerate: false }, { visible: () => [], list: () => [] }, {}, P.actions, P.approvals, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeCx);
+    const ctx: any = { origin: '', cxCard: {} };
+    const none: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'abrir', numero: 1 }), true, ctx);
+    must(/No hay ninguna lista/.test(none.text), 'sin lista en pantalla');
+    const first: any = await T.run('cx_n8n__search_workflows', '{}', true, ctx);
+    must(first.panel?.kind === 'conexion' && first.untrusted && first.cx === 'n8n' && ctx.cxCard.last?.rows.length === 3, 'la consulta trae la tarjeta y deja el estado');
+    const o2: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'abrir', numero: 2 }), true, ctx), o3: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'siguiente' }), true, ctx), o2b: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'anterior' }), true, ctx);
+    must(o2.panel.open.n === 2 && o2.untrusted && o2.cx === 'n8n' && /<<<DATOS/.test(o2.text) && o3.panel.open.n === 3 && o2b.panel.open.n === 2, 'abrir, siguiente y anterior');
+    const bad: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'abrir', numero: 7 }), true, ctx), back: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'lista' }), true, ctx), gone: any = await T.run('tarjeta_conexion', JSON.stringify({ accion: 'quitar' }), true, ctx);
+    must(/del 1 al 3/.test(bad.text) && back.panel.items.length === 3 && gone.panel.action === 'hide' && !ctx.cxCard.last, 'número fuera de la lista, volver y quitar');
+    must(/no existe/.test(((await T.run('tarjeta_conexion', '{"accion":"lista"}', false, ctx)) as any).text), 'un visitante no la tiene');
+    const { tilesFor } = await import('../gadget/tiles');
+    must(tilesFor({ type: 'panel', ...made.card } as any).length >= 1, 'la placa recibe su tarjeta de lista');
+    const pjs = readFileSync('public/js/panels.js', 'utf8');
+    must(/function conexion\(msg\)/.test(pjs) && /conexion, cripto/.test(pjs) && !/innerHTML/.test(pjs.slice(pjs.indexOf('function conexion'), pjs.indexOf('// ---- Modo cripto'))), 'la página la dibuja sin innerHTML');
+  });
+
   await check('Conexiones con tu cuenta (OAuth): autorización con PKCE y retorno de un solo uso, permisos cifrados que se renuevan solos, aviso si se revocan, y el bloqueo de escritura sigue igual', async () => {
     const { ConnectionsService, Refused } = await import('../connections/connections.service');
     const { ConnectionsController, ConnectionsPublicController } = await import('../connections/connections.controller');
@@ -6314,7 +6353,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const gws = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), pubf = (f: string) => readFileSync(join(__dirname, '..', '..', 'public', f), 'utf8');
     must(/GOOGLE_READS: Record<string, string> = \{[^}]*buscar_web: 'web', leer_pagina: 'web'/.test(gws) && /privateRead: !!s\.cxSeen && \[\.\.\.s\.cxSeen\.keys\(\)\]\.some\(\(k\) => k !== 'web'\)/.test(gws) && /else if \(note\.panel\) this\.send\(client, \{ type: 'panel'/.test(gws) && !/GATED = new Set\(\[[^\]]*buscar_web/.test(gws), 'la sesión: fuente «web», direcciones dictadas cerradas tras leer algo privado y panel del aviso tardío');
     const tl = tilesFor({ type: 'panel', kind: 'web', title: 'En la web', items: [{ n: 1, title: 'Uno' }, { n: 2, title: 'Dos' }] }) as any[], to = tilesFor({ type: 'panel', kind: 'web', open: { title: 'Una página', site: 'medio.com' } }) as any[];
-    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, cripto)?(, papel)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
+    must(tl.length >= 1 && tl[0].kind === 'list' && /1\. Uno/.test(JSON.stringify(tl)) && to[0].title === 'medio.com' && /function web\(msg\)/.test(pubf('js/panels.js')) && /files, web(, conexion)?(, cripto)?(, papel)? \}/.test(pubf('js/panels.js')) && /web: 'neuronal'/.test(pubf('js/main.js')) && /\.pnl-web-a/.test(pubf('css/style.css')), 'tarjeta para la placa y panel en la página');
     const neg = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8');
     must(/imageOpenAiKey: '', web: false, braveKey: ''/.test(neg), 'en modo negocio no existe');
     return 'Tavily primero, luego Brave y por último OpenAI (cada uno solo si tiene clave); resultados solo https de sitios públicos; la descarga comprueba la dirección real y rechaza todo lo interno; PDF y videos no se bajan; tope diario; solo el dueño; todo llega como dato de la fuente «web», revisado contra órdenes escondidas; una dirección dictada no se abre después de leer algo privado; lectura por partes; búsqueda lenta en segundo plano';

@@ -50,6 +50,8 @@ export class ConfigService {
   readonly costenoPrompt: string;
   readonly dataDir: string;
   readonly planeMcpUrl: string;
+  /** Tarjeta en pantalla con lo que devuelve una conexion (CONEXION_TARJETAS=0 la apaga). */
+  readonly connectionCards: boolean;
   readonly planeApiKey: string;
   /** URL opcional a la que se avisa cada interesado nuevo (por ejemplo un webhook de n8n). */
   readonly leadsWebhookUrl: string;
@@ -454,6 +456,7 @@ export class ConfigService {
     { const m = /^(\d{1,2})-(\d{1,2})$/.exec(str('AVISOS_SILENCIO', '21-7').trim()); const a = m ? Number(m[1]) : 21, b = m ? Number(m[2]) : 7; this.noticesQuiet = a <= 23 && b <= 23 ? [a, b] : [21, 7]; }
     this.dataDir = str('DATA_DIR', 'data');
     this.planeMcpUrl = str('PLANE_MCP_URL');
+    this.connectionCards = str('CONEXION_TARJETAS') !== '0';
     this.planeApiKey = str('PLANE_API_KEY');
     this.leadsWebhookUrl = str('LEADS_WEBHOOK_URL');
     this.telegramBotToken = str('TELEGRAM_BOT_TOKEN');

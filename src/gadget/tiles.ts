@@ -158,6 +158,14 @@ function agenda(d: Data): Tile[] {
   return n > 3 ? [head, ...listTiles(String(d.title ?? 'Agenda'), rows.slice(3)).slice(0, 2)] : [head];
 }
 
+/** Lo que devolvió una conexión: los primeros elementos de la lista, o el elemento abierto con sus datos. */
+function conexion(d: Data): Tile[] {
+  const app = String(d.app ?? 'Conexión');
+  if (d.open) { const o = d.open as Data, f: Data[] = Array.isArray(o.fields) ? o.fields : []; return [tile({ title: clip(app, 22), big: clip(String(o.title ?? ''), 18), tone: 'info', lines: f.slice(0, 3).map((x) => clip(`${x.k}: ${x.v}`, 30)) })]; }
+  const items: Data[] = Array.isArray(d.items) ? d.items : [];
+  return items.length ? listTiles(app, items.map((x) => `${x.n}. ${x.title ?? ''}`)).slice(0, 3) : [];
+}
+
 /** Un texto partido en renglones cortos por palabras (para decir en la tarjeta qué pasó con una orden). */
 export function wrapLines(text: string, width = 30, max = 3): string[] {
   const out: string[] = []; let line = '';
@@ -181,7 +189,7 @@ export function tilesFor(msg: unknown): Tile[] {
     if (m.type === 'weather') return weather(m);
     if (m.type === 'news') return news(m);
     if (m.type === 'markets') return markets(m);
-    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'cripto' ? cripto(m) : [];
+    if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'conexion' ? conexion(m) : m.kind === 'cripto' ? cripto(m) : [];
   } catch { /* un dato con otra forma: sin tarjeta, el avatar igual lo dice */ }
   return [];
 }

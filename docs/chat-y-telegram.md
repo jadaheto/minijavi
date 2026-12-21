@@ -271,6 +271,8 @@ Los conectores que tengas activos en el panel (pestaña **Conexiones**) se consu
 
 Para agregar uno, en **Conexiones** hay un directorio de aplicaciones (Notion, Linear, Slack, n8n, GitHub, Supabase, Vercel, Sentry, Hugging Face, Stripe, Airtable, monday.com, Asana, HubSpot, Intercom, Miro, Canva, Cal.com, WordPress.com y Zapier): «Conectar» abre la ventana ya llena con su dirección y te dice qué pasos te tocan. Gmail, Calendar, Drive, Docs, Sheets y Plane aparecen ahí con su estado, pero los atiende la integración propia del avatar. Cualquier otro servidor MCP se agrega con «Conectar otro servidor MCP». En todos los casos las herramientas entran bloqueadas hasta que las confirmes como lectura. Si la aplicación es del directorio, las de consulta salen como «lectura recomendada» y el botón «Confirmar las recomendadas» las aprueba juntas (te muestra la lista antes); las que escriben se quedan bloqueadas.
 
+En la página, lo que devuelve un conector sale además en una tarjeta a la derecha, como las noticias: la lista numerada con su estado, o la ficha si es un solo elemento. Con «abre la tres», «la siguiente», «vuelve a la lista» o «quita eso» se maneja sin volver a consultar la aplicación. La tarjeta la arma el servidor con lo que ya pasó la revisión de seguridad; no muestra direcciones ni códigos internos. En la placa sale como tarjeta de lista; en Telegram no hay tarjeta, sigue en texto. `CONEXION_TARJETAS=0` la apaga.
+
 ### Analizar el riesgo de un token (modo cripto)
 
 Solo si el servidor tiene `CRIPTO_ENABLED=true`. Pega la dirección del token (mint) y pide analizarla, por ejemplo

@@ -279,6 +279,36 @@ function web(msg) {
 }
 
 
+/** Lo que devolvió una conexión (n8n, Notion…): lista numerada o la ficha de un elemento. Lo arma el servidor; aquí solo se dibuja. */
+function conexion(msg) {
+  const wrap = el('div', 'pnl-mail pnl-cx'), head = el('div', 'pnl-cx-head');
+  const ico = el('span', 'pnl-cx-ico', String(msg.app || '?').slice(0, 1).toUpperCase());
+  if (/^#[0-9a-f]{6}$/i.test(msg.color || '')) ico.style.background = msg.color;
+  const names = el('div', 'pnl-ev'); names.append(el('strong', '', String(msg.app || 'Conexión')), el('small', '', ['Solo lectura', msg.what].filter(Boolean).join(' · ')));
+  head.append(ico, names); wrap.append(head);
+  const tag = (text, tone) => el('span', `pnl-cx-tag${tone ? ` ${tone}` : ''}`, String(text));
+  if (msg.open) {
+    const o = msg.open, top = el('div', 'pnl-mail-head');
+    top.append(el('strong', '', String(o.title || '')), el('small', '', o.n ? `${o.n} de ${o.of}` : ''));
+    wrap.append(top); if (o.tag) wrap.append(tag(o.tag, o.tone));
+    const dl = el('dl', 'pnl-cx-fields');
+    for (const f of (o.fields || []).slice(0, 12)) dl.append(el('dt', '', String(f.k || '')), el('dd', '', String(f.v || '')));
+    if (dl.children.length) wrap.append(dl);
+    return wrap;
+  }
+  const list = el('ul', 'pnl-events pnl-cx-list');
+  for (const r of (msg.items || []).slice(0, 12)) {
+    const li = el('li', ''), text = el('div', 'pnl-ev');
+    text.append(el('strong', '', String(r.title || '')), el('small', '', String(r.detail || '')));
+    li.append(el('time', '', String(r.n || '')), text); if (r.tag) li.append(tag(r.tag, r.tone)); list.append(li);
+  }
+  if (!list.children.length) { wrap.append(el('p', 'pnl-empty', 'No llegó nada que mostrar.')); return wrap; }
+  wrap.append(list);
+  const shown = list.children.length, total = Number(msg.total) || shown;
+  if (total > shown || msg.cut) wrap.append(el('p', 'pnl-empty', total > shown ? `Se ven ${shown} de ${total}${msg.cut ? ' (la respuesta llegó recortada)' : ''}.` : 'La respuesta llegó recortada: puede haber más.'));
+  return wrap;
+}
+
 // ---- Modo cripto: el comité en vivo, el semáforo de riesgo y la gráfica (Lightweight Charts, servida desde aquí) ----
 const LIGHT = { verde: ['ok', 'Verde', 'sin señales fuertes de rug'], amarillo: ['warn', 'Amarillo', 'cuidado'], rojo: ['bad', 'Rojo', 'señales fuertes de rug'] };
 const BY = { piso: 'piso de seguridad', jev: 'Jev', mayoria: 'mayoría del comité', sin_mayoria: 'sin mayoría: queda en rojo hasta que lo revises' };
@@ -400,7 +430,7 @@ function papel(msg) {
   return wrap;
 }
 
-const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, cripto, papel };
+const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -414,7 +444,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },

@@ -746,3 +746,14 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .pp-closed li.ok { border-left-color: var(--ok); } .pp-closed li.ok b { color: var(--ok); } .pp-closed li.bad { border-left-color: var(--bad); } .pp-closed li.bad b { color: var(--bad); }
 @media (max-aspect-ratio: 4/5) { .pnl[data-kind="papel"] { width: min(640px, 96vw); max-height: 70vh; } .pp-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); } body.panel:has(.pnl[data-kind="papel"]):not(.showing) #stage { transform: translateY(36vh) scale(.38); } }
 @media (prefers-reduced-motion: reduce) { .pp-card { animation: none; } .pp-goal i { transition: none; } }
+
+/* Tarjeta de una conexión (n8n, Notion…) */
+.pnl-cx-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.pnl-cx-ico { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: #5b6472; color: #fff; font-weight: 700; font-size: 1.05rem; }
+#panel .pnl-events.pnl-cx-list li, .pnl-events.pnl-cx-list li { grid-template-columns: 1.8em minmax(0, 1fr) auto; align-items: center; }
+.pnl-cx-list .pnl-ev small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pnl-cx-tag { justify-self: end; padding: 2px 9px; border-radius: 999px; background: rgb(255 255 255 / 0.1); color: #dbe6ff; font-size: 0.78rem; font-weight: 600; white-space: nowrap; }
+.pnl-cx-tag.ok { background: rgb(25 158 112 / 0.25); color: #8fe6c4; } .pnl-cx-tag.warn { background: rgb(201 133 0 / 0.25); color: #ffd98a; } .pnl-cx-tag.off { color: #9fb0d0; }
+.pnl-cx > .pnl-cx-tag { display: inline-block; margin: 2px 0 10px; }
+.pnl-cx-fields { display: grid; grid-template-columns: minmax(6.5em, auto) minmax(0, 1fr); gap: 6px 12px; margin: 0; }
+.pnl-cx-fields dt { color: #9fb0d0; font-size: 0.85rem; } .pnl-cx-fields dd { margin: 0; overflow-wrap: anywhere; }
