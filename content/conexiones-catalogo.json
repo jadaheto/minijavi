@@ -113,7 +113,7 @@
       "kind": "instancia",
       "auth": "bearer",
       "urlHint": "https://tu-n8n.com/mcp-server/http",
-      "note": "En tu n8n (versión 2.33 o posterior): Ajustes de la instancia → MCP → activa el acceso y copia la dirección (termina en /mcp-server/http) y un token de acceso personal. Solo se ven los flujos que marques como disponibles en MCP. Ejecutar, publicar o cambiar flujos queda bloqueado aquí.",
+      "note": "En tu n8n (versión 2.33 o posterior): Ajustes de la instancia → MCP → activa el acceso y copia la dirección (termina en /mcp-server/http) y un token de acceso personal. Solo se ven los flujos que marques como disponibles en MCP. Ejecutar, publicar o cambiar flujos queda bloqueado aquí. «get_instance_context» no se recomienda: devuelve indicaciones escritas para una IA y la revisión de seguridad no las deja pasar.",
       "source": "https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/",
       "reads": [
         "search_workflows",
@@ -126,7 +126,6 @@
         "list_workflow_tags",
         "get_workflow_execution",
         "search_workflow_executions",
-        "get_instance_context",
         "get_instance_activity"
       ],
       "readsSource": "https://docs.n8n.io/connect/connect-to-n8n-mcp-server/mcp-server-tools-reference/"
