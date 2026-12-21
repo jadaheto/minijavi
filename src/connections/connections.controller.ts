@@ -5,7 +5,7 @@ import { clientMetadata } from './oauth';
 import { OwnerService } from '../owner/owner.service';
 import { ConnectionsService, Refused } from './connections.service';
 import { GoogleService } from '../google/google.service';
-import { appState, loadCatalog } from './catalog';
+import { appFor, appState, loadCatalog, recommended } from './catalog';
 
 /**
  * Conexiones, lado del panel. Todo exige un dispositivo registrado del dueño. La clave de una conexion se puede ESCRIBIR
@@ -29,7 +29,7 @@ export class ConnectionsController {
     if (this.conns.problem) return { problem: this.conns.problem, items: [], log: [], catalog: this.catalog([]) };
     const items = await this.conns.list(), oauth = await this.conns.oauthStates();
     const withState = items.map((c) => ({ id: c.id, name: c.name, url: c.url, auth_kind: c.auth_kind, oauth: c.auth_kind === 'oauth' ? oauth[c.id] ?? 'sin_autorizar' : undefined }));
-    return { problem: '', voice: this.conns.voiceOn, oauthRedirect: this.conns.oauthRedirect, catalog: this.catalog(withState), items: await Promise.all(items.map(async (c) => ({ ...c, ...(c.auth_kind === 'oauth' ? { oauth: oauth[c.id] ?? 'sin_autorizar' } : {}), tools: (await this.conns.tools(c.id)).map(({ schema, fingerprint, ...t }) => ({ ...t, params: paramNames(schema) })) }))), log: await this.conns.recent(60) };
+    return { problem: '', voice: this.conns.voiceOn, oauthRedirect: this.conns.oauthRedirect, catalog: this.catalog(withState), items: await Promise.all(items.map(async (c) => ({ ...c, ...(c.auth_kind === 'oauth' ? { oauth: oauth[c.id] ?? 'sin_autorizar' } : {}), app: appFor(c, loadCatalog())?.name, tools: (await this.conns.tools(c.id)).map(({ schema, fingerprint, ...t }) => ({ ...t, params: paramNames(schema), recommended: !t.gone && recommended(appFor(c, loadCatalog()), t.name) })) }))), log: await this.conns.recent(60) };
   }
 
   @Post()
@@ -70,6 +70,27 @@ export class ConnectionsController {
   classify(@Req() req: Request, @Param('id') id: string, @Body() body: { tool?: string; klass?: string; sure?: boolean }) {
     this.require(req);
     return this.safe(() => this.conns.classify(Number(id) || 0, String(body?.tool ?? ''), String(body?.klass ?? ''), body?.sure === true));
+  }
+
+  /**
+   * Confirma de una vez, como lectura, las herramientas que el catalogo recomienda para esa aplicacion. Lo pulsa Javier con
+   * la lista a la vista. Pasa por el mismo `classify` de una en una: una con nombre de escritura NO entra aqui (pide su
+   * segunda confirmacion aparte), y lo que no este recomendado no se toca.
+   */
+  @Post(':id/recomendadas')
+  recommendedReads(@Req() req: Request, @Param('id') id: string) {
+    this.require(req);
+    return this.safe(async () => {
+      const cid = Number(id) || 0, conn = (await this.conns.list()).find((c) => c.id === cid);
+      if (!conn) throw new Refused('Esa conexión no existe.');
+      const app = appFor(conn, loadCatalog()), done: string[] = [], skipped: string[] = [];
+      for (const t of await this.conns.tools(cid)) {
+        if (t.gone || (t.confirmed && t.klass === 'lectura') || !recommended(app, t.name)) continue;
+        const r = await this.conns.classify(cid, t.name, 'lectura');
+        (r.ok ? done : skipped).push(t.name);
+      }
+      return { ok: true, done, skipped };
+    });
   }
 
   @Post(':id/probar')

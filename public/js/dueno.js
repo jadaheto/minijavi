@@ -549,7 +549,7 @@ async function loadConnections() {
         if (!r.ok || r.data.ok === false) { msg.textContent = r.data.message || r.data.text || 'No se pudo.'; return; }
         loadConnections();
       });
-      const kids = [el('strong', { textContent: t.name }), el('small', { className: t.confirmed && t.klass === 'lectura' ? 'muted' : 'danger-text', textContent: t.gone ? 'ya no la ofrece el conector' : t.confirmed ? (t.klass === 'lectura' ? 'lectura confirmada: se puede usar' : `${t.klass}: bloqueada`) : `sin confirmar: bloqueada (sugerida: ${t.suggested})` }),
+      const kids = [el('strong', { textContent: t.name }), el('small', { className: t.confirmed && t.klass === 'lectura' ? 'muted' : 'danger-text', textContent: t.gone ? 'ya no la ofrece el conector' : t.confirmed ? (t.klass === 'lectura' ? 'lectura confirmada: se puede usar' : `${t.klass}: bloqueada`) : `sin confirmar: bloqueada (${t.recommended ? 'lectura recomendada por el directorio' : `sugerida: ${t.suggested}`})` }),
         el('small', { textContent: [t.description, t.params.length ? `Parámetros: ${t.params.join(', ')}` : '', t.hint].filter(Boolean).join(' · ') })];
       const row = [sel, ok];
       if (t.confirmed && t.klass === 'lectura' && !t.gone) {
@@ -565,7 +565,14 @@ async function loadConnections() {
     }));
     const del = btn('Desconectar', async () => { if (del.dataset.sure) { await post(`/${c.id}`, {}, 'DELETE'); loadConnections(); } else { del.dataset.sure = '1'; del.textContent = '¿Seguro? Borra la clave guardada'; } }, 'small danger');
     const again = c.auth_kind === 'oauth' ? [btn(c.oauth === 'conectada' ? 'Volver a conectar' : 'Conectar', async () => { const r = await post('/oauth', { id: c.id }); if (!r.ok) { msg.textContent = r.data.message || 'No se pudo.'; return; } askToGo(c.name, r.data); }, c.oauth === 'conectada' ? 'small' : 'small primary')] : [];
-    const actions = el('div', { className: 'row' }, ...again,
+    const recs = c.tools.filter((t) => t.recommended && !t.gone && !(t.confirmed && t.klass === 'lectura')).map((t) => t.name);
+    const recBtn = recs.length ? [btn(`Confirmar las ${recs.length} recomendadas`, async (e) => {
+      const b = e.currentTarget;
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Sí, confirmarlas como lectura'; msg.className = 'muted'; msg.textContent = `El directorio de ${c.app || 'esta aplicación'} recomienda como lectura: ${recs.join(', ')}. Revisa la lista y vuelve a pulsar. Las que tengan nombre de escritura se quedan fuera.`; return; }
+      const r = await post(`/${c.id}/recomendadas`); if (!r.ok) { msg.className = 'danger-text'; msg.textContent = r.data.message || 'No se pudo.'; return; }
+      await loadConnections(); if (r.data.skipped?.length) $('conn-msg').textContent = `Confirmadas ${r.data.done.length}. Quedaron fuera, para confirmar una por una: ${r.data.skipped.join(', ')}.`;
+    }, 'small primary')] : [];
+    const actions = el('div', { className: 'row' }, ...again, ...recBtn,
       btn('Volver a leer herramientas', async () => { const r = await post(`/${c.id}/descubrir`); if (!r.ok) { msg.textContent = r.data.message || 'No se pudo.'; return; } loadConnections(); }),
       ...(c.auth_kind === 'oauth' && c.oauth === 'sin_autorizar' ? [] : [btn(c.enabled ? 'Desactivar' : 'Activar', async () => { await post(`/${c.id}`, { enabled: !c.enabled }, 'PATCH'); loadConnections(); })]), del);
     return el('li', { className: 'demo-row' }, ...head, actions, msg, tools);

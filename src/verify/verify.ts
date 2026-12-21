@@ -4366,6 +4366,21 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     must(appState(gmail, [], { google: { configured: true, connected: true, parts: ['agenda'] } }).state === 'falta_permiso', 'Google conectado sin ese permiso');
     must(appState(gmail, [], { google: { configured: true, connected: true, parts: ['correo'] } }).state === 'conectada', 'Google con el permiso');
     must(appState(plane, [], { plane: false }).state === 'sin_configurar' && appState(plane, [], { plane: true }).state === 'conectada', 'Plane según su configuración');
+    const { recommended, appFor } = await import('../connections/catalog');
+    must(recommended(notion, 'notion-search') && !recommended(notion, 'notion-create-pages') && !recommended(gmail, 'notion-search') && !recommended(undefined, 'notion-search'), 'solo se recomiendan las lecturas que documenta el proveedor');
+    must(recommended(apps.find((a) => a.id === 'linear')!, 'cualquiera'), 'Linear (servidor de solo lectura) recomienda todas');
+    must(!(apps.find((a) => a.id === 'n8n')!.reads ?? []).some((n) => /execute|publish|update|create|restore|test_|credential/.test(n)), 'n8n no recomienda nada que ejecute, cambie o toque credenciales');
+    must(appFor({ name: 'Mis notas', url: 'https://mcp.notion.com/mcp' }, apps)?.id === 'notion' && appFor({ name: 'Notion', url: 'https://otro.com/mcp' }, apps) === undefined && appFor({ name: 'n8n', url: 'https://mi.n8n.co/mcp-server/http' }, apps)?.id === 'n8n', 'una conexión es de una aplicación por su servidor (por nombre solo las de instancia)');
+    { // La ruta confirma solo lo recomendado, de una en una por classify, y deja fuera lo que pida segunda confirmacion.
+      const { ConnectionsController } = await import('../connections/connections.controller');
+      const tools = [{ name: 'notion-search', klass: 'escritura', confirmed: 0, gone: 0 }, { name: 'notion-fetch', klass: 'lectura', confirmed: 1, gone: 0 }, { name: 'notion-create-pages', klass: 'escritura', confirmed: 0, gone: 0 }, { name: 'notion-get-users', klass: 'escritura', confirmed: 0, gone: 1 }, { name: 'notion-get-self', klass: 'escritura', confirmed: 0, gone: 0 }];
+      const asked: string[] = [];
+      const fake = { problem: '', list: async () => [{ id: 5, name: 'Mis notas', url: 'https://mcp.notion.com/mcp' }], tools: async () => tools, classify: async (_i: number, t: string, k: string, sure?: boolean) => { asked.push(`${t}:${k}:${sure === true}`); return t === 'notion-get-self' ? { ok: false, needsSure: true, text: '' } : { ok: true, text: '' }; } };
+      const ctl = new ConnectionsController(fake as any, { verify: (ck?: string) => (ck === 'buena' ? {} : null) } as any);
+      let denied = false; try { await ctl.recommendedReads({ headers: {} } as any, '5'); } catch { denied = true; }
+      const r: any = await ctl.recommendedReads({ headers: { cookie: 'buena' } } as any, '5');
+      must(denied && asked.join() === 'notion-search:lectura:false,notion-get-self:lectura:false' && r.done.join() === 'notion-search' && r.skipped.join() === 'notion-get-self', `confirmar recomendadas: solo con dispositivo, solo las recomendadas pendientes y sin saltar la segunda confirmación (${asked.join()} | ${JSON.stringify(r)})`);
+    }
     const src = rf('src/connections/catalog.ts', 'utf8');
     must(!/fetch\(|\.query\(|ConnectionsService/.test(src), 'el directorio no llama a nada ni toca la base: solo describe');
     const page = rf('public/dueno.html', 'utf8'), js = rf('public/js/dueno.js', 'utf8');

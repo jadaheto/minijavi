@@ -14,6 +14,10 @@ export type CatalogApp = {
   kind: 'mcp' | 'instancia' | 'nativa';
   url?: string; urlHint?: string; auth?: AppAuth; header?: string; scope?: string; /** La aplicacion exige un cliente propio (identificador y secreto). */ client?: boolean;
   native?: 'google' | 'plane'; part?: string;
+  /** Herramientas de consulta que el proveedor documenta: se marcan como recomendadas (no se confirman solas). */
+  reads?: string[];
+  /** El servidor solo ofrece consulta (lo dice su documentacion): todas sus herramientas se recomiendan. */
+  readsAll?: boolean;
   /** Lo que Javier debe saber o hacer antes de conectar (texto nuestro, corto). */
   note?: string;
   /** Pagina oficial donde se leyo la direccion. */
@@ -47,6 +51,8 @@ export function cleanApp(raw: unknown): CatalogApp | undefined {
   if (auth === 'cabecera') app.header = /^[A-Za-z0-9-]{1,60}$/.test(String(r.header ?? '')) ? String(r.header) : 'X-API-Key';
   if (r.scope) app.scope = text(r.scope, 600);
   if (r.client === true && auth === 'oauth') app.client = true;
+  if (Array.isArray(r.reads)) { const reads = [...new Set(r.reads.map((x) => String(x)).filter((x) => /^[A-Za-z0-9_.:-]{1,96}$/.test(x)))].slice(0, 60); if (reads.length) app.reads = reads; }
+  if (r.readsAll === true) app.readsAll = true;
   if (kind === 'mcp') { const url = https(r.url); if (!url) return undefined; app.url = url; }
   else app.urlHint = text(r.urlHint, 120);
   return app;
@@ -88,4 +94,16 @@ export function appState(app: CatalogApp, conns: Conn[], native: { google?: { co
   if (!c) return { state: 'disponible' };
   if (c.auth_kind === 'oauth' && c.oauth && c.oauth !== 'conectada') return { state: c.oauth === 'reconectar' ? 'reconectar' : 'sin_autorizar', connection: c.id };
   return { state: 'conectada', connection: c.id };
+}
+
+/** ¿El catalogo recomienda esta herramienta como lectura para la conexion? Solo es una marca: confirmar lo hace Javier. */
+export function recommended(app: CatalogApp | undefined, tool: string): boolean {
+  if (!app || app.kind === 'nativa') return false;
+  return app.readsAll === true || (app.reads ?? []).includes(tool);
+}
+/** La aplicacion del catalogo a la que pertenece una conexion. Por SERVIDOR; por nombre solo en las de instancia (sin direccion fija). */
+export function appFor(conn: { name: string; url: string }, apps: CatalogApp[]): CatalogApp | undefined {
+  const host = (u?: string) => { try { return new URL(String(u)).host.toLowerCase(); } catch { return ''; } };
+  const h = host(conn.url), n = conn.name.trim().toLowerCase();
+  return apps.find((a) => a.kind === 'mcp' && !!a.url && host(a.url) === h) ?? apps.find((a) => a.kind === 'instancia' && a.name.toLowerCase() === n);
 }

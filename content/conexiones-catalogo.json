@@ -61,7 +61,21 @@
       "url": "https://mcp.notion.com/mcp",
       "auth": "oauth",
       "note": "Entras con tu cuenta de Notion y eliges el espacio. Debes ser miembro del espacio (no invitado). Al conectar, confirma como lectura las herramientas de consulta (buscar, traer página, listar); las que crean o cambian páginas quedan bloqueadas.",
-      "source": "https://developers.notion.com/docs/get-started-with-mcp"
+      "source": "https://developers.notion.com/docs/get-started-with-mcp",
+      "reads": [
+        "notion-search",
+        "notion-connector-search",
+        "notion-fetch",
+        "notion-list-pages",
+        "notion-list-page-backlinks",
+        "notion-query-meeting-notes",
+        "notion-get-self",
+        "notion-get-teams",
+        "notion-get-groups",
+        "notion-get-users",
+        "notion-get-tool-access"
+      ],
+      "readsSource": "https://developers.notion.com/guides/mcp/tools-search"
     },
     {
       "id": "linear",
@@ -73,7 +87,8 @@
       "url": "https://mcp.linear.app/mcp/readonly",
       "auth": "oauth",
       "note": "Se usa la dirección de solo lectura de Linear: ese servidor solo ofrece herramientas de consulta. Entras con tu cuenta de Linear.",
-      "source": "https://linear.app/docs/mcp"
+      "source": "https://linear.app/docs/mcp",
+      "readsAll": true
     },
     {
       "id": "slack",
@@ -99,7 +114,22 @@
       "auth": "bearer",
       "urlHint": "https://tu-n8n.com/mcp-server/http",
       "note": "En tu n8n (versión 2.33 o posterior): Ajustes de la instancia → MCP → activa el acceso y copia la dirección (termina en /mcp-server/http) y un token de acceso personal. Solo se ven los flujos que marques como disponibles en MCP. Ejecutar, publicar o cambiar flujos queda bloqueado aquí.",
-      "source": "https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/"
+      "source": "https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/",
+      "reads": [
+        "search_workflows",
+        "get_workflow_details",
+        "get_workflow_history",
+        "get_workflow_version",
+        "get_workflow_versions_diff",
+        "search_projects",
+        "search_folders",
+        "list_workflow_tags",
+        "get_workflow_execution",
+        "search_workflow_executions",
+        "get_instance_context",
+        "get_instance_activity"
+      ],
+      "readsSource": "https://docs.n8n.io/connect/connect-to-n8n-mcp-server/mcp-server-tools-reference/"
     },
     {
       "id": "plane",
