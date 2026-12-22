@@ -20,10 +20,20 @@ Necesita Xcode (o sus herramientas de línea de comandos). Desde esta carpeta:
 - La firma es local (sin cuenta de desarrollador): sirve en el Mac donde se compiló.
 - Después de volver a compilar, macOS puede pedir otra vez el permiso del micrófono.
 
+## Micrófono
+
+- La app se firma con el permiso de **entrada de audio** (`Javi.entitlements`). Sin él, macOS le entrega silencio a la
+  página aunque el permiso del micrófono figure concedido.
+- Con la **tapa del MacBook cerrada** el micrófono interno queda apagado, pero sigue siendo la entrada por defecto. La app
+  lo detecta (no trae señal) y usa sola otro micrófono que sí la traiga (`Javi/microfono.js`). Tarda cerca de un segundo
+  más al empezar. Si no hay otro micrófono conectado, no puede oírte.
+
 ## Archivos
 
 - `Javi/main.swift`: toda la app (ventana, tamaños, menús, tecla global, barra de menús, avisos).
+- `Javi/microfono.js`: se inyecta en la página; elige un micrófono con señal.
 - `Info.plist`: nombre, identificador, textos de permiso del micrófono y la cámara.
+- `Javi.entitlements`: permiso de entrada de audio y de cámara para la firma.
 - `compilar.sh`: compila, arma el icono desde `public/img/app/icono-1024.png` y firma.
 
 ## Autoprueba

@@ -8,6 +8,7 @@ import WebKit
 import Carbon.HIToolbox
 import ServiceManagement
 import UserNotifications
+import AVFoundation
 
 let info = Bundle.main.infoDictionary ?? [:]
 let home = URL(string: (info["JaviURL"] as? String) ?? "") ?? URL(string: "https://yo.minijavi.com")!
@@ -26,6 +27,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     var oyente: WKWebView!          // página sin pantalla que espera los avisos del dueño (sin micrófono ni cámara)
     var oyenteVivo = false, oyenteIntento = Date.distantPast
     var sinVer = 0, llegados = 0
+    var ultimoPermiso = "nadie lo pidió"
+    var micPrueba = "sin probar"
+    var ultimoError = ""
     var yaVistos = Set<Int>()      // un mismo aviso no cuenta dos veces
     var estado: NSStatusItem!
     var tecla: EventHotKeyRef?
@@ -41,7 +45,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         cfg.mediaTypesRequiringUserActionForPlayback = []          // la voz del avatar suena sin esperar un clic
         cfg.applicationNameForUserAgent = "JaviMac/1"
         // La página puede saber que corre dentro de la app (no cambia permisos: es solo una marca).
-        cfg.userContentController.addUserScript(WKUserScript(source: "window.__javiMac = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        cfg.userContentController.addUserScript(WKUserScript(source: "window.__javiMac = true;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : ""), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // Micrófono que funcione aunque el de por defecto esté apagado (tapa cerrada): ver microfono.js.
+        if let u = Bundle.main.url(forResource: "microfono", withExtension: "js"), let js = try? String(contentsOf: u, encoding: .utf8) { cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
         web = WKWebView(frame: .zero, configuration: cfg)
         web.uiDelegate = self; web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")              // mientras carga se ve el fondo de la ventana, no blanco
@@ -63,6 +69,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.web.evaluateJavaScript("fetch('/owner/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: '\(clave)', name: 'app de Mac (prueba)' }) })") }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) { let cfg = WKWebViewConfiguration(); cfg.userContentController.add(self, name: "javi"); self.oyente = WKWebView(frame: .zero, configuration: cfg); self.escucharAvisos(); NSApp.deactivate() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 40) { self.autoprueba(salida) }
+            } else if ProcessInfo.processInfo.environment["JAVI_PRUEBA_MIC"] != nil {
+                // Pide el micrófono como lo haría la página y anota qué respondió el sistema.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    self.web.callAsyncJavaScript("const tono = async (c, ms) => { try { const s = await navigator.mediaDevices.getUserMedia({ audio: c }); const t = s.getAudioTracks()[0]; const ctx = new AudioContext(); await ctx.resume(); const an = ctx.createAnalyser(); an.fftSize = 16384; an.smoothingTimeConstant = 0; ctx.createMediaStreamSource(s).connect(an); const b = new Float32Array(an.frequencyBinCount), hz = ctx.sampleRate / an.fftSize, votos = {}; const t0 = Date.now(); await new Promise((r) => setTimeout(r, 800)); while (Date.now() - t0 < ms) { an.getFloatFrequencyData(b); let k = 0, m = -1e9; for (let i = Math.round(400 / hz); i < Math.round(2500 / hz); i++) if (b[i] > m) { m = b[i]; k = i; } const f = Math.round(k * hz) + 'Hz@' + Math.round(m / 5) * 5 + 'dB'; votos[f] = (votos[f] || 0) + 1; await new Promise((r) => setTimeout(r, 150)); } const top = Object.entries(votos).sort((a, b) => b[1] - a[1]).slice(0, 3); const out = { pide: JSON.stringify(c).slice(0, 60), mic: t.label, tasaPista: t.getSettings().sampleRate, tasaCtx: ctx.sampleRate, frecuencias: top }; s.getTracks().forEach((x) => x.stop()); await ctx.close(); return out; } catch (e) { return { fallo: e.name + ' ' + e.message }; } }; const a = await tono({ echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, 5500); const b2 = await tono({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }, 5500); return JSON.stringify([a, b2, window.__javiMicInfo]);", arguments: [:], in: nil, in: .page) { r in
+                        if case .success(let v) = r { self.micPrueba = String(describing: v) } else { self.micPrueba = "error al evaluar" }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.autoprueba(salida) }
+            } else if ProcessInfo.processInfo.environment["JAVI_PRUEBA_HABLAR"] != nil {
+                // Pulsa «Hablar con Javier» como lo haría Javier y anota cómo quedó la página a los 16 s.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.ir("/?diag=1") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.web.evaluateJavaScript("document.getElementById('btn-start')?.click()") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 22) {
+                    self.web.evaluateJavaScript("JSON.stringify({estado: document.getElementById('status-text')?.textContent, gate: getComputedStyle(document.getElementById('gate')).display, gateTexto: document.getElementById('gate-text')?.textContent.slice(0,120), gateError: document.getElementById('gate-error')?.textContent, mic: document.getElementById('mic')?.hidden, sub: document.getElementById('sub-avatar')?.textContent.slice(0,80), micElegido: window.__javiMic || 'el de por defecto', inyectado: window.__javiMicListo === true, picos: window.__javiMicInfo || null, picos: window.__javiMicInfo, diag: document.getElementById('diag')?.innerText.replace(/\\s+/g,' ').slice(0,600), ctx: (window.__ctxs||[]).map((c) => c.state + '@' + c.sampleRate), errores: window.__errs})") { r, _ in self.micPrueba = (r as? String) ?? "sin dato"; self.autoprueba(salida) }
+                }
             } else { DispatchQueue.main.asyncAfter(deadline: .now() + 7) { self.autoprueba(salida) } }
         }
     }
@@ -214,13 +235,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         sub("Edición", [item("Deshacer", Selector(("undo:")), "z"), item("Rehacer", Selector(("redo:")), "Z"), .separator(),
                         item("Cortar", #selector(NSText.cut(_:)), "x"), item("Copiar", #selector(NSText.copy(_:)), "c"), item("Pegar", #selector(NSText.paste(_:)), "v"), item("Seleccionar todo", #selector(NSText.selectAll(_:)), "a")])
         sub("Ir", [item("Avatar", #selector(mIr(_:)), "0", tag: 0), item("Chat escrito", #selector(mIr(_:)), "j", tag: 1), item("Resumen del día", #selector(mIr(_:)), "d", tag: 2),
-                   item("Panel del dueño", #selector(mIr(_:)), "p", tag: 3), .separator(), item("Recargar", #selector(mRecargar), "r")])
+                   item("Panel del dueño", #selector(mIr(_:)), "p", tag: 3), .separator(), item("Avatar con medidor de audio", #selector(mIr(_:)), "", tag: 4), item("Recargar", #selector(mRecargar), "r")])
         sub("Ventana", [item("En la esquina", #selector(mModo(_:)), "1", tag: 1), item("Grande", #selector(mModo(_:)), "2", tag: 2), item("Pantalla completa", #selector(mModo(_:)), "3", tag: 3),
                         .separator(), item("Siempre encima (en la esquina)", #selector(mEncima(_:))), .separator(),
                         item("Minimizar", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Cerrar", #selector(NSWindow.performClose(_:)), "w")])
         return barra
     }
-    @objc func mIr(_ s: NSMenuItem) { mostrar(["/", "/?abrir=chat", "/?abrir=resumen", "/dueno.html"][s.tag]) }
+    @objc func mIr(_ s: NSMenuItem) { mostrar(["/", "/?abrir=chat", "/?abrir=resumen", "/dueno.html", "/?diag=1"][s.tag]); if s.tag == 4 { aplicar(.grande) } } // el medidor no cabe en la esquina
     @objc func mRecargar() { if cargada { web.reload() } else { mostrar() } }
     @objc func mModo(_ s: NSMenuItem) { aplicar([.esquina, .grande, .completa][s.tag - 1]); mostrar() }
     @objc func mEncima(_ s: NSMenuItem) { encima.toggle(); if modo == .esquina { aplicar(.esquina) } }
@@ -250,8 +271,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     /// Micrófono y cámara: solo para el sitio del avatar (además, el Mac pregunta la primera vez).
     @available(macOS 12.0, *)
     func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let ok = frame.isMainFrame && origin.protocol == home.scheme && origin.host == home.host && origin.port == (home.port ?? 0)
-        decisionHandler(ok ? .grant : .deny)
+        // El puerto llega como 0 o como el puerto por defecto del esquema, según la versión de WebKit: valen los dos.
+        let porDefecto = home.scheme == "https" ? 443 : 80, puerto = home.port ?? porDefecto
+        let ok = frame.isMainFrame && origin.protocol == home.scheme && origin.host == home.host && (origin.port == puerto || (origin.port == 0 && puerto == porDefecto))
+        ultimoPermiso = "\(origin.protocol)://\(origin.host):\(origin.port) principal=\(frame.isMainFrame) → \(ok ? "concedido" : "negado")"
+        guard ok else { decisionHandler(.deny); return }
+        // El permiso del Mac lo pide la APP (no la página): sin él, la captura llega en silencio. Se pide lo que haga falta.
+        let medios: [AVMediaType] = type == .camera ? [.video] : type == .microphone ? [.audio] : [.audio, .video]
+        permisoDelMac(medios) { dado in
+            self.ultimoPermiso += dado ? " · el Mac lo permite" : " · el Mac lo niega"
+            if !dado { self.avisarPermiso(medios.contains(.audio) ? "el micrófono" : "la cámara") }
+            decisionHandler(dado ? .grant : .deny)
+        }
+    }
+    func permisoDelMac(_ medios: [AVMediaType], _ listo: @escaping (Bool) -> Void) {
+        guard let m = medios.first else { listo(true); return }
+        let sigue = { (ok: Bool) in if ok { self.permisoDelMac(Array(medios.dropFirst()), listo) } else { listo(false) } }
+        switch AVCaptureDevice.authorizationStatus(for: m) {
+        case .authorized: sigue(true)
+        case .notDetermined: AVCaptureDevice.requestAccess(for: m) { ok in DispatchQueue.main.async { sigue(ok) } }
+        default: sigue(false)
+        }
+    }
+    func avisarPermiso(_ que: String) {
+        if prueba != nil { return }
+        let a = NSAlert(); a.messageText = "Javi no tiene permiso para usar \(que)"; a.informativeText = "Actívalo en Ajustes del Sistema → Privacidad y seguridad, y vuelve a abrir Javi."
+        a.addButton(withTitle: "Abrir ajustes"); a.addButton(withTitle: "Cerrar")
+        if a.runModal() == .alertFirstButtonReturn, let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") { NSWorkspace.shared.open(u) }
     }
     /// El clip del chat (adjuntar archivos).
     func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
@@ -259,7 +305,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         panel.beginSheetModal(for: window) { r in completionHandler(r == .OK ? panel.urls : nil) }
     }
     func webView(_ w: WKWebView, didFailProvisionalNavigation nav: WKNavigation!, withError error: Error) {
-        let html = "<body style='margin:0;height:100vh;display:grid;place-items:center;background:#101418;color:#f2f4f7;font:15px -apple-system'><div style='text-align:center;padding:24px'><p>No pude abrir el avatar.</p><p style='color:#9aa5b1'>Revisa la conexión y pulsa ⌘R.</p></div></body>"
+        let e = error as NSError
+        if w !== web || (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || e.code == 102 { return } // una carga reemplazada por otra no es un fallo
+        ultimoError = "\(e.domain) \(e.code): \(e.localizedDescription)"
+        let html = "<body style='margin:0;height:100vh;display:grid;place-items:center;background:#101418;color:#f2f4f7;font:15px -apple-system'><div style='text-align:center;padding:24px'><p>No pude abrir el avatar.</p><p style='color:#9aa5b1'>Revisa la conexión y pulsa ⌘R.</p><p style='color:#5f6b78;font-size:11px'>\(e.localizedDescription.replacingOccurrences(of: "<", with: ""))</p></div></body>"
         w.loadHTMLString(html, baseURL: nil); cargada = false
     }
 
@@ -267,7 +316,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

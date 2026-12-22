@@ -10,6 +10,7 @@ APP=build/Javi.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos13.0" -framework AppKit -framework WebKit Javi/*.swift -o "$APP/Contents/MacOS/Javi"
 sed "s|__JAVI_URL__|$URL|" Info.plist > "$APP/Contents/Info.plist"
+cp Javi/*.js "$APP/Contents/Resources/"
 # Icono: el mismo de la app instalada, en los tamaños que pide macOS.
 SET=build/Javi.iconset; rm -rf "$SET"; mkdir -p "$SET"
 for n in 16 32 128 256 512; do
@@ -17,7 +18,8 @@ for n in 16 32 128 256 512; do
   sips -z $((n * 2)) $((n * 2)) ../public/img/app/icono-1024.png --out "$SET/icon_${n}x${n}@2x.png" >/dev/null
 done
 iconutil -c icns "$SET" -o "$APP/Contents/Resources/Javi.icns"; rm -rf "$SET"
-# Firma local (sin cuenta de desarrollador): sirve en este Mac.
-codesign --force --sign - "$APP"
+# Firma local (sin cuenta de desarrollador): sirve en este Mac. Con el permiso de entrada de audio y cámara declarado:
+# sin él, macOS le entrega SILENCIO a la página aunque el permiso figure concedido (visto el 2026-12-22).
+codesign --force --options runtime --entitlements Javi.entitlements --sign - "$APP"
 echo "Lista: $(pwd)/$APP  →  $URL"
 if [ "$1" = "instalar" ]; then mkdir -p "$HOME/Applications"; rm -rf "$HOME/Applications/Javi.app"; cp -R "$APP" "$HOME/Applications/"; echo "Instalada en ~/Applications/Javi.app"; fi

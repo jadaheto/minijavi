@@ -76,6 +76,8 @@ Para instalarla (una vez, y cada vez que cambie la app, no el avatar): en la car
   Ir → Panel del dueño para tener el modo dueño y los avisos.
 - Solo navega dentro del sitio del avatar; cualquier otro enlace se abre en tu navegador. El micrófono y la cámara solo
   se conceden a ese sitio.
+- Con la tapa del MacBook cerrada el micrófono interno no funciona: la app usa sola otro micrófono conectado (por
+  ejemplo uno USB). Sin otro micrófono, no puede oírte.
 - Límites: no pide tu ubicación (el trayecto pregunta el lugar); la firma es local, así que solo sirve en tu Mac; al
   recompilarla el Mac puede volver a pedir permisos.
 
