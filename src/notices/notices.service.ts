@@ -59,6 +59,9 @@ export class NoticesService implements OnModuleInit, OnModuleDestroy {
     return { id: Number(r.id), at: String(r.at), source: r.source, title: r.title, body: r.body, word: r.word, tone: r.tone, untrusted: !!Number(r.untrusted), ...(r.ref_kind ? { ref: { kind: r.ref_kind, id: String(r.ref_id) } } : {}) };
   }
 
+  /** El número del último aviso (para que quien empieza a escuchar no reciba los viejos). */
+  async lastId(): Promise<number> { if (!this.enabled) return 0; const [r] = await this.db.query<{ id: number }>('SELECT id FROM notices WHERE business = $1 ORDER BY id DESC LIMIT 1', [this.cfg.businessId]); return Number(r?.id) || 0; }
+
   /** Avisos sin ver posteriores a `after`. En horario silencioso, ninguno. */
   async pending(after = 0, limit = 6): Promise<Notice[]> {
     if (!this.enabled || this.quiet()) return [];

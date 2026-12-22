@@ -34,6 +34,7 @@ export class DemoPageController {
     this.html ??= readFileSync(join(__dirname, '..', '..', 'public', 'index.html'), 'utf8');
     const out = this.html
       .replace('<head>', `<head>\n  <base href="/">\n  <meta name="robots" content="noindex, nofollow">\n  <meta name="minijavi-demo" content="${esc(p.id)}">${p.config.imagen && /^[A-Za-z0-9._-]+$/.test(p.config.imagen) ? `\n  <meta name="minijavi-demo-image" content="/imagenes/${esc(p.config.imagen)}">` : ''}\n  <meta name="minijavi-demo-avatars" content="${AVATARS.join(',')}">${p.config.avatar && (AVATARS as readonly string[]).includes(p.config.avatar) ? `\n  <meta name="minijavi-demo-avatar" content="${p.config.avatar}">${tintMeta(p.config.tinte)}` : ''}${!p.config.imagen && p.config.portada && /^[a-z0-9-]+$/.test(p.config.portada) && this.workshop?.hasSite(p.config.portada) ? `\n  <meta name="minijavi-demo-portada" content="/p/${esc(p.config.portada)}/">` : ''}`)
+      .replace(/[ \t]*<link rel="(?:manifest|apple-touch-icon)"[^>]*>\n?/g, '') // el enlace de un negocio no se instala como la app de Javier
       .replace(/<title>[^<]*<\/title>/, `<title>Asistente de ${esc(p.business)}</title>`);
     return res.type('html').send(out);
   }

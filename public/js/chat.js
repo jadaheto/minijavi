@@ -69,6 +69,12 @@ export function createChat(root, { onSend, onMute }) {
   voice.addEventListener('change', () => onMute(!voice.checked));
   return {
     show(v) { root.hidden = !v; },
+    /** Deja el cursor en la caja (acceso directo «Chat escrito» de la app instalada). */
+    focus() { if (!root.hidden) input.focus(); },
+    /** Un botón más en la cabecera del chat (por ejemplo «Activar avisos»). Devuelve el botón para poder quitarlo. */
+    action(label, fn) { const b = el('button', { type: 'button', className: 'chat-toggle chat-action', textContent: label }); b.addEventListener('click', () => fn(b)); root.querySelector('.chat-head').append(b); return b; },
+    /** Envía un texto como si Javier lo hubiera escrito (acceso directo «Resumen del día»). */
+    submit(text) { if (root.hidden || !String(text ?? '').trim()) return; input.value = String(text); submit(); },
     get shown() { return !root.hidden; },
     user: (t) => add('yo', t), avatar: (t) => add('javi', t), note: (t) => add('aviso', t),
     focus: () => input.focus(),

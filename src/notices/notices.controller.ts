@@ -120,3 +120,22 @@ export class NoticesController {
     return { now, offset: Math.round((local - now) / 60_000), date: date.replace(/^./, (c) => c.toUpperCase()), quiet: this.notices.quiet(), weather: this.clockWeather.value, tesla: every > 0 ? this.clockTesla?.value ?? null : null, animo };
   }
 }
+
+/**
+ * Avisos para la app instalada en el Mac del dueño (notificación del sistema e insignia del Dock). Mismo centro de avisos
+ * de la placa, pero con la cookie de un dispositivo registrado. Solo lee: no marca nada como visto ni aprueba nada.
+ * Sin `desde` devuelve solo el número del último aviso. El detalle de un aviso puede venir de un tercero: es texto para mostrar.
+ */
+@Controller('owner/avisos')
+export class OwnerNoticesController {
+  constructor(private readonly notices: NoticesService, private readonly owner: OwnerService, private readonly cfg: ConfigService) {}
+
+  @Get()
+  async list(@Req() req: Request, @Query('desde') after?: string, @Query('espera') wait = '0') {
+    if (this.cfg.business || !this.owner.verify(req.headers.cookie)) throw new HttpException({ error: 'no_autorizado' }, 401);
+    if (after === undefined) return { last: await this.notices.lastId(), quiet: this.notices.quiet(), notices: [] };
+    const ctrl = new AbortController(); req.on('close', () => ctrl.abort());
+    const list = await this.notices.wait(Number(after) || 0, Math.max(0, Math.min(25, Number(wait) || 0)) * 1000, ctrl.signal);
+    return { quiet: this.notices.quiet(), notices: list.map((n) => ({ id: n.id, title: n.title, body: n.body, tone: n.tone, source: n.source })) };
+  }
+}

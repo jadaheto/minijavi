@@ -1,5 +1,5 @@
 import { NoticesService } from './notices/notices.service';
-import { NoticesController } from './notices/notices.controller';
+import { NoticesController, OwnerNoticesController } from './notices/notices.controller';
 import { ConnectionsPublicController } from './connections/connections.controller';
 import { Module } from '@nestjs/common';
 import { CriptoService } from './cripto/cripto.service';
@@ -106,7 +106,7 @@ import { VisitsService } from './visits/visits.service';
       exclude: ['/health', '/owner/{*path}', '/webhooks/{*path}', '/knowledge/{*path}', '/n8n/{*path}', '/p/{*path}', '/imagenes/{*path}', '/formulario', '/api/{*path}', '/mapas/{*path}', '/demo/{*path}', '/negocio/{*path}'],
     }),
   ],
-  controllers: [SaludController, AttachmentsController, IdeasController, RoutinesController, OwnerTalksController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
+  controllers: [OwnerNoticesController, SaludController, AttachmentsController, IdeasController, RoutinesController, OwnerTalksController, AdkController, OwnerMemoryController, KnowledgeDocsController, GoogleController, NoticesController, ConnectionsController, ConnectionsPublicController, AvatarRequestsController, AvatarOwnerController, DemoDocsController, DemoPageController, BusinessController, BusinessPanelController, HealthController, OwnerController, CallsController, KnowledgeController, N8nController, SitesController, WorkshopBackupController, SpotifyController, TeslaController, MapsController],
   providers: [CriptoService, N8nFlowsService, HealthService, AttachmentsService, IdeasService, RoutinesService, OwnerTalksService, TelegramChatService, WaOwnerTransport, WaOwnerChatService, AdkTasksService, OwnerMemoryService, WebService, VisionService, KnowledgeDocsService, DocWriterService, ScoringService, ScoreMarksService, GoogleService, MailWatchService, NoticesService, ConfigService, DbService, AlertsService, OpsService, UsageService, ImagesService, PortfolioService, WorkshopService, WorkshopBackupService, SpotifyService, TeslaService, NewsService, ColombiaNewsService, PolymarketService, PanelsService, MapsService, BriefService, DemoDocsService, DemoSendService, AvatarRequestsService, AvatarGeneratorService, AvatarCareService, ConnectionsService, BusinessService, BusinessDeskService, MusicService, ElevenLabsService, DeepgramService, DeepSeekService, ToolsService, OwnerService, PlaneMcpService, WhatsAppService, KnowledgeService, LeadsService, VisitsService, CardsService, MemoryService, SessionGateway, WaChatService, SettingsService, DecisionsService, CapableModelService, PolicyService, ActionsService, ApprovalsService, CatalogService, TelegramService, OptOutService, InjectionGuard],
 })
 export class AppModule {}

@@ -17,6 +17,15 @@ export class BusinessController {
   @Header('Cache-Control', 'no-store')
   mode() { return this.biz.on ? this.biz.info() : { modo: 'javier' }; }
 
+  /**
+   * Manifest de la app instalada (Safari → «Añadir al Dock» en Mac, «Añadir a inicio» en iPhone). Solo describe: nombre,
+   * iconos y accesos directos. En modo negocio lleva el nombre del negocio y nada de Javier.
+   */
+  @Get('app.webmanifest')
+  @Header('Content-Type', 'application/manifest+json; charset=utf-8')
+  @Header('Cache-Control', 'no-cache')
+  manifest() { return appManifest(this.biz.on ? this.biz.config.nombre : ''); }
+
   @Get('consumo')
   @Header('Cache-Control', 'no-store')
   async consumo(@Req() req: Request, @Query('dias') dias: string) {
@@ -25,4 +34,19 @@ export class BusinessController {
     const days = await this.usage.days(Math.min(92, Math.max(1, Number(dias) || 30)));
     return { negocio: this.biz.on ? this.biz.config.nombre : 'minijavi', dias: days };
   }
+}
+
+/** Fondo de la página del avatar (el color que toma la barra de título de la app instalada). */
+export const APP_BG = '#101418';
+export function appManifest(business = ''): Record<string, unknown> {
+  const base = { id: '/', start_url: '/', scope: '/', display: 'standalone', lang: 'es', background_color: APP_BG, theme_color: APP_BG };
+  if (business) return { ...base, name: business.slice(0, 40), short_name: business.slice(0, 12) };
+  const icon = (n: number) => ({ src: `/img/app/icono-${n}.png`, sizes: `${n}x${n}`, type: 'image/png', purpose: 'any' });
+  return { ...base, name: 'Javi', short_name: 'Javi', description: 'El avatar de Javier: háblale o escríbele.', categories: ['productivity'],
+    icons: [icon(512), icon(1024)],
+    shortcuts: [
+      { name: 'Chat escrito', short_name: 'Chat', url: '/?abrir=chat', icons: [icon(512)] },
+      { name: 'Resumen del día', short_name: 'Resumen', url: '/?abrir=resumen', icons: [icon(512)] },
+      { name: 'Panel del dueño', short_name: 'Panel', url: '/dueno.html', icons: [icon(512)] },
+    ] };
 }

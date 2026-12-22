@@ -4104,6 +4104,47 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'solicitud con imagen a Telegram y nada sale sin aprobar; plantilla minijavi_demo con imagen, nombre, negocio y enlace; una vez por demo; sin datos solo aviso; sin imagen va la de cabecera y se dice cómo pedir la portada; vencida no sale; portada solo dueño, solo sin imagen, con Fable';
   });
 
+  await check('App instalada (Safari → «Añadir al Dock»): manifest con nombre, iconos y accesos directos, modo compacto y avisos del Mac solo para el dueño; en modo negocio y en las demos no lleva nada de Javier', async () => {
+    const { appManifest, APP_BG } = await import('../business/business.controller');
+    const pub = join(__dirname, '..', '..', 'public'), m: any = appManifest(), html = readFileSync(join(pub, 'index.html'), 'utf8');
+    must(m.name === 'Javi' && m.display === 'standalone' && m.start_url === '/' && m.scope === '/' && m.id === '/' && m.background_color === APP_BG, `manifest: ${JSON.stringify(m).slice(0, 200)}`);
+    // Los iconos existen, son PNG del tamaño que dicen (512 y 1024, opacos según la guía leída) y cuadrados.
+    for (const ic of [...m.icons, { src: '/img/app/icono-180.png', sizes: '180x180' }]) {
+      const b = readFileSync(join(pub, ic.src)), w = b.readUInt32BE(16), h = b.readUInt32BE(20), n = Number(String(ic.sizes).split('x')[0]);
+      must(b.subarray(1, 4).toString() === 'PNG' && w === n && h === n && [2, 6].includes(b[25]), `icono ${ic.src}: ${w}x${h}`);
+    }
+    must(m.icons.map((i: any) => i.sizes).join() === '512x512,1024x1024' && m.icons.every((i: any) => i.type === 'image/png' && i.purpose === 'any'), 'iconos de 512 y 1024');
+    // Accesos directos: dentro del alcance, a páginas que existen, y la página atiende los dos parámetros solo para el dueño.
+    const js = readFileSync(join(pub, 'js', 'main.js'), 'utf8');
+    must(m.shortcuts.length === 3 && m.shortcuts.every((s: any) => s.name && String(s.url).startsWith('/') && !/^\/\//.test(s.url)) && m.shortcuts.some((s: any) => s.url === '/dueno.html') && existsSync(join(pub, 'dueno.html')), 'accesos directos');
+    for (const s of m.shortcuts) { const q = new URL(s.url, 'https://x').searchParams.get('abrir'); if (q) must(js.includes(`OPEN === '${q}'`), `la página atiende ?abrir=${q}`); }
+    must(/if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\);/.test(js), 'los accesos solo actúan en un dispositivo del dueño');
+    must(/<link rel="manifest" href="\.\/api\/app\.webmanifest">/.test(html) && /apple-touch-icon/.test(html) && !/user-scalable=no|maximum-scale/.test(html), 'la página enlaza el manifest y no bloquea el zoom');
+    // Modo negocio: su nombre, sin iconos ni accesos de Javier. Demo de un negocio: sin manifest.
+    const b: any = appManifest('Panadería Sol');
+    must(b.name === 'Panadería Sol' && !b.icons && !b.shortcuts && !JSON.stringify(b).includes('Javi'), 'manifest del negocio');
+    const demoSrc = readFileSync(join(__dirname, '..', '..', 'src', 'demo', 'demo-page.controller.ts'), 'utf8');
+    must(/manifest\|apple-touch-icon/.test(demoSrc), 'la página de una demo quita el manifest');
+    // Modo compacto: solo con ratón y ventana pequeña; oculta chat, llamada y paneles, deja estado y subtítulos, y avisa si llega un panel.
+    const cjs = readFileSync(join(pub, 'js', 'compacto.js'), 'utf8'), css = readFileSync(join(pub, 'css', 'style.css'), 'utf8');
+    must(/\(pointer: fine\) and \(max-width: 520px\) and \(max-height: 620px\)/.test(cjs) && /Agranda la ventana para ver/.test(cjs) && /attributeFilter: \['hidden'\]/.test(cjs) && !/innerHTML/.test(cjs), 'modo compacto: condición y aviso');
+    must(/body\.compact [^{]*#chat[^{]*#call[^{]*\{ display: none !important; \}/s.test(css) && /body\.compact \.subtitles \{ display: block !important;/.test(css) && /body\.compact #stage \{ transform: none !important;/.test(css) && /#music\[data-source="spotify"\]/.test(css.split('modo compacto')[1] ?? ''), 'modo compacto: estilos (el reproductor de YouTube no se oculta)');
+    // Avisos del Mac: solo con la cookie de un dispositivo del dueño, solo lectura, sin service worker ni push.
+    const { OwnerNoticesController } = await import('../notices/notices.controller');
+    const asked: any[] = [], fakeN: any = { lastId: async () => 41, quiet: () => false, wait: async (after: number, ms: number) => { asked.push([after, ms]); return [{ id: 42, at: '', source: 'leads', title: 'Interesado nuevo', body: 'Ana', word: 'Nuevo', tone: 'info', untrusted: false, ref: { kind: 'lead', id: '7' } }]; }, seen: async () => { throw new Error('no debe marcar vistos'); } };
+    const fakeO: any = { verify: (c?: string) => (c === 'buena' ? { id: 'd1' } : undefined) }, rq = (cookie?: string) => ({ headers: { cookie }, on: () => undefined }) as any;
+    const onc = new OwnerNoticesController(fakeN, fakeO, {} as any);
+    let denied = 0; for (const c of [undefined, 'mala']) { try { await onc.list(rq(c), '0', '0'); } catch (e: any) { if (e.getStatus?.() === 401) denied++; } }
+    try { await new OwnerNoticesController(fakeN, fakeO, { business: { nombre: 'x' } } as any).list(rq('buena'), '0', '0'); } catch (e: any) { if (e.getStatus?.() === 401) denied++; }
+    must(denied === 3 && !asked.length, 'sin cookie del dueño, o en modo negocio: 401 y no se consulta nada');
+    const first: any = await onc.list(rq('buena')), got: any = await onc.list(rq('buena'), '41', '99');
+    must(first.last === 41 && first.notices.length === 0 && got.notices.length === 1 && got.notices[0].id === 42 && got.notices[0].title === 'Interesado nuevo' && !('ref' in got.notices[0]) && asked[0][0] === 41 && asked[0][1] === 25_000, `avisos del dueño: ${JSON.stringify(got)} ${JSON.stringify(asked)}`);
+    const ajs = readFileSync(join(pub, 'js', 'avisos-mac.js'), 'utf8');
+    must(!/serviceWorker|pushManager|innerHTML/.test(ajs) && /if \(front\(\)\) return;/.test(ajs) && /setAppBadge/.test(ajs) && /Notification\.requestPermission\(\)/.test(ajs) && /display-mode: standalone/.test(js) && /if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\); deskNotices\(\); \}/.test(js), 'avisos del Mac: solo en la app instalada del dueño, con la ventana atrás, sin service worker');
+    const stripped = html.replace(/[ \t]*<link rel="(?:manifest|apple-touch-icon)"[^>]*>\n?/g, '');
+    must(!/manifest|apple-touch-icon/.test(stripped.split('</head>')[0]), 'sin enlaces de instalación tras quitarlos');
+  });
+
   await check('Modo negocio: el mismo motor como asistente de un cliente, sin nada de Javier, con su marca, su voz y sus documentos', async () => {
     const { loadBusiness } = await import('../business/business');
     const { BusinessService } = await import('../business/business.service');
@@ -6268,7 +6309,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8'), cj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'chat.js'), 'utf8'), aj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'audio.js'), 'utf8');
     must(/if \(msg\?\.type === 'text'\) \{ this\.onTyped\(client, s, msg\.text, msg\.files\); return; \}/.test(gw) && /if \(canType\(s\)\) \{ s\.stt = undefined; s\.deaf = true; this\.send\(client, \{ type: 'deaf' \}\); return; \}/.test(gw) && /this\.alerts\.failNow\([^\n]*\n[^\n]*\n\s+if \(canType\(s\)\)/.test(gw), 'con la escucha rechazada, la sesión del dueño sigue abierta para escribir (y la alerta sale igual); a los demás se les cierra con el aviso');
     must(/if \(turn\.spoken && canType\(s\)\) this\.send\(client, \{ type: 'reply', id: turn\.id, text: turn\.spoken \}\)/.test(gw), 'la respuesta va también como texto, solo al dueño en la página');
-    must(/fetch\(new URL\('owner\/devices', location\.href\)[^\n]*if \(r\.ok\) chat\.show\(true\)/.test(mj) && /if \(!CAR && !DEMO_PAGE && !NEGOCIO\) fetch/.test(mj) && /socket\.send\(\{ type: 'text', text, files \}\)/.test(mj) && /case 'deaf':/.test(mj) && /case 'reply':/.test(mj), 'la caja solo aparece en un dispositivo registrado del dueño (ni carro, ni demo, ni modo negocio)');
+    must(/fetch\(new URL\('owner\/devices', location\.href\)[^\n]*if \(r\.ok\) \{ chat\.show\(true\);/.test(mj) && /if \(!CAR && !DEMO_PAGE && !NEGOCIO\) fetch/.test(mj) && /socket\.send\(\{ type: 'text', text, files \}\)/.test(mj) && /case 'deaf':/.test(mj) && /case 'reply':/.test(mj), 'la caja solo aparece en un dispositivo registrado del dueño (ni carro, ni demo, ni modo negocio)');
     must(!/innerHTML/.test(cj) && /textContent: t/.test(cj) && /e\.key === 'Enter' && !e\.shiftKey/.test(cj) && /setMuted\(m\) \{ this\.out\.gain\.value = m \? 0 : 1; \}/.test(aj) && /src\.connect\(this\.out\)/.test(aj), 'el chat dibuja el texto sin interpretarlo, Enter envía, y la voz se puede silenciar');
     return 'solo el dueño en la página; lo escrito entra como una frase dicha (limpio, hasta 2.000 caracteres), corta al avatar si hablaba y lo despierta si estaba suspendido; no pasa por la escucha, así que sirve con Deepgram caído (la sesión del dueño queda abierta en solo texto); la respuesta llega también como texto; la caja aparece solo en un dispositivo registrado y la voz se puede silenciar';
   });

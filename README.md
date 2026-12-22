@@ -168,6 +168,7 @@ Modo cripto (en construcción, solo dueño y solo lectura): análisis de riesgo 
 
 Escucha con respaldo: si Deepgram se queda sin saldo, el avatar sigue oyendo con OpenAI. [docs/escucha.md](docs/escucha.md)
 Salud: los datos de tu iPhone y tu Apple Watch, contados por el avatar y en un panel. [docs/salud.md](docs/salud.md)
+App de Mac: instala el avatar en el Dock con Safari, con accesos directos al chat, el resumen y el panel. [docs/app-mac.md](docs/app-mac.md)
 Flujos de n8n: el avatar busca plantillas, el taller construye el flujo y queda como borrador en tu n8n. [docs/n8n.md](docs/n8n.md)
 
 ## El panel del dueño

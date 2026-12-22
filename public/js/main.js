@@ -17,6 +17,8 @@ import { createCall } from './call.js';
 import { createDiag } from './diag.js';
 import { createLook } from './look.js';
 import { createChat } from './chat.js';
+import { createCompact } from './compacto.js';
+import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
 const STATE_TEXT = { idle: 'En espera', listening: 'Escuchando', thinking: 'Pensando', speaking: 'Hablando', away: 'Suspendido' };
@@ -442,7 +444,25 @@ const chat = createChat($('chat'), {
   onMute: (m) => { voiceMuted = m; serverPlayer?.setMuted(m); },
 });
 // La caja solo aparece en un dispositivo registrado del dueño (la cookie no se puede leer desde aquí: se pregunta al servidor).
-if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) chat.show(true); }).catch(() => undefined);
+// Accesos directos de la app instalada (manifest → shortcuts): ?abrir=chat deja el cursor en la caja; ?abrir=resumen pide el
+// resumen del día. Solo valen en un dispositivo del dueño; para cualquier otro la página abre como siempre.
+const OPEN = new URLSearchParams(location.search).get('abrir');
+function openShortcut() {
+  if (OPEN === 'chat') chat.focus();
+  else if (OPEN === 'resumen') chat.submit('Dame el resumen del día.');
+  if (OPEN) try { history.replaceState(null, '', location.pathname); } catch { /* da igual */ } // recargar no lo repite
+}
+// App instalada: modo compacto con la ventana pequeña, y avisos del Mac (notificación e insignia del Dock) para el dueño.
+const QS = new URLSearchParams(location.search);
+createCompact({ force: QS.get('compacto') === '1' });
+const INSTALLED = matchMedia('(display-mode: standalone)').matches || QS.get('avisos') === '1';
+function deskNotices() {
+  if (!INSTALLED) return;
+  const desk = createDeskNotices(); if (!desk.supported) return;
+  desk.start();
+  if (desk.askable) chat.action('Activar avisos', async (btn) => { const p = await desk.request(); btn.remove(); chat.note(p === 'granted' ? 'Listo: con la ventana atrás, los avisos te llegan como notificación del Mac.' : 'Los avisos quedaron sin permiso. Se cambia en Ajustes del Sistema → Notificaciones.'); });
+}
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); } }).catch(() => undefined);
 
 function startSession() {
   if (live || connecting) return;

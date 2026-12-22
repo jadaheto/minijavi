@@ -402,3 +402,9 @@ línea tiene este acceso, igual que con Telegram.
 **Términos de WhatsApp (leídos el 2026-12-21):** la sección 4.7 de los términos de la plataforma prohíbe ofrecer
 asistentes de IA de propósito general cuando esa es la función principal, y lo decide Meta. Este número atiende clientes
 y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una decisión tuya encenderlo.
+
+
+## App de Mac
+
+El avatar se instala en el Dock con Safari y trae accesos directos al chat escrito, al resumen del día y al panel, un modo
+compacto para dejarlo en una esquina y avisos del Mac en modo dueño. Guía: [app-mac.md](app-mac.md).
