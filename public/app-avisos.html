@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="robots" content="noindex">
+  <title>Avisos de Javi</title>
+</head>
+<body>
+  <!-- Página sin pantalla que carga la app de Mac en segundo plano: solo espera los avisos del dueño y se los pasa a la
+       app, que los muestra como notificación del Mac. Fuera de la app no hace nada. Sin dispositivo del dueño, tampoco. -->
+  <script type="module">
+    import { createDeskNotices } from './js/avisos-mac.js';
+    const puente = window.webkit?.messageHandlers?.javi;
+    if (puente) createDeskNotices({ bridge: (m) => puente.postMessage(m) }).start();
+  </script>
+</body>
+</html>

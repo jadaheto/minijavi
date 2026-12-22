@@ -1,0 +1,284 @@
+// Javi para Mac: una ventana nativa que muestra el avatar (la misma página del servidor) y agrega lo que una página no
+// puede: quedarse en una esquina encima de las demás ventanas. No lleva lógica ni claves: todo corre en el servidor.
+//
+// Seguridad: solo se navega dentro del sitio del avatar (lo demás se abre en el navegador del sistema) y el micrófono y la
+// cámara solo se conceden a ese sitio. La dirección se fija al compilar (Info.plist → JaviURL); la app no deja cambiarla.
+import AppKit
+import WebKit
+import Carbon.HIToolbox
+import ServiceManagement
+import UserNotifications
+
+let info = Bundle.main.infoDictionary ?? [:]
+let home = URL(string: (info["JaviURL"] as? String) ?? "") ?? URL(string: "https://yo.minijavi.com")!
+let fondo = NSColor(srgbRed: 0x10 / 255, green: 0x14 / 255, blue: 0x18 / 255, alpha: 1)
+
+enum Modo: String { case esquina, grande, completa }
+
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
+    var window: NSWindow!
+    var web: WKWebView!
+    var modo: Modo = .esquina
+    var pendiente: Modo?            // tamaño que se aplica al salir de pantalla completa
+    var cargada = false             // la ventana se cerró: la página se descargó (no queda oyendo)
+    let prefs = UserDefaults.standard
+    var encima: Bool { get { prefs.object(forKey: "encima") as? Bool ?? true } set { prefs.set(newValue, forKey: "encima") } }
+    var oyente: WKWebView!          // página sin pantalla que espera los avisos del dueño (sin micrófono ni cámara)
+    var oyenteVivo = false, oyenteIntento = Date.distantPast
+    var sinVer = 0, llegados = 0
+    var yaVistos = Set<Int>()      // un mismo aviso no cuenta dos veces
+    var estado: NSStatusItem!
+    var tecla: EventHotKeyRef?
+    var teclaLista = false
+    var escucharAlCargar = false    // se llamó con la tecla: al cargar la página, empieza a escuchar sin otro clic
+    var escuchar: Bool { get { prefs.object(forKey: "escuchar") as? Bool ?? true } set { prefs.set(newValue, forKey: "escuchar") } }
+    let alInicio = CommandLine.arguments.contains("--oculto")   // abierta por el arranque de sesión: sin ventana
+    let prueba: String? = { let a = CommandLine.arguments; if let i = a.firstIndex(of: "--prueba"), i + 1 < a.count { return a[i + 1] }; return nil }()
+
+    // ---------- arranque ----------
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let cfg = WKWebViewConfiguration()
+        cfg.mediaTypesRequiringUserActionForPlayback = []          // la voz del avatar suena sin esperar un clic
+        cfg.applicationNameForUserAgent = "JaviMac/1"
+        // La página puede saber que corre dentro de la app (no cambia permisos: es solo una marca).
+        cfg.userContentController.addUserScript(WKUserScript(source: "window.__javiMac = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web = WKWebView(frame: .zero, configuration: cfg)
+        web.uiDelegate = self; web.navigationDelegate = self
+        web.setValue(false, forKey: "drawsBackground")              // mientras carga se ve el fondo de la ventana, no blanco
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 430), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "Javi"; window.delegate = self; window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua); window.titlebarAppearsTransparent = true; window.backgroundColor = fondo
+        window.minSize = NSSize(width: 300, height: 320)
+        window.contentView = web
+        NSApp.mainMenu = menu()
+        aplicar(Modo(rawValue: prefs.string(forKey: "modo") ?? "") ?? .esquina, guardar: false)
+        barraDeMenus(); registrarTecla(); if prueba == nil { avisos() }
+        // Abierta al iniciar sesión (o con --oculto): queda en la barra de menús, sin ventana y sin oír, hasta que la llames.
+        if !(alInicio || NSApp.isHidden || (NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)) { mostrar() }
+        if let salida = prueba {
+            // Autoprueba de avisos (solo contra un servidor local de pruebas): registra este visor como dispositivo del dueño
+            // con la clave de prueba, arranca la espera de avisos sin pedir permisos y anota cuántos llegaron.
+            if let clave = ProcessInfo.processInfo.environment["JAVI_PRUEBA_CLAVE"], home.host == "127.0.0.1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.web.evaluateJavaScript("fetch('/owner/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: '\(clave)', name: 'app de Mac (prueba)' }) })") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { let cfg = WKWebViewConfiguration(); cfg.userContentController.add(self, name: "javi"); self.oyente = WKWebView(frame: .zero, configuration: cfg); self.escucharAvisos(); NSApp.deactivate() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 40) { self.autoprueba(salida) }
+            } else { DispatchQueue.main.asyncAfter(deadline: .now() + 7) { self.autoprueba(salida) } }
+        }
+    }
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows visible: Bool) -> Bool { mostrar(); return true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }
+
+    func mostrar(_ ruta: String? = nil) {
+        if !cargada || ruta != nil { ir(ruta ?? "/") }
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
+    func ir(_ ruta: String) { cargada = true; web.load(URLRequest(url: URL(string: ruta, relativeTo: home) ?? home)) }
+
+    var visible: Bool { window.isVisible && !window.isMiniaturized }
+    /// La tecla global y el icono de la barra: si está al frente se guarda (y deja de oír); si no, aparece.
+    func alternar() {
+        if visible && NSApp.isActive { _ = windowShouldClose(window); return }
+        if visible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        escucharAlCargar = escuchar && !cargada
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        mostrar()
+    }
+    func webView(_ w: WKWebView, didFinish nav: WKNavigation!) {
+        // Tras registrar el dispositivo en el panel, la espera de avisos se vuelve a intentar (como mucho una vez por minuto).
+        if w === web, propio(w.url), oyente != nil, !oyenteVivo, Date().timeIntervalSince(oyenteIntento) > 60 { escucharAvisos() }
+        guard w === web else { return }
+        guard escucharAlCargar, propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
+        escucharAlCargar = false
+        // Equivale a pulsar «Hablar con Javier»: lo pidió Javier con la tecla. Se espera a que la página termine de armarse.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { w.evaluateJavaScript("(() => { const g = document.getElementById('gate'); if (g && getComputedStyle(g).display !== 'none') document.getElementById('btn-start')?.click(); })()") }
+    }
+
+    // ---------- avisos del Mac ----------
+    // Una segunda página, sin pantalla, espera los avisos del avatar con la sesión del dueño (comparte las cookies de la
+    // ventana) y se los pasa a la app. Así llegan aunque la ventana esté cerrada. Sin dispositivo del dueño no llega nada.
+    func avisos() {
+        let centro = UNUserNotificationCenter.current(); centro.delegate = self
+        centro.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let cfg = WKWebViewConfiguration(); cfg.userContentController.add(self, name: "javi")
+        oyente = WKWebView(frame: .zero, configuration: cfg)
+        escucharAvisos()
+    }
+    func escucharAvisos() { oyenteVivo = true; oyenteIntento = Date(); oyente?.load(URLRequest(url: URL(string: "/app-avisos.html", relativeTo: home)!)) }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard m.frameInfo.isMainFrame, propio(m.frameInfo.request.url), let d = m.body as? [String: Any], let tipo = d["tipo"] as? String else { return }
+        if tipo == "sin_dueno" { oyenteVivo = false; return }   // este Mac aún no está registrado como dispositivo del dueño
+        guard tipo == "aviso" else { return }
+        let num = (d["id"] as? Int) ?? 0
+        if num > 0 { if yaVistos.contains(num) { return }; yaVistos.insert(num); if yaVistos.count > 500 { yaVistos.removeAll() } }
+        llegados += 1
+        if visible && NSApp.isActive { return }                  // con la ventana al frente ya se ve y se oye ahí
+        sinVer += 1; NSApp.dockTile.badgeLabel = String(sinVer)
+        if prueba != nil { return }
+        let n = UNMutableNotificationContent()
+        n.title = String(((d["titulo"] as? String) ?? "Javi").prefix(80)); n.body = String(((d["cuerpo"] as? String) ?? "").prefix(200)); n.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "aviso-\(num > 0 ? num : Int(Date().timeIntervalSince1970))", content: n, trigger: nil), withCompletionHandler: nil)
+    }
+    func limpiarInsignia() { sinVer = 0; NSApp.dockTile.badgeLabel = nil }
+    func windowDidBecomeKey(_ note: Notification) { limpiarInsignia() }
+    /// Tocar la notificación trae la ventana.
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) { DispatchQueue.main.async { self.mostrar() }; done() }
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .sound]) }
+
+    // ---------- tecla global (⌥ Espacio) ----------
+    // Con el registro de teclas de Carbon no hace falta el permiso de Accesibilidad (un monitor global de teclado sí lo pide).
+    func registrarTecla() {
+        var tipo = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, datos in
+            if let d = datos { let a = Unmanaged<App>.fromOpaque(d).takeUnretainedValue(); DispatchQueue.main.async { a.alternar() } }
+            return noErr
+        }, 1, &tipo, Unmanaged.passUnretained(self).toOpaque(), nil)
+        let id = EventHotKeyID(signature: OSType(0x4A415649), id: 1) // 'JAVI'
+        teclaLista = RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &tecla) == noErr
+    }
+
+    // ---------- barra de menús ----------
+    func barraDeMenus() {
+        estado = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let img = NSImage(systemSymbolName: "eyeglasses", accessibilityDescription: "Javi") { img.isTemplate = true; estado.button?.image = img } else { estado.button?.title = "Javi" }
+        let m = NSMenu(); m.delegate = self
+        func item(_ t: String, _ sel: Selector, tag: Int = 0) -> NSMenuItem { let i = NSMenuItem(title: t, action: sel, keyEquivalent: ""); i.target = self; i.tag = tag; return i }
+        m.addItem(item("Mostrar u ocultar   ⌥ Espacio", #selector(mAlternar)))
+        m.addItem(.separator())
+        m.addItem(item("Chat escrito", #selector(mIr(_:)), tag: 1)); m.addItem(item("Resumen del día", #selector(mIr(_:)), tag: 2)); m.addItem(item("Panel del dueño", #selector(mIr(_:)), tag: 3))
+        m.addItem(.separator())
+        m.addItem(item("En la esquina", #selector(mModo(_:)), tag: 1)); m.addItem(item("Grande", #selector(mModo(_:)), tag: 2)); m.addItem(item("Pantalla completa", #selector(mModo(_:)), tag: 3))
+        m.addItem(.separator())
+        m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
+        m.addItem(.separator())
+        m.addItem(NSMenuItem(title: "Salir de Javi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        estado.menu = m
+    }
+    @objc func mAlternar() { alternar() }
+    @objc func mEscuchar(_ s: NSMenuItem) { escuchar.toggle() }
+    /// Abrir al iniciar sesión (macOS 13+). Si el sistema no lo permite, se dice y se abre el ajuste para hacerlo a mano.
+    @objc func mLogin(_ s: NSMenuItem) {
+        do { if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } }
+        catch {
+            let a = NSAlert(); a.messageText = "No se pudo cambiar el arranque al iniciar sesión"; a.informativeText = "\(error.localizedDescription)\n\nPuedes agregarla a mano en Ajustes del Sistema → General → Ítems de inicio."
+            a.addButton(withTitle: "Abrir ajustes"); a.addButton(withTitle: "Cerrar")
+            if a.runModal() == .alertFirstButtonReturn { SMAppService.openSystemSettingsLoginItems() }
+        }
+    }
+
+    // Cerrar la ventana termina la conversación: la página se descarga para que el micrófono no quede abierto a escondidas.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        recordar(); window.orderOut(nil); cargada = false
+        web.loadHTMLString("<body style='background:#101418'></body>", baseURL: nil)
+        return false
+    }
+
+    // ---------- tamaños ----------
+    func marcoInicial(_ m: Modo) -> NSRect {
+        let v = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if m == .esquina { return NSRect(x: v.maxX - 340 - 16, y: v.minY + 16, width: 340, height: 430) }
+        let w = min(1180, v.width - 80), h = min(760, v.height - 80)
+        return NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h)
+    }
+    func recordar() { if modo != .completa && !window.styleMask.contains(.fullScreen) { prefs.set(NSStringFromRect(window.frame), forKey: "marco.\(modo.rawValue)") } }
+    func aplicar(_ m: Modo, guardar: Bool = true) {
+        if guardar { recordar() }
+        if window.styleMask.contains(.fullScreen) {                 // primero hay que salir de pantalla completa
+            if m == .completa { return }
+            pendiente = m; window.toggleFullScreen(nil); return
+        }
+        modo = m; prefs.set(m.rawValue, forKey: "modo")
+        if m == .completa {
+            window.level = .normal; window.collectionBehavior = [.fullScreenPrimary]
+            window.toggleFullScreen(nil); return
+        }
+        // En la esquina queda encima de las demás ventanas y en todos los escritorios; en grande es una ventana normal.
+        let flota = m == .esquina && encima
+        window.level = flota ? .floating : .normal
+        window.collectionBehavior = flota ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenPrimary]
+        var marco = marcoInicial(m)
+        if let s = prefs.string(forKey: "marco.\(m.rawValue)") { let r = NSRectFromString(s); if r.width >= 300, r.height >= 320, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { marco = r } }
+        window.setFrame(marco, display: true, animate: window.isVisible)
+    }
+    func windowDidExitFullScreen(_ note: Notification) { let m = pendiente ?? .grande; pendiente = nil; modo = .grande; aplicar(m, guardar: false) }
+    func windowDidEnterFullScreen(_ note: Notification) { modo = .completa; prefs.set(Modo.completa.rawValue, forKey: "modo") }
+    func applicationWillTerminate(_ note: Notification) { recordar() }
+
+    // ---------- menú ----------
+    func menu() -> NSMenu {
+        let barra = NSMenu()
+        func sub(_ titulo: String, _ items: [NSMenuItem]) { let m = NSMenu(title: titulo); items.forEach { m.addItem($0) }; let i = NSMenuItem(); i.submenu = m; barra.addItem(i) }
+        func item(_ t: String, _ sel: Selector, _ tecla: String = "", tag: Int = 0) -> NSMenuItem { let i = NSMenuItem(title: t, action: sel, keyEquivalent: tecla); i.tag = tag; if sel.description.hasPrefix("m") { i.target = self }; return i }
+        sub("Javi", [item("Acerca de Javi", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+                     item("Ocultar Javi", #selector(NSApplication.hide(_:)), "h"), .separator(), item("Salir de Javi", #selector(NSApplication.terminate(_:)), "q")])
+        sub("Edición", [item("Deshacer", Selector(("undo:")), "z"), item("Rehacer", Selector(("redo:")), "Z"), .separator(),
+                        item("Cortar", #selector(NSText.cut(_:)), "x"), item("Copiar", #selector(NSText.copy(_:)), "c"), item("Pegar", #selector(NSText.paste(_:)), "v"), item("Seleccionar todo", #selector(NSText.selectAll(_:)), "a")])
+        sub("Ir", [item("Avatar", #selector(mIr(_:)), "0", tag: 0), item("Chat escrito", #selector(mIr(_:)), "j", tag: 1), item("Resumen del día", #selector(mIr(_:)), "d", tag: 2),
+                   item("Panel del dueño", #selector(mIr(_:)), "p", tag: 3), .separator(), item("Recargar", #selector(mRecargar), "r")])
+        sub("Ventana", [item("En la esquina", #selector(mModo(_:)), "1", tag: 1), item("Grande", #selector(mModo(_:)), "2", tag: 2), item("Pantalla completa", #selector(mModo(_:)), "3", tag: 3),
+                        .separator(), item("Siempre encima (en la esquina)", #selector(mEncima(_:))), .separator(),
+                        item("Minimizar", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Cerrar", #selector(NSWindow.performClose(_:)), "w")])
+        return barra
+    }
+    @objc func mIr(_ s: NSMenuItem) { mostrar(["/", "/?abrir=chat", "/?abrir=resumen", "/dueno.html"][s.tag]) }
+    @objc func mRecargar() { if cargada { web.reload() } else { mostrar() } }
+    @objc func mModo(_ s: NSMenuItem) { aplicar([.esquina, .grande, .completa][s.tag - 1]); mostrar() }
+    @objc func mEncima(_ s: NSMenuItem) { encima.toggle(); if modo == .esquina { aplicar(.esquina) } }
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        if i.action == #selector(mModo(_:)) { i.state = [.esquina, .grande, .completa][i.tag - 1] == modo ? .on : .off }
+        if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
+        if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
+        if i.action == #selector(mLogin(_:)) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+        if i.action == #selector(mAlternar) { i.title = teclaLista ? "Mostrar u ocultar   ⌥ Espacio" : "Mostrar u ocultar (la tecla ⌥ Espacio está ocupada)" }
+        return true
+    }
+
+    // ---------- la página ----------
+    func propio(_ url: URL?) -> Bool { guard let u = url else { return false }; return u.scheme == home.scheme && u.host == home.host && u.port == home.port }
+    /// Solo se navega dentro del sitio del avatar; cualquier otro enlace se abre en el navegador del sistema.
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        if action.targetFrame?.isMainFrame == false || url?.scheme == "about" || propio(url) { decisionHandler(.allow); return }
+        if let u = url, ["http", "https", "mailto", "tel"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) }
+        decisionHandler(.cancel)
+    }
+    /// Un enlace que pide ventana nueva (carátula de Spotify, «abrir en…»): al navegador del sistema, o aquí si es del sitio.
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let u = action.request.url { if propio(u) { w.load(URLRequest(url: u)) } else if ["http", "https"].contains(u.scheme ?? "") { NSWorkspace.shared.open(u) } }
+        return nil
+    }
+    /// Micrófono y cámara: solo para el sitio del avatar (además, el Mac pregunta la primera vez).
+    @available(macOS 12.0, *)
+    func webView(_ w: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let ok = frame.isMainFrame && origin.protocol == home.scheme && origin.host == home.host && origin.port == (home.port ?? 0)
+        decisionHandler(ok ? .grant : .deny)
+    }
+    /// El clip del chat (adjuntar archivos).
+    func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = p.allowsMultipleSelection; panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { r in completionHandler(r == .OK ? panel.urls : nil) }
+    }
+    func webView(_ w: WKWebView, didFailProvisionalNavigation nav: WKNavigation!, withError error: Error) {
+        let html = "<body style='margin:0;height:100vh;display:grid;place-items:center;background:#101418;color:#f2f4f7;font:15px -apple-system'><div style='text-align:center;padding:24px'><p>No pude abrir el avatar.</p><p style='color:#9aa5b1'>Revisa la conexión y pulsa ⌘R.</p></div></body>"
+        w.loadHTMLString(html, baseURL: nil); cargada = false
+    }
+
+    // ---------- autoprueba (solo con --prueba <carpeta>): deja una foto de la ventana y su estado, y sale ----------
+    func autoprueba(_ carpeta: String) {
+        let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
+        web.evaluateJavaScript(js) { r, e in
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
+            self.web.takeSnapshot(with: nil) { img, _ in
+                if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegado = App()
+app.delegate = delegado
+app.setActivationPolicy(.regular)
+app.run()

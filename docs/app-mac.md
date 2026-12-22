@@ -55,6 +55,30 @@ cambia en Ajustes del Sistema → Notificaciones → Javi.
 La app guarda su propia sesión, aparte de Safari. Si no ves «Modo Javier», abre el acceso «Panel del dueño» y registra
 el dispositivo una vez ahí.
 
+## App nativa (la que queda en una esquina, siempre encima)
+
+Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la misma página y agrega:
+
+- **Tres tamaños** (menú Ventana o el icono de la barra de menús): *En la esquina* ⌘1, *Grande* ⌘2 y *Pantalla completa* ⌘3.
+  En la esquina queda **encima de las demás ventanas** y en todos los escritorios (se apaga en Ventana → «Siempre encima»),
+  y usa el modo compacto. Recuerda dónde la dejaste.
+- **Tecla global ⌥ Espacio**: la trae desde cualquier app; si ya está al frente, la guarda. Al llamarla con la tecla
+  empieza a escuchar sin otro clic (se apaga en el icono de la barra → «Empezar a escuchar al llamarlo»).
+- **Icono en la barra de menús** (unas gafas): mostrar u ocultar, chat, resumen, panel, tamaños, abrir al iniciar sesión, salir.
+- **Avisos del Mac aunque la ventana esté cerrada**: notificación y número en el icono, mientras la app siga abierta en
+  la barra de menús. Tocar la notificación trae la ventana.
+- **Cerrar la ventana termina la conversación**: el micrófono no queda abierto a escondidas.
+
+Para instalarla (una vez, y cada vez que cambie la app, no el avatar): en la carpeta `mac/` del proyecto,
+`./compilar.sh instalar`. Queda en `~/Applications/Javi.app`. Detalle en [mac/LEEME.md](../mac/LEEME.md).
+
+- Primera vez: el Mac pide permiso para el micrófono y para las notificaciones. Registra el dispositivo en
+  Ir → Panel del dueño para tener el modo dueño y los avisos.
+- Solo navega dentro del sitio del avatar; cualquier otro enlace se abre en tu navegador. El micrófono y la cámara solo
+  se conceden a ese sitio.
+- Límites: no pide tu ubicación (el trayecto pregunta el lugar); la firma es local, así que solo sirve en tu Mac; al
+  recompilarla el Mac puede volver a pedir permisos.
+
 ## Límites
 
 - Un acceso directo abre la app sin que hayas tocado la ventana, y el Mac no deja sonar audio hasta el primer toque: el
