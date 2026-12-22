@@ -362,3 +362,37 @@ token de producción.
 Antes la lista solo existía dentro de la respuesta del avatar y en el mensaje siguiente él ya no la tenía: por eso abría
 otra noticia y mandaba enlaces que no correspondían.
 
+
+
+## WhatsApp en modo dueño
+
+Lo mismo que Telegram, pero escribiéndole **desde tu número** al número de WhatsApp del avatar.
+
+**Cómo se enciende:** en el servidor, `WHATSAPP_DUENO=573001234567` (tu número con indicativo, solo dígitos). Necesita lo
+que ya usa el WhatsApp del avatar (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`) y `OWNER_SECRET`.
+`WHATSAPP_DUENO_CHAT=0` lo apaga sin quitar el número. En modo negocio no existe.
+
+**Qué hace:**
+- Un mensaje que llega de ese número, con la firma de Meta, entra a tu chat de dueño: mismas herramientas, mismos «sí» de
+  confirmación y mismas defensas que Telegram. Cualquier otro número sigue con el asistente de visitantes.
+- Texto, notas de voz, fotos y archivos, de ida y vuelta (imágenes generadas, mapas, enlaces).
+- Tiene su propio hilo (no se mezcla con el de Telegram) y la misma memoria; queda en «Mis conversaciones» como «por WhatsApp».
+- WhatsApp no tiene menú de «/»: escribe la palabra sola. `ayuda`, `nuevo`, `agenda`, `correo`, `tareas`, `noticias`,
+  `ia`, `rutinas`, `voz siempre` / `voz nunca` / `voz auto`.
+- Si respondes a un mensaje del avatar con la función de responder, ese mensaje va como contexto.
+
+**Límites:**
+- **Ventana de 24 horas.** WhatsApp solo deja responder dentro de las 24 horas siguientes a tu último mensaje. Los avisos
+  por iniciativa propia (resumen de la mañana, alertas, rutinas) siguen llegando por Telegram. El aviso de un encargo del
+  taller lanzado desde WhatsApp llega ahí solo si la ventana sigue abierta.
+- **Sin botones todavía.** Las noticias salen como lista numerada; pides «abre la tres».
+- Tu número deja de recibir el asistente de visitantes; para probarlo usa otro teléfono.
+- Si WhatsApp no entrega tu número en el aviso (puede pasar si usas nombre de usuario de WhatsApp), el mensaje se trata
+  como el de un visitante.
+
+**Seguridad:** quién escribe lo certifica Meta; solo cuentan los avisos firmados por Meta. Quien tenga tu teléfono o tu
+línea tiene este acceso, igual que con Telegram.
+
+**Términos de WhatsApp (leídos el 2026-12-21):** la sección 4.7 de los términos de la plataforma prohíbe ofrecer
+asistentes de IA de propósito general cuando esa es la función principal, y lo decide Meta. Este número atiende clientes
+y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una decisión tuya encenderlo.

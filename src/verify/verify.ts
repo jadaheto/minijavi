@@ -1673,7 +1673,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(ws.queueList().every((i) => !['propuesta', 'aprobada', 'en_curso'].includes(i.status) || i.slug !== 'cola-ciclo'), 'al final nada pendiente');
     await ws.remove('cola-ciclo');
     const tools = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8'), octl = readFileSync(join(__dirname, '..', '..', 'src', 'owner', 'owner.controller.ts'), 'utf8'), tg = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
-    must(/if \(ctx\.auto\) return 'NO se cambió la cola/.test(tools) && /NO se aprobó: en esta misma respuesta leíste texto de terceros/.test(tools) && /cola_taller: \{\}/.test(tg) && /d\.queued\?\.via !== 'telegram'/.test(tg) && /@Post\('taller\/cola'\)\s+queueAct\([^\n]*\n\s+this\.require\(req\);/.test(octl), 'no se aprueba en avisos automáticos ni tras leer terceros; sirve por Telegram y avisa ahí; el panel exige dispositivo registrado');
+    must(/if \(ctx\.auto\) return 'NO se cambió la cola/.test(tools) && /NO se aprobó: en esta misma respuesta leíste texto de terceros/.test(tools) && /cola_taller: \{\}/.test(tg) && /d\.queued\?\.via !== this\.chan\.id/.test(tg) && /@Post\('taller\/cola'\)\s+queueAct\([^\n]*\n\s+this\.require\(req\);/.test(octl), 'no se aprueba en avisos automáticos ni tras leer terceros; sirve por Telegram y avisa ahí; el panel exige dispositivo registrado');
     return 'propone hasta 3 con tope de profundidad; nada corre sin aprobar; aprobada corre sola al quedar libre el taller; la de Javier va aprobada; un proyecto en espera no arranca';
   });
 
@@ -7079,6 +7079,66 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'solo el chat privado configurado y de una persona; lista fija de consultas, memoria, ideas, rutinas, taller y tareas de ADK (sin imágenes, archivos ni conexiones); lo leído marca la respuesta, no se mezcla con otra fuente ni sale copiado después; mensajes seguidos juntos; hilo de 20 mensajes por 7 días; /nuevo; tope por hora; nota de voz → texto + nota de voz; foto descrita como dato';
   });
 
+  await check('WhatsApp en modo dueño: lo que Javier escribe desde SU número (con firma de Meta) entra a su chat con el mismo motor de Telegram; cualquier otro número sigue en el bot de visitantes', async () => {
+    const { WaOwnerTransport, WaOwnerChatService, WA_OWNER_SESSION } = await import('../whatsapp/wa-owner-chat.service');
+    const { WaChatService } = await import('../whatsapp/wa-chat.service');
+    const { BACKUP_TABLES } = await import('../ops/ops.service');
+    await P.db.query('DELETE FROM wa_owner_messages'); await P.db.query('DELETE FROM tg_messages');
+    // La variable: solo dígitos con indicativo; sin la firma de Meta configurada, sin modo dueño o en modo negocio no existe.
+    const old = { ...process.env }; const mk = (env: Record<string, string>) => { Object.assign(process.env, { OWNER_SECRET: 'x'.repeat(20), WHATSAPP_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: '111', WHATSAPP_APP_SECRET: 's', ...env }); try { return new ConfigService(); } finally { for (const k of Object.keys(process.env)) if (!(k in old)) delete process.env[k]; Object.assign(process.env, old); } };
+    const c1 = mk({ WHATSAPP_DUENO: '+57 300 457 6744' });
+    must(c1.whatsappOwner === '573004576744' && c1.whatsappOwnerChat && !mk({ WHATSAPP_DUENO: '' }).whatsappOwnerChat && !mk({ WHATSAPP_DUENO: '573004576744', WHATSAPP_APP_SECRET: '' }).whatsappOwnerChat && !mk({ WHATSAPP_DUENO: '573004576744', OWNER_SECRET: '' }).whatsappOwnerChat && !mk({ WHATSAPP_DUENO: '573004576744', WHATSAPP_DUENO_CHAT: '0' }).whatsappOwnerChat && !mk({ WHATSAPP_DUENO: '573004576744', MODO: 'negocio', NEGOCIO_ARCHIVO: 'clientes/ejemplo/negocio.json' }).whatsappOwnerChat, 'la variable y sus condiciones');
+    let bad = false; try { mk({ WHATSAPP_DUENO: '3004576' }); } catch { bad = true; } must(bad, 'un número sin indicativo no arranca');
+    // Transporte con un WhatsApp falso.
+    const sentWa: { to: string; kind: string; text: string }[] = [], reads: string[] = []; let failSend = false, nid = 0;
+    const fwa: any = { canSend: true, sendText: async (to: string, text: string) => { if (failSend) throw new Error('Meta respondió 400 (código 131047)'); sentWa.push({ to, kind: 'texto', text }); return `wamid.${++nid}`; },
+      sendImage: async (to: string, _b: Buffer, _m: string, caption: string) => { sentWa.push({ to, kind: 'imagen', text: caption }); return `wamid.${++nid}`; }, sendDocument: async (to: string, _b: Buffer, _m: string, name: string) => { sentWa.push({ to, kind: 'documento', text: name }); return `wamid.${++nid}`; },
+      sendAudio: async (to: string) => { sentWa.push({ to, kind: 'voz', text: '' }); return 'x'; }, markRead: async (id: string) => { reads.push(id); }, media: async (id: string, max: number) => { if (max < 10) throw new Error('el archivo es demasiado grande'); return { buf: Buffer.from(`medio ${id}`), mime: 'application/pdf' }; } };
+    const wcfg: any = { whatsappOwnerChat: true, whatsappOwner: '573004576744', whatsappPhoneNumberId: '111', telegramChatHour: 60, telegramChatDays: 7, systemPrompt: 'BASE.', costenoPrompt: '', ownerPrompt: 'DUEÑO.', ttsProvider: 'browser', publicUrl: '' };
+    const link = new WaOwnerTransport(wcfg, fwa, usage as any);
+    let script: any[][] = []; const ran: { name: string; ctx: any }[] = [], llmMsgs: any[][] = [];
+    const llm: any = { chat: async function* (m: any[]) { const step = script.shift(); if (!step) throw new Error('sin guion'); llmMsgs.push(m.map((x) => ({ ...x }))); for (const ev of step) yield ev; } };
+    const call = (name: string, args: any = {}) => [{ type: 'tool_calls', calls: [{ id: `t${Math.random()}`, name, arguments: JSON.stringify(args) }] }], say = (t: string) => [{ type: 'text', delta: t }];
+    const ftools: any = { definitions: async () => ['agenda', 'programar'].map((name) => ({ type: 'function', function: { name, description: '', parameters: {} } })), run: async (name: string, _raw: string, owner: boolean, ctx: any) => { ran.push({ name, ctx: { ...ctx } }); must(owner === true, 'modo dueño'); return { text: `ok ${name}` }; } };
+    const C = new WaOwnerChatService(wcfg, P.db, link, llm, ftools, usage as any); C.joinMs = 5; await C.onModuleInit();
+    const settle = async () => { await new Promise((r) => setTimeout(r, 40)); await C.idle(); await new Promise((r) => setTimeout(r, 10)); };
+    const W = new (WaChatService as any)(wcfg, ...Array(16).fill(undefined), link);
+    const value = (msgs: any[], pn = '111') => ({ metadata: { phone_number_id: pn }, contacts: [{ wa_id: msgs[0]?.from }], messages: msgs });
+    const m = (from: string, text: string, over: any = {}) => ({ from, id: `in.${Math.random()}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text }, ...over });
+    // Otro número, otro teléfono de la app, un mensaje viejo y uno repetido: no entran.
+    must(!W.ownerTake(value([m('573119998877', 'hola')])) && !W.ownerTake(value([m('573004576744', 'hola')], '999')) && !W.ownerTake(value([])) && !sentWa.length && !ran.length, 'otro número u otro teléfono de la app no es el dueño');
+    must(W.ownerTake(value([m('573004576744', 'viejo', { timestamp: String(Math.floor(Date.now() / 1000) - 7200) })])) && !llmMsgs.length, 'un reintento viejo de Meta se aparta pero no se contesta');
+    script = [call('agenda', { cuando: 'hoy' }), say('Hoy tienes **dos** citas.')];
+    const first = m('573004576744', 'qué tengo hoy'); must(W.ownerTake(value([first])) && W.ownerTake(value([first])), 'su mensaje se aparta (también repetido)'); await settle();
+    must(sentWa.length === 1 && sentWa[0].to === '573004576744' && sentWa[0].text === 'Hoy tienes dos citas.' && ran.length === 1 && ran[0].ctx.source === 'whatsapp' && ran[0].ctx.session === WA_OWNER_SESSION && reads.includes(first.id), `responde solo a su número, con el motor del dueño: ${JSON.stringify(sentWa)} ${ran.length}`);
+    must(/CHAT DE WHATSAPP/.test(llmMsgs[0][0].content) && !/Telegram|TELEGRAM/.test(llmMsgs[0][0].content.split('CHAT DE WHATSAPP')[1] ?? 'Telegram') && /^BASE\.\n\nDUEÑO\./.test(llmMsgs[0][0].content), 'el prompt del dueño con la regla del canal a nombre de WhatsApp');
+    must((await C.thread()).length === 2 && (await P.db.query('SELECT id FROM tg_messages')).length === 0 && (await P.db.query('SELECT id FROM wa_owner_messages')).length === 2 && !(BACKUP_TABLES as readonly string[]).includes('wa_owner_messages'), 'hilo propio, separado del de Telegram y fuera del respaldo');
+    // Un aviso con un mensaje suyo y uno ajeno: el suyo va a su chat y queda visto; el aviso sigue para el bot de visitantes.
+    script = [say('Aquí estoy.')]; const mixMine = m('573004576744', 'sigues ahí'), mixed = value([mixMine, m('573119998877', 'precio?')]);
+    must(W.ownerTake(mixed) === false && W.seen.has(mixMine.id), 'un aviso mezclado no se da por atendido entero'); await settle(); must(sentWa.at(-1)!.text === 'Aquí estoy.', 'y el suyo se respondió');
+    // Palabras sueltas como comandos (WhatsApp no tiene menú de «/»); responder a un mensaje del avatar lo trae como contexto.
+    const n0 = llmMsgs.length; W.ownerTake(value([m('573004576744', 'Ayuda')])); await settle();
+    must(llmMsgs.length === n0 && /asistente con IA de Javier/.test(sentWa.at(-1)!.text) && !/Telegram/.test(sentWa.at(-1)!.text), '«ayuda» responde sin modelo y sin nombrar a Telegram');
+    script = [say('Sí, dos.')]; W.ownerTake(value([m('573004576744', '¿seguro?', { context: { id: 'wamid.1' } })])); await settle();
+    must(JSON.stringify(llmMsgs.at(-1)).includes('Hoy tienes dos citas.') && sentWa.at(-1)!.text === 'Sí, dos.', 'responder a un mensaje del avatar lo lleva como contexto');
+    // Una acción del taller sigue pidiendo el «sí» en un mensaje posterior.
+    const r0 = ran.length; script = [call('programar', { proyecto: 'x', encargo: 'una landing de prueba para ver' }), say('¿La lanzo?')]; W.ownerTake(value([m('573004576744', 'hazme una landing')])); await settle();
+    must(!ran.slice(r0).some((r) => r.name === 'programar'), 'programar no corre sin el «sí» posterior');
+    // Archivo: queda a la mano sin bajarse; foto ilegible y ventana cerrada no tumban nada.
+    script = [say('¿Qué hago con el archivo?')]; W.ownerTake(value([{ ...m('573004576744', ''), type: 'document', text: undefined, document: { id: '998877', filename: 'plan.pdf', mime_type: 'application/pdf' } }])); await settle();
+    must(JSON.stringify(llmMsgs.at(-1)).includes('plan.pdf') && sentWa.at(-1)!.text === '¿Qué hago con el archivo?', 'un documento llega como nota al modelo');
+    W.ownerTake(value([{ ...m('573004576744', ''), type: 'sticker', text: undefined }])); await settle(); must(/no lo puedo abrir/.test(sentWa.at(-1)!.text), 'lo que no se admite: aviso fijo');
+    failSend = true; const before = sentWa.length; script = [say('No llega.')]; W.ownerTake(value([m('573004576744', 'hola')])); await settle(); failSend = false;
+    must(sentWa.length === before, 'con la ventana cerrada el envío falla sin tumbar el chat');
+    must(await link.sendMedia(Buffer.from('x'), 'image/jpeg', 'f.jpg', 'pie') !== null && sentWa.at(-1)!.kind === 'imagen' && await link.sendMedia(Buffer.from('x'), 'application/pdf', 'a.pdf', '') !== null && sentWa.at(-1)!.kind === 'documento' && (await link.voice(Buffer.from('o'))) && sentWa.every((x) => x.to === '573004576744'), 'fotos, documentos y notas de voz salen solo hacia su número');
+    // El webhook: solo con firma de Meta, antes del bot y de n8n. Apagado no aparta nada.
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'calls', 'calls.controller.ts'), 'utf8');
+    must(/if \(messages\.length && fromMeta\) \{[\s\S]{0,400}ownerTake/.test(src) && !/fromForwarder[^\n]*ownerTake/.test(src), 'solo un aviso firmado por Meta puede entrar como dueño');
+    const offLink = new WaOwnerTransport({ ...wcfg, whatsappOwnerChat: false }, fwa), Woff = new (WaChatService as any)({ ...wcfg, whatsappOwnerChat: false }, ...Array(16).fill(undefined), offLink);
+    must(!Woff.ownerTake(value([m('573004576744', 'hola')])), 'apagado: su número se trata como cualquier otro');
+  });
+
+
   await check('Telegram ampliado: el taller y las tareas de ADK completas por el chat, con el «sí» en un mensaje posterior y el PDF como archivo', async () => {
     const { TelegramService } = await import('../ops/telegram.service');
     const { TelegramChatService, TG_TOOLS, TG_CONFIRM, TG_SESSION, TG_RULES, doneText, pendingNote, claimsAction, NOT_DONE } = await import('../telegram/telegram-chat.service');
@@ -7173,7 +7233,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     script = [call('tareas_adk', { accion: 'ejecutar' }), say('Mándame el PDF.')]; await C.onMessage(msg('ejecuta otra vez la tarea')); await C.idle(); out.length = 0;
     await C.onMessage(msg('', { document: { fileId: 'pdf-3', name: 'f.pdf', mime: 'application/pdf', bytes: 100 } })); await C.idle(); must(/Se venció el tiempo/.test(out[0]), 'si el tiempo venció, lo dice y pide empezar otra vez');
     const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8'), csrc = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
-    must(/if \(ctx\.source === 'telegram'\) return `Listo: la tarea \$\{task\.key\} quedó aceptada\. Dile a Javier que te mande AQUÍ MISMO, como ARCHIVO adjunto/.test(tsrc) && /Math\.min\(this\.cfg\.adkFlowMb \* 1024 \* 1024, TG_FILE_MAX\)/.test(csrc) && /const defs = auto \? \[\] :/.test(csrc), 'la herramienta real pide el archivo por el chat cuando la conversación es de Telegram');
+    must(/if \(isChat\(ctx\)\) return `Listo: la tarea \$\{task\.key\} quedó aceptada\. Dile a Javier que te mande AQUÍ MISMO, como ARCHIVO adjunto/.test(tsrc) && /Math\.min\(this\.cfg\.adkFlowMb \* 1024 \* 1024, TG_FILE_MAX\)/.test(csrc) && /const defs = auto \? \[\] :/.test(csrc), 'la herramienta real pide el archivo por el chat cuando la conversación es de Telegram');
     await P.db.query('DELETE FROM tg_messages');
     return 'programar y cancelar piden el «sí» en un mensaje posterior (y el servidor le recuerda al modelo que sigue sin hacerse), no corren tras leer texto de terceros; el hilo guarda qué herramientas se llamaron en cada respuesta (sin resultados) para que el modelo no aprenda que decirlo es hacerlo; si aun así dice que hizo algo sin ejecutarlo, se le hace repetir y, si insiste, el servidor lo aclara; al terminar el encargo el servidor avisa por el chat con texto propio; una tarea de ADK se acepta, el PDF llega como archivo adjunto (solo si se esperaba, una vez, con tope de tamaño), la ficha entra como aviso sin herramientas y construir sigue con su confirmación; imágenes, bocetos, auditar y conexiones siguen fuera';
   });
@@ -7244,7 +7304,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const n1 = llmMsgs.length, o1 = out.length; await C.onMessage(msg('', doc({ fileId: 'f6' }))); await C.idle();
     must(kRecv.length === 2 && kRecv[1].t === 'k2' && llmMsgs.length === n1 && /Recibido\. Lo estoy leyendo/.test(out[o1]), 'si ya lo había pedido, el archivo va directo al lector del conocimiento');
     const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8');
-    must(/if \(ctx\.source === 'telegram'\) return `Listo\. Dile a Javier que te mande el documento AQUÍ MISMO, como archivo adjunto/.test(tsrc), 'la herramienta real pide el documento por el chat cuando la conversación es de Telegram');
+    must(/if \(isChat\(ctx\)\) return `Listo\. Dile a Javier que te mande el documento AQUÍ MISMO, como archivo adjunto/.test(tsrc), 'la herramienta real pide el documento por el chat cuando la conversación es de Telegram');
     await P.db.query('DELETE FROM tg_messages');
     return 'de Plane solo consultas (buscar, abrir una tarea, comentarios); los conectores cx_ de Javier se consultan como en la voz (sin mezclarse con otra fuente ni salir copiados); un archivo adjunto no se baja hasta que Javier diga qué hacer: leerlo (modelo capaz, revisión de órdenes escondidas, como dato) o proponerlo para el conocimiento (mismo lector de la página; guardar exige su respuesta con el alcance)';
   });
@@ -7309,7 +7369,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       const o1 = out.length; script = [call('noticias', { accion: 'abrir', numero: 2 }), say('Sigue así…')]; await C.onMessage(msg('sigue')); await C.idle(); must(out.length === o1 + 2 && /^📰 2\./.test(out[out.length - 1]) && !/https?:/.test(out[out.length - 1]), 'el mismo enlace no se repite');
       script = [call('noticias', { accion: 'abrir', numero: 1 }), say('La primera…')]; const o2 = out.length; await C.onMessage(msg('abre la 1')); await C.idle(); must(out.length === o2 + 2 && !/https?:/.test(out[out.length - 1]), 'un enlace que no es https no se manda'); }
     const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8');
-    must(/const tgOne = ctx\.source === 'telegram', count = tgOne \? 1 : 3;/.test(tsrc) && /images\.reserveGeneration\(count\)/.test(tsrc) && /generateSet\(prompt, String\(args\.formato \?\? 'horizontal'\), count, base\)/.test(tsrc) && /ctx\.owner && \(ctx\.car \|\| ctx\.source === 'telegram'\) && tesla\?\.connected/.test(tsrc) && /card: \{ link: f\.link, title: 'Documento creado'/.test(tsrc) && /card: \{ link: f\.link, title: 'Hoja creada'/.test(tsrc) && /card: \{ link: f\.link, title: 'Presentación creada'/.test(tsrc), 'la herramienta real genera y cobra UNA imagen por Telegram, usa la ubicación del carro si no hay otra y entrega el enlace del archivo creado');
+    must(/const tgOne = isChat\(ctx\), count = tgOne \? 1 : 3;/.test(tsrc) && /images\.reserveGeneration\(count\)/.test(tsrc) && /generateSet\(prompt, String\(args\.formato \?\? 'horizontal'\), count, base\)/.test(tsrc) && /ctx\.owner && \(ctx\.car \|\| isChat\(ctx\)\) && tesla\?\.connected/.test(tsrc) && /card: \{ link: f\.link, title: 'Documento creado'/.test(tsrc) && /card: \{ link: f\.link, title: 'Hoja creada'/.test(tsrc) && /card: \{ link: f\.link, title: 'Presentación creada'/.test(tsrc), 'la herramienta real genera y cobra UNA imagen por Telegram, usa la ubicación del carro si no hay otra y entrega el enlace del archivo creado');
     rmSync(dir, { recursive: true, force: true }); await P.db.query('DELETE FROM tg_messages');
     return 'generar una imagen pide el «sí», llega UNA foto con el aviso y queda como base para pedir cambios; documentos, hojas y presentaciones llegan con su enlace (solo de Google, armado por el servidor); el mapa del trayecto llega como foto; una noticia abierta trae su enlace https una vez; lo que no se pudo mandar se dice';
   });
@@ -7381,7 +7441,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const tsrc = readFileSync(join(__dirname, '..', '..', 'src', 'tools', 'tools.service.ts'), 'utf8'), body: any[] = []; const realFetch = globalThis.fetch;
     globalThis.fetch = (async (_u: any, init: any) => { body.push(JSON.parse(init.body)); return new Response(JSON.stringify({ ok: true, result: { message_id: 9 } }), { status: 200 }); }) as any;
     try { const T = new TelegramService({ telegramBotToken: 't', telegramChatId: '55', telegramButtons: true } as any); must((await T.sendRows('x', [[{ text: '1', data: 'nw:o:ia:1:abcdef' }], [], Array.from({ length: 11 }, (_, i) => ({ text: String(i), data: 'd'.repeat(80) }))])) === 9, 'sendRows no devolvió el mensaje'); } finally { globalThis.fetch = realFetch; }
-    must(body[0].chat_id === '55' && body[0].reply_markup.inline_keyboard.length === 2 && body[0].reply_markup.inline_keyboard[1].length === 8 && body[0].reply_markup.inline_keyboard[1][0].callback_data.length === 64 && body[0].link_preview_options.is_disabled === true && /const tgc = ctx\.source === 'telegram'/.test(tsrc) && /NO enumeres ni resumas titulares/.test(tsrc) && /no abras otra noticia en esta misma respuesta/.test(tsrc), 'botones en filas dentro de los límites, solo al chat de Javier');
+    must(body[0].chat_id === '55' && body[0].reply_markup.inline_keyboard.length === 2 && body[0].reply_markup.inline_keyboard[1].length === 8 && body[0].reply_markup.inline_keyboard[1][0].callback_data.length === 64 && body[0].link_preview_options.is_disabled === true && /const tgc = isChat\(ctx\)/.test(tsrc) && /NO enumeres ni resumas titulares/.test(tsrc) && /no abras otra noticia en esta misma respuesta/.test(tsrc), 'botones en filas dentro de los límites, solo al chat de Javier');
     await P.db.query('DELETE FROM tg_messages');
     return 'lista completa con botones; el botón abre su noticia aunque cambie de número; leer completa y seguir; «la del salario mínimo» con la lista como dato; un solo enlace';
   });
@@ -7748,7 +7808,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     // La sesión y Telegram: se anota lo dicho y el NOMBRE de la herramienta, nunca su resultado.
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), tgs = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8');
     must(/if \(!auto && s\.owner && this\.talks\?\.enabled[^\n]*s\.talk\.push\(\{ who: 'J', text: \(extra\.shown \?\? userText\)\.slice\(0, 4000\) \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'A', text: turn\.spoken \}\)/.test(gw) && /s\.talk\.push\(\{ who: 'N', text: `consultó \$\{c\.name\}` \}\)/.test(gw) && (gw.match(/s\.talk\.push/g) ?? []).length === 3 && /if \(s\.owner && s\.talk\?\.length\) void this\.talks\?\.save\(/.test(gw), 'la sesión solo anota en modo dueño: lo que dijo Javier, lo que dijo el avatar y qué herramienta se consultó');
-    must(/this\.talks\?\.append\('telegram', \[\{ who: 'J', text: text\.split\('\\n\\n\(Nota del sistema:'\)\[0\]/.test(tgs) && /await this\.talks\?\.closeOpen\('telegram'\)/.test(tgs), 'Telegram anota lo que escribió Javier (sin la descripción de la foto) y lo respondido');
+    must(/this\.talks\?\.append\(this\.chan\.id, \[\{ who: 'J', text: text\.split\('\\n\\n\(Nota del sistema:'\)\[0\]/.test(tgs) && /await this\.talks\?\.closeOpen\(this\.chan\.id\)/.test(tgs), 'Telegram anota lo que escribió Javier (sin la descripción de la foto) y lo respondido');
     const wiped = await PC.wipe(rq('ok')); must(/Se borraron \d+ conversaciones/.test(wiped.message) && (await T.count()) === 0 && (await T.search('placa')).length === 0, 'borrar todas deja la tabla vacía');
     return 'solo modo dueño; se guarda lo dicho por Javier y por el avatar y qué se consultó (nunca el resultado de una herramienta); claves fuera; resumen con el modelo de voz y la conversación como dato; búsqueda por palabras en la base propia, con «ayer», «el martes» o una fecha; Telegram en una conversación por rato; texto 90 días y resumen un año; fuera del respaldo; lo encontrado entra como dato de terceros';
   });

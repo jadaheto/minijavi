@@ -53,8 +53,10 @@ export class CallsController {
     // tal cual a n8n (WHATSAPP_REPLIES=n8n). Solo si la firma es de Meta: un reenvio de otro sistema no dispara respuestas.
     const messages = (body?.entry ?? []).flatMap((e: any) => e?.changes ?? []).filter((c: any) => c?.field === 'messages');
     if (messages.length && fromMeta) {
-      if (this.cfg.whatsappReplies === 'n8n' && this.cfg.n8nWebhookUrl) void this.forwardToN8n(raw);
-      else if (this.cfg.whatsappReplies === 'avatar') for (const c of messages) this.chat.onWebhook(c.value);
+      // Lo que escribe Javier desde SU número va a su chat de dueño (solo con firma de Meta) y no llega al bot ni a n8n.
+      const rest = messages.filter((c: any) => !this.chat.ownerTake(c.value));
+      if (this.cfg.whatsappReplies === 'n8n' && this.cfg.n8nWebhookUrl) { if (rest.length) void this.forwardToN8n(raw); }
+      else if (this.cfg.whatsappReplies === 'avatar') for (const c of rest) this.chat.onWebhook(c.value);
     }
     for (const entry of body?.entry ?? []) {
       for (const change of entry?.changes ?? []) {

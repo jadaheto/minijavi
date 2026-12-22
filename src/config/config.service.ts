@@ -100,6 +100,9 @@ export class ConfigService {
   readonly decisionsKeepDays: number;
   /** Quien responde los mensajes de WhatsApp: 'avatar' (por defecto), 'n8n' (se reenvian a N8N_WEBHOOK_URL) u 'off'. */
   readonly whatsappReplies: 'avatar' | 'n8n' | 'off';
+  /** Numero de WhatsApp de Javier (solo digitos, con indicativo): lo que escriba desde ahi al numero del avatar entra en modo dueño. */
+  readonly whatsappOwner: string;
+  readonly whatsappOwnerChat: boolean;
   /** Minutos sin mensajes para dar por cerrado un chat de WhatsApp (resumen, embudo e informe). */
   readonly waIdleMinutes: number;
   /** Tope de mensajes que se le responden a un mismo numero por hora. */
@@ -506,6 +509,10 @@ export class ConfigService {
     this.decisionsKeepDays = int('DECISIONS_KEEP_DAYS', 90, 1);
     const replies = str('WHATSAPP_REPLIES', 'avatar').toLowerCase();
     this.whatsappReplies = replies === 'n8n' || replies === 'off' ? replies : 'avatar';
+    const waOwner = str('WHATSAPP_DUENO').replace(/\D/g, '');
+    if (str('WHATSAPP_DUENO') && (waOwner.length < 10 || waOwner.length > 15)) throw new Error('WHATSAPP_DUENO debe ser tu número con indicativo, solo dígitos (por ejemplo 573001234567)');
+    this.whatsappOwner = waOwner;
+    this.whatsappOwnerChat = !!waOwner && str('WHATSAPP_DUENO_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('WHATSAPP_TOKEN') && !!str('WHATSAPP_PHONE_NUMBER_ID') && !!str('WHATSAPP_APP_SECRET') && str('MODO').toLowerCase() !== 'negocio';
     this.waIdleMinutes = int('WHATSAPP_IDLE_MINUTES', 30, 2);
     this.waMaxPerHour = int('WHATSAPP_MAX_PER_HOUR', 40, 1);
     this.claudeToken = str('CLAUDE_CODE_OAUTH_TOKEN');

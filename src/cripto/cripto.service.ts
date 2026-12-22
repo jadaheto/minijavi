@@ -6,7 +6,7 @@ import { ConfigService } from '../config/config.service';
 import { DeepSeekService } from '../llm/deepseek.service';
 import { CapableModelService } from '../llm/capable.service';
 import { UsageService } from '../usage/usage.service';
-import { ToolsService } from '../tools/tools.service';
+import { ToolsService, isChat } from '../tools/tools.service';
 import { DecisionsService } from '../decisions/decisions.service';
 import { QUESTIONS } from '../decisions/questions';
 import { DbService } from '../db/db.service';
@@ -89,14 +89,14 @@ export class CriptoService implements OnModuleInit {
       run: async (args, ctx) => {
         const a = String(args.accion ?? 'ver');
         if ((a === 'nueva' || a === 'cerrar') && (ctx.auto || ctx.tainted)) return 'NO se anotó nada: eso solo se pide con palabras de Javier, no en un aviso automático ni en una respuesta que leyó datos de terceros. Si él lo pide, se hace.';
-        if (a === 'nueva') { const r = await this.paperCreate(String(args.mint ?? ''), Number(args.monto_usd), ctx.source === 'telegram' ? 'telegram' : 'voz'); return r.ok ? `Quedó en la bandeja como la solicitud #${r.id}: posición EN PAPEL de ${r.usd} USD en ${r.name}. No está abierta: Javier la aprueba en el panel → Cripto, y ahí se anota el precio de ese momento. No hay dinero real.` : `NO se anotó: ${r.error}`; }
-        if (a === 'cerrar') { const r = await this.paperClose(Number(args.numero), ctx.source === 'telegram' ? 'telegram' : 'voz'); return r.ok ? `La solicitud para cerrar la posición en papel #${Number(args.numero)} quedó en la bandeja del panel → Cripto. Se cierra cuando Javier la apruebe.` : `NO se pidió: ${r.error}`; }
+        if (a === 'nueva') { const r = await this.paperCreate(String(args.mint ?? ''), Number(args.monto_usd), isChat(ctx) ? String(ctx.source) : 'voz'); return r.ok ? `Quedó en la bandeja como la solicitud #${r.id}: posición EN PAPEL de ${r.usd} USD en ${r.name}. No está abierta: Javier la aprueba en el panel → Cripto, y ahí se anota el precio de ese momento. No hay dinero real.` : `NO se anotó: ${r.error}`; }
+        if (a === 'cerrar') { const r = await this.paperClose(Number(args.numero), isChat(ctx) ? String(ctx.source) : 'voz'); return r.ok ? `La solicitud para cerrar la posición en papel #${Number(args.numero)} quedó en la bandeja del panel → Cripto. Se cierra cuando Javier la apruebe.` : `NO se pidió: ${r.error}`; }
         if (a === 'ranking') { const k = await this.ranking(); if (!k.evaluated) return `Todavía no hay análisis con resultado: la primera revisión llega 24 horas después de cada análisis (${k.pending} esperando).`;
           return asData('Ranking del comité cripto', `${k.evaluated} análisis con resultado${k.enough ? '' : ` (son pocos: con menos de ${20} el ranking no dice mucho)`}. ${k.rows.map((r) => `${r.who}: ${r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos`} en ${r.evaluated} (falsos verdes ${r.falseGreen}, falsas alarmas ${r.falseAlarm}, amarillos ${r.yellow})`).join('; ')}.`); }
         const list = await this.paperList();
         if (!list.length) return 'No hay posiciones en papel.';
         const text = asData('Posiciones en papel', list.slice(0, 10).map((p) => `#${p.id} ${p.name}${p.origin === 'auto' ? ' (automática)' : ''}: ${p.usd} USD, ${p.status}${p.pnl ? `, ${p.pnl.pnl >= 0 ? 'gana' : 'pierde'} ${Math.abs(p.pnl.pnl)} USD (${p.pnl.pct} % desde la entrada) en papel` : ''}${p.exit_reason ? `, cerró por ${p.exit_reason}` : ''}${p.q_out_usd !== null && p.q_out_usd !== undefined ? `; con cotización real de Jupiter: ${(Number(p.q_out_usd) - Number(p.usd)).toFixed(2)} USD` : p.q_in_impact !== null && p.q_in_impact !== undefined ? `; al entrar, la compra real habría movido el precio ${Number(p.q_in_impact).toFixed(1)} %` : ''}`).join('\n'));
-        if (!ctx.show || ctx.source === 'telegram') return { text, untrusted: true }; // Telegram o la placa: sin pantalla, solo el texto
+        if (!ctx.show || isChat(ctx)) return { text, untrusted: true }; // Telegram o la placa: sin pantalla, solo el texto
         return { text: `${text}\n(En la pantalla quedó el panel con la gráfica de cada posición abierta: dilo en una frase y resume las cifras.)`, untrusted: true, panel: (await this.paperPanel(list)) as unknown as Record<string, unknown> };
       },
     });

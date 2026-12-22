@@ -216,7 +216,7 @@ interface Item { /** texto escrito por Javier (si junto pasa de PASTE_FILE queda
 
 @Injectable()
 export class TelegramChatService implements OnModuleInit {
-  private readonly log = new Logger(TelegramChatService.name);
+  private readonly log = new Logger(this.constructor.name);
   private queue: Item[] = [];
   private timer?: NodeJS.Timeout;
   private busy = false;
@@ -234,7 +234,7 @@ export class TelegramChatService implements OnModuleInit {
   joinMs = 2500;
   now: () => Date = () => new Date();
 
-  constructor(private readonly cfg: ConfigService, private readonly db: DbService, private readonly tg: TelegramService, private readonly llm: DeepSeekService, private readonly tools: ToolsService, private readonly usage: UsageService,
+  constructor(protected readonly cfg: ConfigService, protected readonly db: DbService, protected readonly tg: TelegramService, private readonly llm: DeepSeekService, private readonly tools: ToolsService, private readonly usage: UsageService,
     @Optional() private readonly memory?: OwnerMemoryService, @Optional() private readonly routines?: RoutinesService, @Optional() private readonly vision?: VisionService, @Optional() private readonly talks?: OwnerTalksService,
     @Optional() private readonly adk?: AdkTasksService, @Optional() private readonly workshop?: WorkshopService,
     @Optional() private readonly know?: KnowledgeDocsService, @Optional() private readonly capable?: CapableModelService, @Optional() private readonly connections?: ConnectionsService,
@@ -243,7 +243,7 @@ export class TelegramChatService implements OnModuleInit {
     this.st = this.fresh(); // ahora que `music` ya existe (los campos se crean antes que las dependencias)
     // Un encargo que se mandó desde este chat avisa aquí al terminar.
     // También avisa aquí al terminar una tarea de la cola que Javier aprobó por Telegram.
-    if (this.enabled) this.workshop?.onDone((d) => { if (!this.watching && d.queued?.via !== 'telegram') return; this.watching = false; let text = doneText(d, this.cfg.publicUrl);
+    if (this.enabled) this.workshop?.onDone((d) => { if (!this.watching && d.queued?.via !== this.chan.id) return; this.watching = false; let text = doneText(d, this.cfg.publicUrl);
       // Estructura que Javier ordenó mientras tanto: se ofrece; su «sí» del mensaje siguiente basta.
       const waiting = ['verificado', 'sin_comprobar', 'pasadas', 'sin_progreso', 'rondas', 'sin_mejora'].includes(d.stop) ? this.ideas?.pending(d.project.slug) : undefined;
       if (waiting) { text += `\n\n🧩 Mientras tanto ordenamos una estructura nueva para este proyecto («${waiting.title}») y todavía no se ha aplicado. ¿Se la paso al taller ahora?`; this.st.confirm = { key: 'programar', turn: this.turn }; this.watching = true; this.structureAsk = d.project.name; }
@@ -258,24 +258,28 @@ export class TelegramChatService implements OnModuleInit {
     if (this.enabled) this.tg.onMessage((m) => this.onMessage(m));
     if (this.enabled) this.tg.onPrefix?.(NEWS_PREFIX, (p) => this.onNewsPress(p));
   }
-  get enabled() { return this.cfg.telegramChat && this.cfg.telegramButtons; }
+  get enabled(): boolean { return this.cfg.telegramChat && this.cfg.telegramButtons; }
+  /** El canal de este chat. El de WhatsApp (dueño) hereda de esta clase y cambia esto y el transporte. */
+  /** Los textos del canal nombran a Telegram: en otro canal se cambia el nombre. */
+  private relabel(t: string) { return this.chan.id === 'telegram' ? t : t.replace(/TELEGRAM/g, this.chan.label.toUpperCase()).replace(/Telegram/g, this.chan.label); }
+  protected get chan(): { id: 'telegram' | 'whatsapp'; table: string; session: number; voiceKey: string; label: string } { return { id: 'telegram', table: 'tg_messages', session: TG_SESSION, voiceKey: VOICE_KEY, label: 'Telegram' }; }
   private fresh() { return { mail: { items: [] }, files: { items: [] }, web: { items: [] }, news: { index: 0 } as { index: number; part?: number; section?: string }, newsView: undefined as { section: string; at: number; items: { n: number; title: string; source: string }[] } | undefined, docs: {}, cxSeen: new Map<string, Set<string>>(), confirm: undefined as { key: string; turn: number } | undefined, adkToken: '', knowToken: '', file: undefined as { fileId: string; name: string; bytes: number; at: number; text?: string } | undefined, inbox: [] as { fileId: string; name: string; bytes: number; at: number }[], attach: [] as { n: number; id: string; name: string; bytes: number; lines: number }[], gallery: { title: '', kind: '', items: [], index: 0 } as GalleryState, sent: new Set<string>(), ideaState: {} as { id?: number; title?: string }, music: (this.music?.remoteAvailable ? { ...this.music.newState(), remote: true } : undefined) as MusicState | undefined }; }
 
   async onModuleInit() {
     if (!this.enabled) return;
     await this.db.ready;
     await this.purge().catch(() => undefined);
-    try { const v = String((await this.db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [VOICE_KEY]))[0]?.value ?? ''); if (v === 'siempre' || v === 'nunca') this.voicePref = v; } catch { /* queda en auto */ }
+    try { const v = String((await this.db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [this.chan.voiceKey]))[0]?.value ?? ''); if (v === 'siempre' || v === 'nunca') this.voicePref = v; } catch { /* queda en auto */ }
     void this.tg.setCommands?.(TG_MENU); // el menú del bot, solo en el chat de Javier
-    this.log.log('chat de Telegram en modo dueño: activo');
+    this.log.log(`chat de ${this.chan.label} en modo dueño: activo`);
   }
-  private async purge() { await this.db.query('DELETE FROM tg_messages WHERE at < $1', [new Date(this.now().getTime() - this.cfg.telegramChatDays * 86_400_000).toISOString()]); }
+  private async purge() { await this.db.query(`DELETE FROM ${this.chan.table} WHERE at < $1`, [new Date(this.now().getTime() - this.cfg.telegramChatDays * 86_400_000).toISOString()]); }
   private async store(role: 'user' | 'assistant', content: string, trace: TgTrace[] = []) {
-    await this.db.query('INSERT INTO tg_messages (at, role, content, tools) VALUES ($1, $2, $3, $4)', [this.now().toISOString(), role, content.slice(0, 6000), trace.length ? JSON.stringify(trace.slice(0, 6)) : '']).catch((e) => this.log.warn(`no se guardó un mensaje del hilo (${(e as Error).message})`));
+    await this.db.query(`INSERT INTO ${this.chan.table} (at, role, content, tools) VALUES ($1, $2, $3, $4)`, [this.now().toISOString(), role, content.slice(0, 6000), trace.length ? JSON.stringify(trace.slice(0, 6)) : '']).catch((e) => this.log.warn(`no se guardó un mensaje del hilo (${(e as Error).message})`));
   }
   async thread(limit = 20): Promise<{ role: 'user' | 'assistant'; content: string }[]> {
     const from = new Date(this.now().getTime() - this.cfg.telegramChatDays * 86_400_000).toISOString();
-    const rows = await this.db.query<any>('SELECT role, content FROM tg_messages WHERE at >= $1 ORDER BY id DESC LIMIT $2', [from, limit]);
+    const rows = await this.db.query<any>(`SELECT role, content FROM ${this.chan.table} WHERE at >= $1 ORDER BY id DESC LIMIT $2`, [from, limit]);
     // Dos mensajes seguidos del mismo lado (una respuesta y luego el aviso del taller, o un mensaje que quedó sin respuesta) se juntan en uno.
     const out: { role: 'user' | 'assistant'; content: string }[] = [];
     for (const r of rows.reverse()) { const role = r.role === 'assistant' ? 'assistant' as const : 'user' as const, last = out[out.length - 1]; if (last && last.role === role) last.content += `\n\n${String(r.content)}`; else out.push({ role, content: String(r.content) }); }
@@ -288,7 +292,7 @@ export class TelegramChatService implements OnModuleInit {
    */
   async history(limit = 20): Promise<any[]> {
     const from = new Date(this.now().getTime() - this.cfg.telegramChatDays * 86_400_000).toISOString();
-    const rows = await this.db.query<any>('SELECT id, role, content, tools FROM tg_messages WHERE at >= $1 ORDER BY id DESC LIMIT $2', [from, limit]);
+    const rows = await this.db.query<any>(`SELECT id, role, content, tools FROM ${this.chan.table} WHERE at >= $1 ORDER BY id DESC LIMIT $2`, [from, limit]);
     const out: any[] = [];
     for (const r of rows.reverse()) {
       const role = r.role === 'assistant' ? 'assistant' : 'user', content = String(r.content);
@@ -304,24 +308,24 @@ export class TelegramChatService implements OnModuleInit {
     return out;
   }
   /** Empezar de cero: se borra el hilo y lo que la conversación recordaba. */
-  async reset() { if (this.st.ideaState.id) void this.ideas?.draft(this.st.ideaState.id).catch(() => undefined); await this.talks?.closeOpen('telegram'); await this.db.query('DELETE FROM tg_messages'); this.st = this.fresh(); this.turn = 0; this.queue = []; }
+  async reset() { if (this.st.ideaState.id) void this.ideas?.draft(this.st.ideaState.id).catch(() => undefined); await this.talks?.closeOpen(this.chan.id); await this.db.query(`DELETE FROM ${this.chan.table}`); this.st = this.fresh(); this.turn = 0; this.queue = []; }
 
   /** Un mensaje de Javier (ya comprobado por TelegramService). Público para las pruebas. */
   async onMessage(m: TgMessage): Promise<void> {
     if (!this.enabled) return;
     // Lo que quedó en la cola de Telegram mientras el servidor estaba apagado no se contesta horas después.
-    if (this.now().getTime() - m.at.getTime() > 10 * 60_000) { this.log.warn('mensaje de Telegram viejo: ignorado'); return; }
+    if (this.now().getTime() - m.at.getTime() > 10 * 60_000) { this.log.warn(`mensaje de ${this.chan.label} viejo: ignorado`); return; }
     this.usage.add('telegram_mensajes');
     const cmd = /^\/([a-z_]+)(@\w+)?\s*$/i.exec(m.text.trim())?.[1]?.toLowerCase();
     if (cmd === 'nuevo' || cmd === 'new') { await this.reset(); await this.tg.send('Listo, empezamos de cero.'); return; }
-    if (cmd === 'start' || cmd === 'ayuda' || cmd === 'help') { await this.tg.send(HELP); return; }
+    if (cmd === 'start' || cmd === 'ayuda' || cmd === 'help') { await this.tg.send(this.chan.id === 'telegram' ? HELP : this.relabel(HELP).replace(/\/(?=[a-z])/g, '')); return; }
     const voz = /^\/voz(@\w+)?(?:\s+(\S+).*)?$/i.exec(m.text.trim());
     if (voz) {
       const want = String(voz[2] ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const pref: VoicePref | undefined = want === 'siempre' || want === 'si' ? 'siempre' : want === 'nunca' || want === 'no' ? 'nunca' : want === 'auto' || want === 'automatico' ? 'auto' : undefined;
       if (!pref) { await this.tg.send(`Ahora ${VOICE_TEXT[this.voicePref]}.\nPara cambiarlo: /voz siempre · /voz nunca · /voz auto`); return; }
       this.voicePref = pref;
-      await this.db.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [VOICE_KEY, pref]).catch((e) => this.log.warn(`no se guardó la preferencia de voz (${(e as Error).message})`));
+      await this.db.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [this.chan.voiceKey, pref]).catch((e) => this.log.warn(`no se guardó la preferencia de voz (${(e as Error).message})`));
       await this.tg.send(`Listo: desde ahora ${VOICE_TEXT[pref]}.${pref === 'siempre' && this.cfg.ttsProvider !== 'elevenlabs' ? ' (Ojo: en este servidor no hay voz configurada, así que por ahora irá solo texto.)' : ''}`); return;
     }
     // Noticias: la lista la arma el servidor (todos los titulares y un botón por cada uno). Así elegir no depende de que el modelo acierte el número.
@@ -506,7 +510,7 @@ export class TelegramChatService implements OnModuleInit {
     if (!type) return { text: 'NO se abrió: ese tipo de archivo no sirve (sirven PDF, Word .docx, texto e imágenes). Díselo.' };
     this.usage.add('telegram_archivos');
     if (forKnow) {
-      const o = await this.know!.offer(TG_SESSION, f.name, this.knowUpdate(st));
+      const o = await this.know!.offer(this.chan.session, f.name, this.knowUpdate(st));
       if ('error' in o) return { text: `NO se puede: ${o.error}. Díselo así.` };
       const r = await this.know!.receive(o.token, buf);
       if (!r.ok) return { text: `NO se pudo usar el archivo: ${r.message} Díselo.` };
@@ -585,7 +589,7 @@ export class TelegramChatService implements OnModuleInit {
   async idle() { for (let i = 0; i < 400 && (this.busy || this.queue.length); i++) await new Promise((r) => setTimeout(r, 10)); }
 
   private async prompt() {
-    return this.cfg.systemPrompt + this.cfg.costenoPrompt + (this.cfg.ownerPrompt ? `\n\n${this.cfg.ownerPrompt}` : '') + DATA_RULES + CONNECTION_RULES + (this.memory?.enabled ? this.memory.prompt() : '') + TG_RULES + (this.st.music ? REMOTE_MUSIC_RULES.replace('este aparato NO reproduce música', 'este chat NO reproduce música').replace('; en la pantalla sale una tarjeta con la canción', '') : '');
+    return this.cfg.systemPrompt + this.cfg.costenoPrompt + (this.cfg.ownerPrompt ? `\n\n${this.cfg.ownerPrompt}` : '') + DATA_RULES + CONNECTION_RULES + (this.memory?.enabled ? this.memory.prompt() : '') + this.relabel(TG_RULES) + (this.st.music ? REMOTE_MUSIC_RULES.replace('este aparato NO reproduce música', 'este chat NO reproduce música').replace('; en la pantalla sale una tarjeta con la canción', '') : '');
   }
 
   private async reply(text: string, byVoice: boolean, withPhoto = false, auto = false, attach: TgAttach = { links: [], photos: [] }, quoted = false) {
@@ -639,7 +643,7 @@ export class TelegramChatService implements OnModuleInit {
           else {
             if (TG_CONFIRM[c.name]) st.confirm = undefined;
             const wasBusy = !!this.workshop?.busy();
-            const ctx: ToolContext = { origin: '', source: 'telegram', turn, auto: false, tainted, session: TG_SESSION, attach: st.attach.length ? { items: st.attach } : undefined,
+            const ctx: ToolContext = { origin: '', source: this.chan.id, turn, auto: false, tainted, session: this.chan.session, attach: st.attach.length ? { items: st.attach } : undefined,
               // «Pantalla» de Telegram: lo único que se recibe es la clave para el PDF del flujo de una tarea de ADK (el archivo llega por este chat).
               show: (m) => { if (m?.type === 'know_upload' && typeof m.token === 'string') { if (m.kind === 'adk') st.adkToken = m.token; else st.knowToken = m.token; } },
               // Lo que termina después (la ficha del flujo leído, o que no se pudo leer) entra como aviso del sistema y el avatar lo cuenta.
@@ -663,7 +667,7 @@ export class TelegramChatService implements OnModuleInit {
       if (!auto && !acted() && claimsAction(out)) out += `\n\n${NOT_DONE}`;
       await this.store('assistant', out, trace);
       // Conversaciones pasadas: lo que escribió Javier (sin la descripción de la foto, que es de terceros) y lo respondido.
-      if (!auto) void this.talks?.append('telegram', [{ who: 'J', text: text.split('\n\n(Nota del sistema:')[0] + (withPhoto ? ' (mandó una foto)' : '') }, ...used.map((n) => ({ who: 'N' as const, text: `consultó ${n}` })), { who: 'A', text: out }]);
+      if (!auto) void this.talks?.append(this.chan.id, [{ who: 'J', text: text.split('\n\n(Nota del sistema:')[0] + (withPhoto ? ' (mandó una foto)' : '') }, ...used.map((n) => ({ who: 'N' as const, text: `consultó ${n}` })), { who: 'A', text: out }]);
       await this.tg.say(out); this.usage.add('telegram_respuestas');
       await this.deliver(attach);
       // Si Javier mandó una nota de voz, la respuesta va también en voz (si hay voz clonada y no es demasiado larga).

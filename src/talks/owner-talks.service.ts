@@ -20,13 +20,13 @@ import { UsageService } from '../usage/usage.service';
  *  - lo encontrado se entrega como dato de terceros (lo que respondió el avatar pudo salir de algo leído);
  *  - la tabla no va en el respaldo diario que se envía a Telegram.
  */
-export type TalkChannel = 'voz' | 'carro' | 'placa' | 'telegram';
+export type TalkChannel = 'voz' | 'carro' | 'placa' | 'telegram' | 'whatsapp';
 export interface TalkLine { who: 'J' | 'A' | 'N'; text: string }
 export interface Talk { id: number; at: string; updated_at: string; channel: TalkChannel; turns: number; summary: string; body: string; open: number }
 export interface TalkHit { id: number; at: string; channel: TalkChannel; turns: number; summary: string; snippets: string[]; gone: boolean }
 
 const MAX_BODY = 40_000, MAX_LINE = 1200, IDLE_MS = 30 * 60_000;
-export const CHANNEL_LABEL: Record<TalkChannel, string> = { voz: 'por voz', carro: 'en el carro', placa: 'en la placa', telegram: 'por Telegram' };
+export const CHANNEL_LABEL: Record<TalkChannel, string> = { voz: 'por voz', carro: 'en el carro', placa: 'en la placa', telegram: 'por Telegram', whatsapp: 'por WhatsApp' };
 const STOP = new Set('que qué de del la las el los un una unos unas con por para como cómo cuando cuándo sobre fue era hablamos hablé dije dijiste dijo quedamos pedí pediste conversación conversamos eso esto esa ese algo hace días día vez otra había habíamos tema lo le te me mi tu su y o a en al es se ya no si sí más muy'.split(' ').map((w) => w.normalize('NFD').replace(/[̀-ͯ]/g, '')));
 export const talkNorm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** Palabras con las que se busca (sin las de relleno). */

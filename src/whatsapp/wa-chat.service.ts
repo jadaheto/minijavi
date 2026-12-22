@@ -16,6 +16,7 @@ import { PortfolioService } from '../portfolio/portfolio.service';
 import { ToolsService } from '../tools/tools.service';
 import { UsageService } from '../usage/usage.service';
 import { VisitsService } from '../visits/visits.service';
+import { WaOwnerTransport } from './wa-owner-chat.service';
 import { WhatsAppService } from './whatsapp.service';
 import { OptOutService } from '../security/optout.service';
 import { CatalogService } from '../policy/catalog.service';
@@ -76,7 +77,7 @@ export class WaChatService implements OnModuleInit, OnModuleDestroy {
     private readonly wa: WhatsAppService, private readonly knowledge: KnowledgeService, private readonly portfolio: PortfolioService,
     private readonly visits: VisitsService, private readonly leads: LeadsService, private readonly usage: UsageService, private readonly alerts: AlertsService,
     private readonly optout: OptOutService, private readonly guard: InjectionGuard, private readonly catalog: CatalogService,
-    @Optional() private readonly biz?: BusinessService, @Optional() private readonly desk?: BusinessDeskService, @Optional() private readonly knowDocs?: KnowledgeDocsService) {}
+    @Optional() private readonly biz?: BusinessService, @Optional() private readonly desk?: BusinessDeskService, @Optional() private readonly knowDocs?: KnowledgeDocsService, @Optional() private readonly ownerLink?: WaOwnerTransport) {}
   /** Modo negocio: usos de cada funcion por conversacion abierta (topes). */
   private readonly deskCounts = new Map<string, Record<string, number>>();
 
@@ -107,6 +108,27 @@ export class WaChatService implements OnModuleInit, OnModuleDestroy {
         else if (at > String(cur[col] ?? '')) await this.db.query(`UPDATE wa_delivery SET ${col} = $1, error = $2 WHERE phone = $3`, [at, error || cur.error || '', phone]);
       } catch (e) { this.log.warn(`aviso de entrega de WhatsApp: ${(e as Error).message}`); }
     }
+  }
+
+  /**
+   * WhatsApp en modo dueño: aparta los mensajes que vienen del número de Javier y los pasa a su chat. Solo se llama con
+   * avisos que traen la firma de Meta. Devuelve true si TODOS los mensajes del aviso eran suyos (no queda nada para el
+   * bot de visitantes ni para n8n). Los suyos quedan marcados como vistos, así el bot de visitantes no los toca.
+   */
+  ownerTake(value: any): boolean {
+    if (!this.cfg.whatsappOwnerChat || !this.ownerLink?.enabled || value?.metadata?.phone_number_id !== this.cfg.whatsappPhoneNumberId) return false;
+    const list: any[] = Array.isArray(value?.messages) ? value.messages : []; if (!list.length) return false;
+    let mine = 0;
+    for (const m of list) {
+      if (String(m?.from ?? '').replace(/\D/g, '') !== this.cfg.whatsappOwner || !m?.id) continue;
+      mine++;
+      if (this.seen.has(m.id)) continue;
+      this.seen.add(m.id); if (this.seen.size > 5000) this.seen.delete(this.seen.values().next().value!);
+      if (Number(m.timestamp) && Date.now() / 1000 - Number(m.timestamp) > MAX_AGE_S) { this.log.warn('mensaje viejo del dueño por WhatsApp (reintento de Meta): no se contesta'); continue; }
+      if (m.type === 'reaction') continue;
+      this.ownerLink.take(m);
+    }
+    return mine === list.length;
   }
 
   onWebhook(value: any) {

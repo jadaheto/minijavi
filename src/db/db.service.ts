@@ -99,6 +99,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS owner_talks (id {{ID}}, at TEXT NOT NULL, updated_at TEXT NOT NULL, channel TEXT NOT NULL DEFAULT 'voz', turns INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', open INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS owner_talks_at ON owner_talks (at)`,
   `CREATE TABLE IF NOT EXISTS tg_messages (id {{ID}}, at TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL DEFAULT '')`,
+  // El hilo del chat del dueño por WhatsApp (mismo formato que el de Telegram). Fuera del respaldo diario.
+  `CREATE TABLE IF NOT EXISTS wa_owner_messages (id {{ID}}, at TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL DEFAULT '', tools TEXT NOT NULL DEFAULT '')`,
   // Rutinas de Javier: una pregunta con horario, y cada ejecucion con su resultado y si ya se entrego por Telegram.
   `CREATE TABLE IF NOT EXISTS routines (id {{ID}}, business TEXT NOT NULL DEFAULT 'principal', created_at TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '', spec TEXT NOT NULL DEFAULT '{}', urgent INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'activa', next_at TEXT NOT NULL DEFAULT '', last_at TEXT NOT NULL DEFAULT '', last_result TEXT NOT NULL DEFAULT '', last_ok INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, runs INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS routine_runs (id {{ID}}, routine_id INTEGER NOT NULL, at TEXT NOT NULL, ok INTEGER NOT NULL DEFAULT 0, silent INTEGER NOT NULL DEFAULT 0, untrusted INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL DEFAULT '', delivered_at TEXT NOT NULL DEFAULT '', told_at TEXT NOT NULL DEFAULT '')`,

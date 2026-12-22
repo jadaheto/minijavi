@@ -175,6 +175,17 @@ let audio: Buffer;
     return this.post({ recipient_type: 'individual', to, type: 'audio', audio: { id } });
   }
 
+  /** Nota de voz ya generada (Ogg/Opus). */
+  async sendAudio(to: string, audio: Buffer): Promise<string> { const id = await this.upload(audio, 'audio/ogg', 'respuesta.ogg'); return this.post({ recipient_type: 'individual', to, type: 'audio', audio: { id } }); }
+  /** Un archivo como documento, con su nombre y un pie opcional. */
+  async sendDocument(to: string, buf: Buffer, mime: string, filename: string, caption = ''): Promise<string> {
+    const id = await this.upload(buf, mime, filename.replace(/[^\w. ()-]/g, '_').slice(0, 80) || 'archivo');
+    return this.post({ recipient_type: 'individual', to, type: 'document', document: { id, filename: filename.slice(0, 80), ...(caption ? { caption: caption.slice(0, 1024) } : {}) } });
+  }
+  /** Baja un medio que alguien mandó, con tope propio de tamaño (además del general). */
+  async media(mediaId: string, maxBytes: number): Promise<{ buf: Buffer; mime: string }> {
+    const got = await this.download(mediaId); if (got.buf.length > maxBytes) throw new WaError('el archivo es demasiado grande', 413); return got;
+  }
   private async download(mediaId: string): Promise<{ buf: Buffer; mime: string }> {
     if (!/^\d{5,30}$/.test(mediaId)) throw new WaError('media_id inválido', 400);
     const meta = await fetch(this.graph(mediaId), { headers: this.auth, signal: AbortSignal.timeout(8000) });
