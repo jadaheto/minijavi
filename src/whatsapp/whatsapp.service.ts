@@ -175,6 +175,8 @@ let audio: Buffer;
     return this.post({ recipient_type: 'individual', to, type: 'audio', audio: { id } });
   }
 
+  /** Mensaje interactivo (botones de respuesta o lista). La forma la arma quien llama, con los límites de WhatsApp. */
+  sendInteractive(to: string, interactive: Record<string, unknown>) { return this.post({ recipient_type: 'individual', to, type: 'interactive', interactive }); }
   /** Nota de voz ya generada (Ogg/Opus). */
   async sendAudio(to: string, audio: Buffer): Promise<string> { const id = await this.upload(audio, 'audio/ogg', 'respuesta.ogg'); return this.post({ recipient_type: 'individual', to, type: 'audio', audio: { id } }); }
   /** Un archivo como documento, con su nombre y un pie opcional. */

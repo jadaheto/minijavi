@@ -81,8 +81,18 @@ export class WaOwnerTransport {
     }
     return n;
   }
-  /** Sin botones todavía: devuelve null y el chat manda el texto solo. */
-  async sendRows(_text: string, _rows: TgButton[][]): Promise<number | null> { return null; }
+  /**
+   * Botones. WhatsApp admite hasta 3 botones de respuesta (título de 20) o una lista de hasta 10 filas (título de 24 y
+   * descripción de 72); leído en su documentación el 2026-12-21. Si algo no cabe o falla, devuelve null y el chat manda
+   * el texto solo (la lista numerada se sigue pudiendo pedir escribiendo).
+   */
+  async sendRows(text: string, rows: TgButton[][]): Promise<number | null> {
+    const built = waInteractive(text, rows); if (!this.enabled || !built) return null;
+    try {
+      if (built.before) { const id = await this.wa.sendText(this.to, built.before); this.keep(id, built.before); }
+      const id = await this.wa.sendInteractive(this.to, built.interactive); this.keep(id, text); this.lastTyping = 0; this.usage?.add('whatsapp_dueno_botones'); return ++this.count;
+    } catch (e) { this.log.warn(`botones al dueño por WhatsApp: ${(e as Error).message.slice(0, 160)}`); return null; }
+  }
   async voice(audio: Buffer): Promise<boolean> { if (!this.enabled) return false; try { await this.wa.sendAudio(this.to, audio); return true; } catch (e) { this.log.warn(`nota de voz al dueño: ${(e as Error).message.slice(0, 120)}`); return false; } }
   async sendMedia(file: Buffer, mime: string, filename: string, caption: string, _buttons: TgButton[] = []): Promise<number | null> {
     if (!this.enabled) return null;
@@ -99,6 +109,12 @@ export class WaOwnerTransport {
     if (!this.enabled || !this.inbox || !m?.id) return false;
     this.lastId = String(m.id); this.lastFrom = Date.now(); this.lastTyping = 0; this.usage?.add('whatsapp_dueno_mensajes');
     const at = Number(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date();
+    // Un botón o una fila de lista que el servidor mandó: lo atiende quien registró ese prefijo, sin pasar por el modelo.
+    const pressed = String(m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? '');
+    if (m.type === 'interactive' && pressed) {
+      const hit = [...this.prefixed.entries()].find(([prefix]) => pressed.startsWith(prefix));
+      if (hit) { const say = async (t: string) => { if (t.trim()) await this.send(t); }; void hit[1]({ data: pressed.slice(0, 256), answer: say, edit: say }).catch((e) => this.log.error(`botón del dueño por WhatsApp: ${(e as Error).message}`)); return true; }
+    }
     let text = String(m.text?.body ?? m.image?.caption ?? m.document?.caption ?? m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? '').slice(0, 12_000);
     // Sin menú de «/»: una palabra suelta que es un comando vale como ese comando («ayuda», «nuevo», «agenda», «voz siempre»).
     const word = text.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -111,6 +127,28 @@ export class WaOwnerTransport {
     void this.inbox(msg).catch((e) => this.log.error(`chat del dueño por WhatsApp: ${(e as Error).message}`));
     return true;
   }
+}
+
+const one = (t: string, max: number) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length <= max ? x : `${x.slice(0, max - 1).trimEnd()}…`; };
+/**
+ * Convierte un mensaje con botones de Telegram (filas de {text, data}) en un mensaje interactivo de WhatsApp.
+ * Hasta 3 botones → botones de respuesta; de 4 a 10 → lista (más de 10: se quedan los 10 primeros). Un botón cuyo texto
+ * es un número toma como descripción el renglón «n. …» del texto. Si el texto no cabe en el cuerpo, va antes como
+ * mensaje normal (`before`) y el interactivo lleva solo la invitación.
+ */
+export function waInteractive(text: string, rows: TgButton[][]): { interactive: Record<string, unknown>; before?: string } | undefined {
+  const buttons = rows.flat().filter((b) => b?.text && b?.data && b.data.length <= 200), body = text.trim();
+  if (!buttons.length || !body) return undefined;
+  if (buttons.length <= 3) {
+    const fits = body.length <= 1024;
+    return { ...(fits ? {} : { before: body.slice(0, 4096) }), interactive: { type: 'button', body: { text: fits ? body : '¿Qué hago con esta?' }, action: { buttons: buttons.map((b) => ({ type: 'reply', reply: { id: b.data, title: one(b.text, 20) } })) } } };
+  }
+  const lines = body.split('\n'), fits = body.length <= 4000, shown = body.replace(/Toca un número para abrirla\.?/, 'Toca «Elegir» para abrir una.');
+  const list = buttons.slice(0, 10).map((b) => {
+    const num = /^\d{1,2}$/.test(b.text.trim()) ? b.text.trim() : '', line = num ? lines.find((l) => l.startsWith(`${num}. `)) : undefined;
+    return { id: b.data, title: num ? `Noticia ${num}` : one(b.text, 24), ...(line ? { description: one(line.slice(num.length + 2), 72) } : {}) };
+  });
+  return { ...(fits ? {} : { before: shown.slice(0, 4096) }), interactive: { type: 'list', body: { text: fits ? shown : 'Elige una de la lista.' }, action: { button: 'Elegir', sections: [{ title: 'Opciones', rows: list }] } } };
 }
 
 /** El chat del dueño por WhatsApp: el MISMO motor del de Telegram, con otro transporte, otro hilo y otra etiqueta. */

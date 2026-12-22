@@ -7131,6 +7131,21 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     failSend = true; const before = sentWa.length; script = [say('No llega.')]; W.ownerTake(value([m('573004576744', 'hola')])); await settle(); failSend = false;
     must(sentWa.length === before, 'con la ventana cerrada el envío falla sin tumbar el chat');
     must(await link.sendMedia(Buffer.from('x'), 'image/jpeg', 'f.jpg', 'pie') !== null && sentWa.at(-1)!.kind === 'imagen' && await link.sendMedia(Buffer.from('x'), 'application/pdf', 'a.pdf', '') !== null && sentWa.at(-1)!.kind === 'documento' && (await link.voice(Buffer.from('o'))) && sentWa.every((x) => x.to === '573004576744'), 'fotos, documentos y notas de voz salen solo hacia su número');
+    // Botones: hasta 3 → botones de respuesta; más → lista de hasta 10 filas, dentro de los límites de WhatsApp. La pulsación la atiende el servidor.
+    const { waInteractive } = await import('../whatsapp/wa-owner-chat.service');
+    const { newsListMessage, newsItemMessage, NEWS_PREFIX } = await import('../telegram/telegram-chat.service');
+    const news = Array.from({ length: 12 }, (_, i) => ({ title: `Titular número ${i + 1} con un texto bastante largo para ver cómo se recorta en la descripción de la fila`, source: 'El País', link: `https://ejemplo.co/n${i + 1}`, summary: 'Resumen. '.repeat(200) }));
+    const lm = newsListMessage('colombia', 'Colombia', 'hoy', news), li: any = waInteractive(lm.text, lm.rows)!.interactive, rowsWa = li.action.sections[0].rows;
+    must(li.type === 'list' && rowsWa.length === 10 && rowsWa.every((r: any) => r.title.length <= 24 && r.description.length <= 72 && r.id.length <= 200 && r.id.startsWith(NEWS_PREFIX)) && rowsWa[2].title === 'Noticia 3' && /^Titular número 3/.test(rowsWa[2].description) && li.action.button.length <= 20 && li.body.text.length <= 4096 && /Elegir/.test(li.body.text) && li.action.sections[0].title.length <= 24, `la lista de noticias cabe en una lista de WhatsApp: ${JSON.stringify(rowsWa[2])}`);
+    const im = newsItemMessage('colombia', 3, news[2]), ii = waInteractive(im.text, im.rows)!, ib: any = (ii.interactive as any).action.buttons;
+    must((ii.interactive as any).type === 'button' && ib.length === 2 && ib.every((b: any) => b.type === 'reply' && b.reply.title.length <= 20 && b.reply.id.length <= 256) && !!ii.before && ii.before.length <= 4096 && (ii.interactive as any).body.text.length <= 1024 && !waInteractive('x', []) && !waInteractive('', lm.rows), 'una noticia larga va como texto y luego sus botones; sin botones no hay interactivo');
+    const inter: any[] = []; fwa.sendInteractive = async (to: string, i: any) => { inter.push({ to, i }); return `wamid.${++nid}`; };
+    const presses: string[] = []; link.onPrefix('zz:', async (p) => { presses.push(p.data); await p.answer('recibido'); });
+    must((await link.sendRows('Elige', [[{ text: 'Sí', data: 'zz:si' }, { text: 'No', data: 'zz:no' }]])) !== null && inter.length === 1 && inter[0].to === '573004576744' && inter[0].i.type === 'button', 'los botones salen solo hacia su número');
+    const l0 = llmMsgs.length; W.ownerTake(value([{ ...m('573004576744', ''), type: 'interactive', text: undefined, interactive: { type: 'button_reply', button_reply: { id: 'zz:si', title: 'Sí' } } }])); await settle();
+    must(presses.join() === 'zz:si' && sentWa.at(-1)!.text === 'recibido' && llmMsgs.length === l0, 'la pulsación la atiende el servidor, sin pasar por el modelo');
+    must(!W.ownerTake(value([{ ...m('573119998877', ''), type: 'interactive', text: undefined, interactive: { type: 'button_reply', button_reply: { id: 'zz:si', title: 'Sí' } } }])) && presses.length === 1, 'un botón pulsado desde otro número no cuenta');
+    fwa.sendInteractive = async () => { throw new Error('Meta respondió 400'); }; must((await link.sendRows('Elige', [[{ text: 'Sí', data: 'zz:si' }]])) === null, 'si los botones fallan, el chat manda el texto solo');
     // El webhook: solo con firma de Meta, antes del bot y de n8n. Apagado no aparta nada.
     const src = readFileSync(join(__dirname, '..', '..', 'src', 'calls', 'calls.controller.ts'), 'utf8');
     must(/if \(messages\.length && fromMeta\) \{[\s\S]{0,400}ownerTake/.test(src) && !/fromForwarder[^\n]*ownerTake/.test(src), 'solo un aviso firmado por Meta puede entrar como dueño');

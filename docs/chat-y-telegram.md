@@ -385,7 +385,9 @@ que ya usa el WhatsApp del avatar (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
 - **Ventana de 24 horas.** WhatsApp solo deja responder dentro de las 24 horas siguientes a tu último mensaje. Los avisos
   por iniciativa propia (resumen de la mañana, alertas, rutinas) siguen llegando por Telegram. El aviso de un encargo del
   taller lanzado desde WhatsApp llega ahí solo si la ventana sigue abierta.
-- **Sin botones todavía.** Las noticias salen como lista numerada; pides «abre la tres».
+- **Botones.** `noticias` e `ia` mandan la lista con el botón «Elegir» (una lista de WhatsApp, hasta 10 noticias); al
+  abrir una salen los botones «Leer completa» y «Volver a la lista». WhatsApp admite 3 botones o una lista de 10 filas:
+  por eso no se ve igual que en Telegram. También puedes escribir «abre la tres».
 - Tu número deja de recibir el asistente de visitantes; para probarlo usa otro teléfono.
 - Si WhatsApp no entrega tu número en el aviso (puede pasar si usas nombre de usuario de WhatsApp), el mensaje se trata
   como el de un visitante.
