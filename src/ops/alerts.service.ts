@@ -16,6 +16,8 @@ export class AlertsService {
   private readonly states = new Map<string, ServiceState & { fails: number; alerted: boolean }>();
   private readonly recent = new Map<string, number[]>();
   private readonly lastSent = new Map<string, number>();
+  /** Copia de cada aviso de texto hacia otro canal del dueño (su WhatsApp, mientras la ventana de 24 h esté abierta). La pone ese canal al arrancar. */
+  mirror?: (text: string) => void;
   constructor(private readonly cfg: ConfigService) {}
 
   get enabled() { return !!(this.cfg.telegramBotToken && this.cfg.telegramChatId); }
@@ -57,6 +59,7 @@ export class AlertsService {
 
   /** Mensaje de texto a Javier. Devuelve '' o el motivo del fallo (sin la direccion, que lleva el token). */
   async send(text: string): Promise<string> {
+    try { this.mirror?.(text); } catch { /* el otro canal no tumba el aviso */ }
     if (!this.enabled) { this.log.warn(`aviso sin enviar (Telegram no configurado): ${text.slice(0, 120)}`); return 'Telegram no está configurado'; }
     try {
       const res = await fetch(`https://api.telegram.org/bot${this.cfg.telegramBotToken}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' },

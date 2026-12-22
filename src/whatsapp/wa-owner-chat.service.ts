@@ -1,4 +1,5 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { AlertsService } from '../ops/alerts.service';
 import { ConfigService } from '../config/config.service';
 import { DbService } from '../db/db.service';
 import { DeepSeekService } from '../llm/deepseek.service';
@@ -22,6 +23,8 @@ import { TelegramService, TgButton, TgMessage, TgPress } from '../ops/telegram.s
 import { TG_MENU, TelegramChatService } from '../telegram/telegram-chat.service';
 import { WhatsAppService } from './whatsapp.service';
 
+const LAST_KEY = 'wa_dueno_ultimo', REMIND_KEY = 'wa_dueno_recordado';
+const localHour = (tz: string, now: number) => { try { return Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hour12: false, timeZone: tz || 'America/Bogota' }).format(new Date(now))) % 24; } catch { return new Date(now).getHours(); } };
 /** Sesión del chat de WhatsApp del dueño (como TG_SESSION: un número que ninguna sesión de voz usa). */
 export const WA_OWNER_SESSION = -101;
 const WORDS = new Set([...TG_MENU.map((c) => c.command), 'ayuda', 'help', 'nuevo']);
@@ -38,7 +41,7 @@ const WORDS = new Set([...TG_MENU.map((c) => c.command), 'ayuda', 'help', 'nuevo
  * ventana está cerrada, el envío falla y se anota; los avisos por iniciativa propia siguen yendo por Telegram.
  */
 @Injectable()
-export class WaOwnerTransport {
+export class WaOwnerTransport implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(WaOwnerTransport.name);
   private inbox?: (m: TgMessage) => Promise<void>;
   private readonly prefixed = new Map<string, (p: TgPress) => Promise<void>>();
@@ -50,7 +53,46 @@ export class WaOwnerTransport {
   /** Último mensaje de Javier: la ventana de 24 horas se cuenta desde ahí. */
   lastFrom = 0;
 
-  constructor(private readonly cfg: ConfigService, private readonly wa: WhatsAppService, @Optional() private readonly usage?: UsageService) {}
+  /** Ventana para la que ya se mandó el recordatorio (el valor de `lastFrom` de ese momento). */
+  private reminded = 0;
+  /** Lo último que se le envió fue el recordatorio: un «ok» corto solo abre la ventana, no va al modelo. */
+  private afterReminder = false;
+  private timer?: NodeJS.Timeout;
+
+  constructor(private readonly cfg: ConfigService, private readonly wa: WhatsAppService, @Optional() private readonly usage?: UsageService,
+    @Optional() private readonly db?: DbService, @Optional() private readonly alerts?: AlertsService) {}
+
+  async onModuleInit() {
+    if (!this.enabled) return;
+    try { await this.db?.ready; const get = async (k: string) => Number((await this.db!.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [k]))[0]?.value) || 0; if (this.db) { this.lastFrom = Math.max(this.lastFrom, await get(LAST_KEY)); this.reminded = await get(REMIND_KEY); } } catch { /* base nueva */ }
+    if (this.alerts && this.cfg.whatsappOwnerNotices) this.alerts.mirror = (t) => void this.notice(t);
+    if (this.cfg.whatsappOwnerRemind) { this.timer = setInterval(() => void this.remind().catch(() => undefined), 5 * 60_000); this.timer.unref(); }
+  }
+  onModuleDestroy() { clearInterval(this.timer); }
+  private save(key: string, value: number) { void this.db?.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, String(value)]).catch(() => undefined); }
+
+  /** Un aviso del avatar (los mismos que van a Telegram) también a su WhatsApp, SOLO con la ventana de 24 horas abierta. */
+  async notice(text: string): Promise<boolean> {
+    if (!this.enabled || !this.cfg.whatsappOwnerNotices || !this.windowOpen || !text.trim()) return false;
+    const ok = (await this.send(`🔔 ${text.trim()}`.slice(0, 3900))) !== null; if (ok) this.usage?.add('whatsapp_dueno_avisos');
+    return ok;
+  }
+  /**
+   * Recordatorio de que la ventana se va a cerrar, una vez por ventana: cuando faltan 2 horas o menos, o una hora antes
+   * del horario silencioso si la ventana se cerraría durante la noche. Nunca en horario silencioso.
+   */
+  async remind(now = Date.now(), hour = localHour(this.cfg.timezone, now)): Promise<boolean> {
+    if (!this.enabled || !this.cfg.whatsappOwnerRemind || !this.lastFrom || this.reminded === this.lastFrom) return false;
+    const left = this.lastFrom + 24 * 3600_000 - now; if (left <= 5 * 60_000) return false;
+    const [a, b] = this.cfg.noticesQuiet ?? [21, 7], quiet = a === b ? false : a > b ? hour >= a || hour < b : hour >= a && hour < b; if (quiet) return false;
+    const beforeNight = a !== b && hour === (a + 23) % 24 && left <= (((b - hour + 24) % 24) + 1) * 3600_000;
+    if (left > 2 * 3600_000 && !beforeNight) return false;
+    const h = Math.max(1, Math.round(left / 3600_000));
+    const sent = await this.send(`⏳ La ventana de WhatsApp conmigo se cierra en ${left < 5400_000 ? 'menos de una hora y media' : `unas ${h} horas`}. Respóndeme algo (un «ok» basta) para mantenerla abierta 24 horas más y seguir recibiendo aquí los avisos.`);
+    if (sent === null) return false;
+    this.reminded = this.lastFrom; this.save(REMIND_KEY, this.reminded); this.afterReminder = true; this.usage?.add('whatsapp_dueno_recordatorios');
+    return true;
+  }
 
   get enabled() { return this.cfg.whatsappOwnerChat && this.wa.canSend; }
   get windowOpen() { return Date.now() - this.lastFrom < 24 * 3600_000 - 60_000; }
@@ -68,8 +110,9 @@ export class WaOwnerTransport {
   }
   async send(text: string, _buttons: TgButton[] = []): Promise<number | null> {
     if (!this.enabled || !text.trim()) return null;
-    try { const id = await this.wa.sendText(this.to, text.trim()); this.keep(id, text); this.lastTyping = 0; return ++this.count; }
-    catch (e) { this.log.warn(`no se pudo responder al dueño por WhatsApp${this.windowOpen ? '' : ' (la ventana de 24 horas está cerrada)'}: ${(e as Error).message.slice(0, 160)}`); return null; }
+    try { const id = await this.wa.sendText(this.to, text.trim()); this.keep(id, text); this.lastTyping = 0; this.afterReminder = false; return ++this.count; }
+    catch (e) { if (/131047/.test((e as Error).message)) this.lastFrom = 0; // Meta dice que la ventana ya se cerró
+      this.log.warn(`no se pudo responder al dueño por WhatsApp${this.windowOpen ? '' : ' (la ventana de 24 horas está cerrada)'}: ${(e as Error).message.slice(0, 160)}`); return null; }
   }
   async say(text: string): Promise<number> {
     let rest = text.trim(), n = 0;
@@ -107,7 +150,10 @@ export class WaOwnerTransport {
    */
   take(m: any): boolean {
     if (!this.enabled || !this.inbox || !m?.id) return false;
-    this.lastId = String(m.id); this.lastFrom = Date.now(); this.lastTyping = 0; this.usage?.add('whatsapp_dueno_mensajes');
+    const wasReminder = this.afterReminder; this.afterReminder = false;
+    this.lastId = String(m.id); this.lastFrom = Date.now(); this.lastTyping = 0; this.save(LAST_KEY, this.lastFrom); this.usage?.add('whatsapp_dueno_mensajes');
+    // Respuesta corta justo después del recordatorio: solo era para abrir la ventana. No va al modelo.
+    if (wasReminder && m.type === 'text' && String(m.text?.body ?? '').trim().length <= 15) { void this.wa.markRead(this.lastId); void this.send('Listo, la ventana queda abierta 24 horas más. 👍'); return true; }
     const at = Number(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date();
     // Un botón o una fila de lista que el servidor mandó: lo atiende quien registró ese prefijo, sin pasar por el modelo.
     const pressed = String(m.interactive?.button_reply?.id ?? m.interactive?.list_reply?.id ?? '');

@@ -103,6 +103,9 @@ export class ConfigService {
   /** Numero de WhatsApp de Javier (solo digitos, con indicativo): lo que escriba desde ahi al numero del avatar entra en modo dueño. */
   readonly whatsappOwner: string;
   readonly whatsappOwnerChat: boolean;
+  /** Los avisos de texto tambien van a su WhatsApp mientras la ventana de 24 h este abierta; y el recordatorio antes de que se cierre. */
+  readonly whatsappOwnerNotices: boolean;
+  readonly whatsappOwnerRemind: boolean;
   /** Minutos sin mensajes para dar por cerrado un chat de WhatsApp (resumen, embudo e informe). */
   readonly waIdleMinutes: number;
   /** Tope de mensajes que se le responden a un mismo numero por hora. */
@@ -513,6 +516,8 @@ export class ConfigService {
     if (str('WHATSAPP_DUENO') && (waOwner.length < 10 || waOwner.length > 15)) throw new Error('WHATSAPP_DUENO debe ser tu número con indicativo, solo dígitos (por ejemplo 573001234567)');
     this.whatsappOwner = waOwner;
     this.whatsappOwnerChat = !!waOwner && str('WHATSAPP_DUENO_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('WHATSAPP_TOKEN') && !!str('WHATSAPP_PHONE_NUMBER_ID') && !!str('WHATSAPP_APP_SECRET') && str('MODO').toLowerCase() !== 'negocio';
+    this.whatsappOwnerNotices = this.whatsappOwnerChat && str('WHATSAPP_DUENO_AVISOS', '1') !== '0';
+    this.whatsappOwnerRemind = this.whatsappOwnerChat && str('WHATSAPP_DUENO_RECORDAR', '1') !== '0';
     this.waIdleMinutes = int('WHATSAPP_IDLE_MINUTES', 30, 2);
     this.waMaxPerHour = int('WHATSAPP_MAX_PER_HOUR', 40, 1);
     this.claudeToken = str('CLAUDE_CODE_OAUTH_TOKEN');

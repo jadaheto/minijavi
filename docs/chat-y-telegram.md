@@ -382,9 +382,13 @@ que ya usa el WhatsApp del avatar (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
 - Si respondes a un mensaje del avatar con la función de responder, ese mensaje va como contexto.
 
 **Límites:**
-- **Ventana de 24 horas.** WhatsApp solo deja responder dentro de las 24 horas siguientes a tu último mensaje. Los avisos
-  por iniciativa propia (resumen de la mañana, alertas, rutinas) siguen llegando por Telegram. El aviso de un encargo del
-  taller lanzado desde WhatsApp llega ahí solo si la ventana sigue abierta.
+- **Ventana de 24 horas.** WhatsApp solo deja escribirte dentro de las 24 horas siguientes a tu último mensaje.
+  - Mientras esté abierta, los avisos de texto del avatar (interesados, alertas, rutinas, resumen de la mañana) llegan
+    también a tu WhatsApp con 🔔. Por Telegram siguen llegando siempre. `WHATSAPP_DUENO_AVISOS=0` los deja solo en Telegram.
+  - **Recordatorio:** cuando faltan dos horas o menos para que se cierre te escribe «respóndeme algo para mantenerla
+    abierta». Si se cerraría de noche, te lo recuerda una hora antes del horario silencioso (`AVISOS_SILENCIO`, 21 a 7).
+    Una vez por ventana. Un «ok» corto como respuesta solo la renueva (no pasa por el modelo). `WHATSAPP_DUENO_RECORDAR=0` lo apaga.
+  - Con la ventana cerrada no llega nada por WhatsApp hasta que vuelvas a escribir.
 - **Botones.** `noticias` e `ia` mandan la lista con el botón «Elegir» (una lista de WhatsApp, hasta 10 noticias); al
   abrir una salen los botones «Leer completa» y «Volver a la lista». WhatsApp admite 3 botones o una lista de 10 filas:
   por eso no se ve igual que en Telegram. También puedes escribir «abre la tres».
