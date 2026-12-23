@@ -7205,10 +7205,13 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const AL = new AlertsService(acfg), L2 = new WaOwnerTransport(acfg, fwa, usage as any, P.db, AL); await P.db.query("DELETE FROM meta WHERE key IN ('wa_dueno_ultimo', 'wa_dueno_recordado')"); await L2.onModuleInit();
     const got2: any[] = []; L2.onMessage(async (x) => { got2.push(x); });
     const s0 = sentWa.length; await AL.send('Nuevo interesado: Ana'); await new Promise((r) => setTimeout(r, 20));
+    await AL.sendVoice(Buffer.from('OggS')); await new Promise((r) => setTimeout(r, 20));
     must(sentWa.length === s0 && !(await L2.remind()), 'sin ventana abierta no sale ningún aviso ni recordatorio por WhatsApp');
     L2.take(m('573004576744', 'hola')); await new Promise((r) => setTimeout(r, 20)); const t0 = L2.lastFrom;
     await AL.send('Nuevo interesado: Ana'); await new Promise((r) => setTimeout(r, 20));
     must(sentWa.at(-1)!.text === '🔔 Nuevo interesado: Ana' && sentWa.at(-1)!.to === '573004576744' && Number((await P.db.query<any>("SELECT value FROM meta WHERE key = 'wa_dueno_ultimo'"))[0]?.value) === t0, 'con la ventana abierta el aviso también llega a su WhatsApp, y la ventana queda anotada');
+    const v0 = sentWa.length; await AL.sendVoice(Buffer.from('OggS-nota-de-voz')); await new Promise((r) => setTimeout(r, 20));
+    must(sentWa.length === v0 + 1 && sentWa.at(-1)!.kind === 'voz' && sentWa.at(-1)!.to === '573004576744', 'la nota de voz de un aviso (el resumen de la mañana) también llega a su WhatsApp con la ventana abierta');
     const H = 3600_000, s1 = sentWa.length;
     must(!(await L2.remind(t0 + 10 * H, 15)) && !(await L2.remind(t0 + 23 * H, 23)) && !(await L2.remind(t0 + 23.5 * H, 3)) && !(await L2.remind(t0 + 24.5 * H, 10)) && sentWa.length === s1, 'ni con muchas horas por delante, ni en horario silencioso, ni con la ventana ya cerrada');
     must((await L2.remind(t0 + 22.5 * H, 14)) && /se cierra/.test(sentWa.at(-1)!.text) && /ok/.test(sentWa.at(-1)!.text) && !(await L2.remind(t0 + 23 * H, 15)) && sentWa.length === s1 + 1, 'recuerda una sola vez cuando faltan dos horas o menos');
@@ -7220,7 +7223,7 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const L3 = new WaOwnerTransport(acfg, fwa, usage as any, P.db, new AlertsService(acfg)); await L3.onModuleInit(); must(L3.lastFrom === L2.lastFrom && L3.windowOpen, 'tras un reinicio se recuerda cuándo escribió');
     failSend = true; fwa.sendText = async () => { throw new Error('Meta respondió 400 (código 131047)'); }; await L3.notice('x'); must(!L3.windowOpen, 'si Meta dice que la ventana se cerró, se deja de intentar');
     fwa.sendText = async (to: string, text: string) => { sentWa.push({ to, kind: 'texto', text }); return `wamid.${++nid}`; }; failSend = false; L2.onModuleDestroy(); L3.onModuleDestroy();
-    const noN = new WaOwnerTransport({ ...acfg, whatsappOwnerNotices: false }, fwa, usage as any); noN.lastFrom = Date.now(); must(!(await noN.notice('x')), 'WHATSAPP_DUENO_AVISOS=0 los deja solo en Telegram');
+    const noN = new WaOwnerTransport({ ...acfg, whatsappOwnerNotices: false }, fwa, usage as any); noN.lastFrom = Date.now(); must(!(await noN.notice('x')) && !(await noN.noticeVoice(Buffer.from('x'))), 'WHATSAPP_DUENO_AVISOS=0 los deja solo en Telegram');
     // El webhook: solo con firma de Meta, antes del bot y de n8n. Apagado no aparta nada.
     const src = readFileSync(join(__dirname, '..', '..', 'src', 'calls', 'calls.controller.ts'), 'utf8');
     must(/if \(messages\.length && fromMeta\) \{[\s\S]{0,400}ownerTake/.test(src) && !/fromForwarder[^\n]*ownerTake/.test(src), 'solo un aviso firmado por Meta puede entrar como dueño');

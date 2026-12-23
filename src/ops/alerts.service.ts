@@ -18,6 +18,8 @@ export class AlertsService {
   private readonly lastSent = new Map<string, number>();
   /** Copia de cada aviso de texto hacia otro canal del dueño (su WhatsApp, mientras la ventana de 24 h esté abierta). La pone ese canal al arrancar. */
   mirror?: (text: string) => void;
+  /** Lo mismo para las notas de voz (el resumen de la mañana): otro canal del dueño puede recibirlas también. */
+  mirrorVoice?: (audio: Buffer) => void;
   constructor(private readonly cfg: ConfigService) {}
 
   get enabled() { return !!(this.cfg.telegramBotToken && this.cfg.telegramChatId); }
@@ -83,6 +85,7 @@ export class AlertsService {
 
   /** Nota de voz (Ogg/Opus) al chat de Javier, con pie opcional. Devuelve '' si salio o el motivo si no. */
   async sendVoice(audio: Buffer, caption = ''): Promise<string> {
+    try { this.mirrorVoice?.(audio); } catch { /* el otro canal no tumba el aviso */ }
     if (!this.enabled) return 'Telegram no está configurado';
     try {
       const form = new FormData();

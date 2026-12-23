@@ -384,7 +384,8 @@ que ya usa el WhatsApp del avatar (`WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
 **Límites:**
 - **Ventana de 24 horas.** WhatsApp solo deja escribirte dentro de las 24 horas siguientes a tu último mensaje.
   - Mientras esté abierta, los avisos de texto del avatar (interesados, alertas, rutinas, resumen de la mañana) llegan
-    también a tu WhatsApp con 🔔. Por Telegram siguen llegando siempre. `WHATSAPP_DUENO_AVISOS=0` los deja solo en Telegram.
+    también a tu WhatsApp con 🔔, y la nota de voz del resumen de la mañana llega justo después. Por Telegram siguen
+    llegando siempre. `WHATSAPP_DUENO_AVISOS=0` los deja solo en Telegram.
   - **Recordatorio:** cuando faltan dos horas o menos para que se cierre te escribe «respóndeme algo para mantenerla
     abierta». Si se cerraría de noche, te lo recuerda una hora antes del horario silencioso (`AVISOS_SILENCIO`, 21 a 7).
     Una vez por ventana. Un «ok» corto como respuesta solo la renueva (no pasa por el modelo). `WHATSAPP_DUENO_RECORDAR=0` lo apaga.

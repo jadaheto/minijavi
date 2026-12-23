@@ -65,7 +65,7 @@ export class WaOwnerTransport implements OnModuleInit, OnModuleDestroy {
   async onModuleInit() {
     if (!this.enabled) return;
     try { await this.db?.ready; const get = async (k: string) => Number((await this.db!.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [k]))[0]?.value) || 0; if (this.db) { this.lastFrom = Math.max(this.lastFrom, await get(LAST_KEY)); this.reminded = await get(REMIND_KEY); } } catch { /* base nueva */ }
-    if (this.alerts && this.cfg.whatsappOwnerNotices) this.alerts.mirror = (t) => void this.notice(t);
+    if (this.alerts && this.cfg.whatsappOwnerNotices) { this.alerts.mirror = (t) => void this.notice(t); this.alerts.mirrorVoice = (a) => void this.noticeVoice(a); }
     if (this.cfg.whatsappOwnerRemind) { this.timer = setInterval(() => void this.remind().catch(() => undefined), 5 * 60_000); this.timer.unref(); }
   }
   onModuleDestroy() { clearInterval(this.timer); }
@@ -75,6 +75,12 @@ export class WaOwnerTransport implements OnModuleInit, OnModuleDestroy {
   async notice(text: string): Promise<boolean> {
     if (!this.enabled || !this.cfg.whatsappOwnerNotices || !this.windowOpen || !text.trim()) return false;
     const ok = (await this.send(`🔔 ${text.trim()}`.slice(0, 3900))) !== null; if (ok) this.usage?.add('whatsapp_dueno_avisos');
+    return ok;
+  }
+  /** La nota de voz de un aviso (el resumen de la mañana) también a su WhatsApp, con las mismas condiciones del texto. */
+  async noticeVoice(audio: Buffer): Promise<boolean> {
+    if (!this.enabled || !this.cfg.whatsappOwnerNotices || !this.windowOpen || !audio?.length) return false;
+    const ok = await this.voice(audio); if (ok) this.usage?.add('whatsapp_dueno_avisos_voz');
     return ok;
   }
   /**
