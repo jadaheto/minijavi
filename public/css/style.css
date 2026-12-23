@@ -796,3 +796,22 @@ body.compact .gate-card { padding: 14px; max-width: calc(100vw - 24px); font-siz
   border: 1px solid rgba(255, 255, 255, .16); color: var(--fg); font-size: 12.5px; line-height: 1.3; text-align: center; pointer-events: none; }
 .compact-hint[hidden] { display: none; }
 .chat-action { margin-left: 6px; }
+
+/* ---------- App de Mac: modo flotante (sin ventana: solo la cabeza y una burbuja abajo) ---------- */
+html.flotante, html.flotante body { background: transparent !important; }
+html.flotante #backdrop, html.flotante .fx, html.flotante #cover-bg, html.flotante #photo-bg { display: none !important; }
+html.flotante #stage { height: calc(100dvh - 60px); }
+html.flotante .hud { top: auto; bottom: 6px; left: 6px; right: 6px; justify-content: center; }
+html.flotante .status { background: rgba(10, 13, 17, .92); backdrop-filter: none; }
+html.flotante .status[data-state="idle"] { display: none; } /* en reposo queda la cabeza sola */
+html.flotante .subtitles { left: 6px !important; right: 6px; bottom: 34px !important; }
+html.flotante .subtitles p { font-size: 12px; line-height: 1.3; max-height: 3.9em; overflow: hidden; margin: 2px auto; padding: 5px 10px; background: rgba(10, 13, 17, .92); backdrop-filter: none; }
+html.flotante .compact-hint { top: auto; bottom: 34px; background: rgba(10, 13, 17, .94); }
+html.flotante .gate { background: none; backdrop-filter: none; place-items: end center; padding: 0 6px 8px; pointer-events: none; }
+html.flotante .gate-card, html.flotante .gate.standby .gate-card { pointer-events: auto; width: auto; max-width: 100%; padding: 0; gap: 4px; background: none; box-shadow: none; backdrop-filter: none; animation: none; }
+html.flotante .gate h1, html.flotante .gate #gate-text, html.flotante .gate .gate-error:empty { display: none; }
+html.flotante .gate #btn-start { min-height: 0; padding: 7px 16px; font-size: 13px; border-radius: 999px; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+html.flotante .gate .gate-error { font-size: 12px; padding: 4px 10px; border-radius: 10px; background: rgba(10, 13, 17, .92); }
+html.flotante .gate input { padding: 8px 10px; font-size: 13px; }
+html.flotante .gate.standby #gate-text { display: block; font-size: 12px; padding: 6px 12px; border-radius: 999px; background: rgba(10, 13, 17, .92); color: var(--fg); }
+html.flotante .away { bottom: 8px; padding: 6px 12px; font-size: 12px; background: rgba(10, 13, 17, .92); backdrop-filter: none; }

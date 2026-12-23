@@ -30,7 +30,7 @@ Necesita Xcode (o sus herramientas de línea de comandos). Desde esta carpeta:
 
 ## Archivos
 
-- `Javi/main.swift`: toda la app (ventana, tamaños, menús, tecla global, barra de menús, avisos).
+- `Javi/main.swift`: toda la app (avatar flotante sin ventana, los otros modos, menús, tecla global, barra de menús, avisos).
 - `Javi/microfono.js`: se inyecta en la página; elige un micrófono con señal.
 - `Info.plist`: nombre, identificador, textos de permiso del micrófono y la cámara.
 - `Javi.entitlements`: permiso de entrada de audio y de cámara para la firma.

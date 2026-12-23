@@ -454,7 +454,7 @@ function openShortcut() {
 }
 // App instalada: modo compacto con la ventana pequeña, y avisos del Mac (notificación e insignia del Dock) para el dueño.
 const QS = new URLSearchParams(location.search);
-createCompact({ force: QS.get('compacto') === '1' });
+createCompact({ force: QS.get('compacto') === '1', floating: QS.get('flotante') === '1' });
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || QS.get('avisos') === '1';
 function deskNotices() {
   if (!INSTALLED) return;

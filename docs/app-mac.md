@@ -59,9 +59,18 @@ el dispositivo una vez ahí.
 
 Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la misma página y agrega:
 
-- **Tres tamaños** (menú Ventana o el icono de la barra de menús): *En la esquina* ⌘1, *Grande* ⌘2 y *Pantalla completa* ⌘3.
-  En la esquina queda **encima de las demás ventanas** y en todos los escritorios (se apaga en Ventana → «Siempre encima»),
-  y usa el modo compacto. Recuerda dónde la dejaste.
+- **Solo el avatar** (⌘1, el modo por defecto): no hay ventana. Queda la cabeza flotando sobre el escritorio, sin marco ni
+  fondo, encima de las demás ventanas y en todos los escritorios.
+  - En reposo se ve la cabeza sola. Al conversar aparece debajo una burbuja con el estado («Escuchando», «Hablando») y
+    los subtítulos. Antes de empezar, el botón «Hablar con Javier».
+  - Se mueve **arrastrando el avatar** y recuerda dónde lo dejaste.
+  - Tres tamaños: Ventana → *Avatar pequeño / mediano / grande* (o «Tamaño del avatar» en el icono de las gafas).
+  - Los paneles no caben: si llega uno, la burbuja dice «Pásame a "Grande" (⌘2) para ver las noticias».
+  - El chat escrito, el resumen, el panel del dueño y el medidor de audio pasan solos a «Grande».
+  - Como no hay botones de ventana, se guarda con ⌥ Espacio o desde el icono de las gafas.
+- **Los otros modos** (menú Ventana o el icono de las gafas): *Grande* ⌘2, *Pantalla completa* ⌘3 y *Con ventana, en la
+  esquina* ⌘4 (la ventana pequeña de antes, con el modo compacto). «Siempre encima» se apaga en el menú Ventana.
+  Recuerda dónde dejaste cada uno.
 - **Tecla global ⌥ Espacio**: la trae desde cualquier app; si ya está al frente, la guarda. Al llamarla con la tecla
   empieza a escuchar sin otro clic (se apaga en el icono de la barra → «Empezar a escuchar al llamarlo»).
 - **Icono en la barra de menús** (unas gafas): mostrar u ocultar, chat, resumen, panel, tamaños, abrir al iniciar sesión, salir.
@@ -78,6 +87,8 @@ Para instalarla (una vez, y cada vez que cambie la app, no el avatar): en la car
   se conceden a ese sitio.
 - Con la tapa del MacBook cerrada el micrófono interno no funciona: la app usa sola otro micrófono conectado (por
   ejemplo uno USB). Sin otro micrófono, no puede oírte.
+- En «Solo el avatar», el cuadro transparente alrededor de la cabeza sigue siendo de la app: un clic ahí no llega a lo
+  que hay detrás. La música de YouTube muestra su reproductor encima (YouTube exige que se vea).
 - Límites: no pide tu ubicación (el trayecto pregunta el lugar); la firma es local, así que solo sirve en tu Mac; al
   recompilarla el Mac puede volver a pedir permisos.
 

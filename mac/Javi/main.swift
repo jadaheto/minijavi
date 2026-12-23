@@ -14,12 +14,24 @@ let info = Bundle.main.infoDictionary ?? [:]
 let home = URL(string: (info["JaviURL"] as? String) ?? "") ?? URL(string: "https://yo.minijavi.com")!
 let fondo = NSColor(srgbRed: 0x10 / 255, green: 0x14 / 255, blue: 0x18 / 255, alpha: 1)
 
-enum Modo: String { case esquina, grande, completa }
+enum Modo: String { case flotante, esquina, grande, completa }
+let MODOS: [Modo] = [.flotante, .grande, .completa, .esquina]   // orden de los menús (⌘1 … ⌘4)
+/// Tamaños del avatar flotante (ventana sin marco): pequeño, mediano, grande.
+let TAMANOS: [NSSize] = [NSSize(width: 220, height: 280), NSSize(width: 300, height: 380), NSSize(width: 400, height: 500)]
+let CON_MARCO: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
+
+/// Una ventana sin marco no recibe el teclado ni pasa al frente por defecto: esta sí.
+final class Ventana: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
-    var modo: Modo = .esquina
+    var modo: Modo = .flotante
+    var tam: Int { get { min(2, max(0, prefs.object(forKey: "flotante.tam") as? Int ?? 1)) } set { prefs.set(newValue, forKey: "flotante.tam") } }
+    var guionBase = "", guionMic = ""
     var pendiente: Modo?            // tamaño que se aplica al salir de pantalla completa
     var cargada = false             // la ventana se cerró: la página se descargó (no queda oyendo)
     let prefs = UserDefaults.standard
@@ -45,20 +57,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         cfg.mediaTypesRequiringUserActionForPlayback = []          // la voz del avatar suena sin esperar un clic
         cfg.applicationNameForUserAgent = "JaviMac/1"
         // La página puede saber que corre dentro de la app (no cambia permisos: es solo una marca).
-        cfg.userContentController.addUserScript(WKUserScript(source: "window.__javiMac = true;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : ""), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        guionBase = "window.__javiMac = true;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : "")
         // Micrófono que funcione aunque el de por defecto esté apagado (tapa cerrada): ver microfono.js.
-        if let u = Bundle.main.url(forResource: "microfono", withExtension: "js"), let js = try? String(contentsOf: u, encoding: .utf8) { cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+        if let u = Bundle.main.url(forResource: "microfono", withExtension: "js"), let js = try? String(contentsOf: u, encoding: .utf8) { guionMic = js }
+        cfg.userContentController.add(self, name: "javi")          // la página avisa cuánto arrastraron el avatar (modo flotante)
         web = WKWebView(frame: .zero, configuration: cfg)
         web.uiDelegate = self; web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")              // mientras carga se ve el fondo de la ventana, no blanco
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 430), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window = Ventana(contentRect: NSRect(x: 0, y: 0, width: 340, height: 430), styleMask: CON_MARCO, backing: .buffered, defer: false)
         window.title = "Javi"; window.delegate = self; window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua); window.titlebarAppearsTransparent = true; window.backgroundColor = fondo
         window.minSize = NSSize(width: 300, height: 320)
         window.contentView = web
         NSApp.mainMenu = menu()
-        aplicar(Modo(rawValue: prefs.string(forKey: "modo") ?? "") ?? .esquina, guardar: false)
+        // La primera vez con esta versión se pasa al avatar flotante (quien ya usaba «En la esquina» lo conserva en el menú).
+        if !prefs.bool(forKey: "flotante.visto") { prefs.set(true, forKey: "flotante.visto"); prefs.set(Modo.flotante.rawValue, forKey: "modo") }
+        aplicar(Modo(rawValue: prefs.string(forKey: "modo") ?? "") ?? .flotante, guardar: false)
         barraDeMenus(); registrarTecla(); if prueba == nil { avisos() }
         // Abierta al iniciar sesión (o con --oculto): queda en la barra de menús, sin ventana y sin oír, hasta que la llames.
         if !(alInicio || NSApp.isHidden || (NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem)) { mostrar() }
@@ -128,6 +143,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func escucharAvisos() { oyenteVivo = true; oyenteIntento = Date(); oyente?.load(URLRequest(url: URL(string: "/app-avisos.html", relativeTo: home)!)) }
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard m.frameInfo.isMainFrame, propio(m.frameInfo.request.url), let d = m.body as? [String: Any], let tipo = d["tipo"] as? String else { return }
+        if tipo == "mover" {                                      // arrastraron el avatar: la ventana sin marco lo sigue
+            guard m.webView === web, modo == .flotante, let dx = (d["dx"] as? NSNumber)?.doubleValue, let dy = (d["dy"] as? NSNumber)?.doubleValue, abs(dx) < 2000, abs(dy) < 2000 else { return }
+            var o = window.frame.origin; o.x += dx; o.y -= dy; window.setFrameOrigin(o); return
+        }
+        guard m.webView !== web else { return }                  // los avisos solo llegan de la página sin pantalla
         if tipo == "sin_dueno" { oyenteVivo = false; return }   // este Mac aún no está registrado como dispositivo del dueño
         guard tipo == "aviso" else { return }
         let num = (d["id"] as? Int) ?? 0
@@ -168,7 +188,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(.separator())
         m.addItem(item("Chat escrito", #selector(mIr(_:)), tag: 1)); m.addItem(item("Resumen del día", #selector(mIr(_:)), tag: 2)); m.addItem(item("Panel del dueño", #selector(mIr(_:)), tag: 3))
         m.addItem(.separator())
-        m.addItem(item("En la esquina", #selector(mModo(_:)), tag: 1)); m.addItem(item("Grande", #selector(mModo(_:)), tag: 2)); m.addItem(item("Pantalla completa", #selector(mModo(_:)), tag: 3))
+        m.addItem(item("Solo el avatar", #selector(mModo(_:)), tag: 1)); m.addItem(item("Grande", #selector(mModo(_:)), tag: 2)); m.addItem(item("Pantalla completa", #selector(mModo(_:)), tag: 3)); m.addItem(item("Con ventana, en la esquina", #selector(mModo(_:)), tag: 4))
+        let t = NSMenu(); ["Pequeño", "Mediano", "Grande"].enumerated().forEach { t.addItem(item($0.element, #selector(mTam(_:)), tag: $0.offset)) }
+        let ti = NSMenuItem(title: "Tamaño del avatar", action: nil, keyEquivalent: ""); ti.submenu = t; m.addItem(ti)
         m.addItem(.separator())
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
@@ -197,11 +219,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     // ---------- tamaños ----------
     func marcoInicial(_ m: Modo) -> NSRect {
         let v = (window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        if m == .flotante { let z = TAMANOS[tam]; return NSRect(x: v.maxX - z.width - 24, y: v.minY + 24, width: z.width, height: z.height) }
         if m == .esquina { return NSRect(x: v.maxX - 340 - 16, y: v.minY + 16, width: 340, height: 430) }
         let w = min(1180, v.width - 80), h = min(760, v.height - 80)
         return NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h)
     }
-    func recordar() { if modo != .completa && !window.styleMask.contains(.fullScreen) { prefs.set(NSStringFromRect(window.frame), forKey: "marco.\(modo.rawValue)") } }
+    func recordar() {
+        if modo == .completa || window.styleMask.contains(.fullScreen) { return }
+        // Del flotante se recuerda la esquina inferior derecha: al cambiar de tamaño crece hacia arriba y a la izquierda.
+        if modo == .flotante { prefs.set(NSStringFromPoint(NSPoint(x: window.frame.maxX, y: window.frame.minY)), forKey: "flotante.ancla") }
+        else { prefs.set(NSStringFromRect(window.frame), forKey: "marco.\(modo.rawValue)") }
+    }
+    /// Los guiones que se inyectan al empezar cada página; el modo flotante va ahí para que la página nazca sin fondo.
+    func guiones() {
+        let c = web.configuration.userContentController; c.removeAllUserScripts()
+        c.addUserScript(WKUserScript(source: guionBase + (modo == .flotante ? "document.documentElement.classList.add('flotante');" : ""), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if !guionMic.isEmpty { c.addUserScript(WKUserScript(source: guionMic, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+    }
+    /// Con marco y fondo (ventana normal) o sin nada alrededor (solo el avatar).
+    func vestir(_ m: Modo) {
+        let sola = m == .flotante
+        if sola != (window.styleMask == .borderless) { window.styleMask = sola ? .borderless : CON_MARCO; window.contentView = web }
+        window.isOpaque = !sola; window.backgroundColor = sola ? .clear : fondo; window.hasShadow = !sola
+        window.minSize = sola ? NSSize(width: 160, height: 200) : NSSize(width: 300, height: 320)
+        if !sola { window.title = "Javi"; window.titlebarAppearsTransparent = true }
+        guiones()
+        if cargada { web.evaluateJavaScript("window.__javiFlotante && window.__javiFlotante(\(sola))") }
+    }
     func aplicar(_ m: Modo, guardar: Bool = true) {
         if guardar { recordar() }
         if window.styleMask.contains(.fullScreen) {                 // primero hay que salir de pantalla completa
@@ -209,17 +253,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             pendiente = m; window.toggleFullScreen(nil); return
         }
         modo = m; prefs.set(m.rawValue, forKey: "modo")
+        vestir(m)
         if m == .completa {
             window.level = .normal; window.collectionBehavior = [.fullScreenPrimary]
             window.toggleFullScreen(nil); return
         }
         // En la esquina queda encima de las demás ventanas y en todos los escritorios; en grande es una ventana normal.
-        let flota = m == .esquina && encima
+        let flota = (m == .esquina || m == .flotante) && encima
         window.level = flota ? .floating : .normal
         window.collectionBehavior = flota ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.fullScreenPrimary]
         var marco = marcoInicial(m)
-        if let s = prefs.string(forKey: "marco.\(m.rawValue)") { let r = NSRectFromString(s); if r.width >= 300, r.height >= 320, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { marco = r } }
-        window.setFrame(marco, display: true, animate: window.isVisible)
+        if m == .flotante, let s = prefs.string(forKey: "flotante.ancla") {
+            let a = NSPointFromString(s), r = NSRect(x: a.x - marco.width, y: a.y, width: marco.width, height: marco.height)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { marco = r }
+        } else if let s = prefs.string(forKey: "marco.\(m.rawValue)") { let r = NSRectFromString(s); if r.width >= 300, r.height >= 320, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(r) }) { marco = r } }
+        window.setFrame(marco, display: true, animate: window.isVisible && m != .flotante)
     }
     func windowDidExitFullScreen(_ note: Notification) { let m = pendiente ?? .grande; pendiente = nil; modo = .grande; aplicar(m, guardar: false) }
     func windowDidEnterFullScreen(_ note: Notification) { modo = .completa; prefs.set(Modo.completa.rawValue, forKey: "modo") }
@@ -236,17 +284,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                         item("Cortar", #selector(NSText.cut(_:)), "x"), item("Copiar", #selector(NSText.copy(_:)), "c"), item("Pegar", #selector(NSText.paste(_:)), "v"), item("Seleccionar todo", #selector(NSText.selectAll(_:)), "a")])
         sub("Ir", [item("Avatar", #selector(mIr(_:)), "0", tag: 0), item("Chat escrito", #selector(mIr(_:)), "j", tag: 1), item("Resumen del día", #selector(mIr(_:)), "d", tag: 2),
                    item("Panel del dueño", #selector(mIr(_:)), "p", tag: 3), .separator(), item("Avatar con medidor de audio", #selector(mIr(_:)), "", tag: 4), item("Recargar", #selector(mRecargar), "r")])
-        sub("Ventana", [item("En la esquina", #selector(mModo(_:)), "1", tag: 1), item("Grande", #selector(mModo(_:)), "2", tag: 2), item("Pantalla completa", #selector(mModo(_:)), "3", tag: 3),
-                        .separator(), item("Siempre encima (en la esquina)", #selector(mEncima(_:))), .separator(),
+        sub("Ventana", [item("Solo el avatar", #selector(mModo(_:)), "1", tag: 1), item("Grande", #selector(mModo(_:)), "2", tag: 2), item("Pantalla completa", #selector(mModo(_:)), "3", tag: 3),
+                        item("Con ventana, en la esquina", #selector(mModo(_:)), "4", tag: 4), .separator(),
+                        item("Avatar pequeño", #selector(mTam(_:)), tag: 0), item("Avatar mediano", #selector(mTam(_:)), tag: 1), item("Avatar grande", #selector(mTam(_:)), tag: 2), .separator(),
+                        item("Siempre encima (solo el avatar y en la esquina)", #selector(mEncima(_:))), .separator(),
                         item("Minimizar", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Cerrar", #selector(NSWindow.performClose(_:)), "w")])
         return barra
     }
-    @objc func mIr(_ s: NSMenuItem) { mostrar(["/", "/?abrir=chat", "/?abrir=resumen", "/dueno.html", "/?diag=1"][s.tag]); if s.tag == 4 { aplicar(.grande) } } // el medidor no cabe en la esquina
+    /// El chat, el resumen, el panel y el medidor necesitan ventana: desde el avatar solo (o la esquina, para el medidor) se pasa a «Grande».
+    @objc func mIr(_ s: NSMenuItem) { if s.tag == 4 || (s.tag > 0 && modo == .flotante) { aplicar(.grande) }; mostrar(["/", "/?abrir=chat", "/?abrir=resumen", "/dueno.html", "/?diag=1"][s.tag]) }
+    @objc func mTam(_ s: NSMenuItem) { if modo == .flotante { recordar() }; tam = s.tag; aplicar(.flotante, guardar: false); mostrar() }
     @objc func mRecargar() { if cargada { web.reload() } else { mostrar() } }
-    @objc func mModo(_ s: NSMenuItem) { aplicar([.esquina, .grande, .completa][s.tag - 1]); mostrar() }
-    @objc func mEncima(_ s: NSMenuItem) { encima.toggle(); if modo == .esquina { aplicar(.esquina) } }
+    @objc func mModo(_ s: NSMenuItem) { aplicar(MODOS[s.tag - 1]); mostrar() }
+    @objc func mEncima(_ s: NSMenuItem) { encima.toggle(); if modo == .esquina || modo == .flotante { aplicar(modo) } }
     func validateMenuItem(_ i: NSMenuItem) -> Bool {
-        if i.action == #selector(mModo(_:)) { i.state = [.esquina, .grande, .completa][i.tag - 1] == modo ? .on : .off }
+        if i.action == #selector(mModo(_:)) { i.state = MODOS[i.tag - 1] == modo ? .on : .off }
+        if i.action == #selector(mTam(_:)) { i.state = modo == .flotante && i.tag == tam ? .on : .off }
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mLogin(_:)) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
@@ -314,9 +367,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
     // ---------- autoprueba (solo con --prueba <carpeta>): deja una foto de la ventana y su estado, y sale ----------
     func autoprueba(_ carpeta: String) {
-        let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
+        // Antes de la foto: se simula arrastrar el avatar 30 a la derecha y 20 hacia abajo, para ver que la ventana lo sigue.
+        let antes = window.frame.origin
+        web.evaluateJavaScript("(() => { const ev = (t, x, y) => document.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, screenX: x, screenY: y })); ev('pointerdown', 500, 500); ev('pointermove', 510, 505); ev('pointermove', 530, 520); ev('pointerup', 530, 520); })()")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"; self.autoprueba2(carpeta) }
+    }
+    var arrastre = ""
+    func autoprueba2(_ carpeta: String) {
+        let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }
