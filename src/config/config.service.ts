@@ -389,6 +389,8 @@ export class ConfigService {
   readonly webCountry: string;
   readonly webLang: string;
   readonly visionPerSession: number;
+  /** Acciones en el Mac de Javier desde su app de escritorio (MAC_ACCIONES=0 las apaga). */
+  readonly macActions: boolean;
   readonly imagesDailySearches: number;
   /** Precio en dolares por unidad de cada medida de consumo (opcional): USAGE_PRICES='{"deepgram_s":0.0001}'. */
   readonly usagePrices: Record<string, number>;
@@ -684,6 +686,7 @@ export class ConfigService {
     this.webCountry = /^[A-Za-z]{2}$/.test(str('WEB_PAIS', 'CO')) ? str('WEB_PAIS', 'CO').toUpperCase() : '';
     this.webLang = /^[a-z]{2}$/.test(str('WEB_IDIOMA', 'es').toLowerCase()) ? str('WEB_IDIOMA', 'es').toLowerCase() : 'es';
     this.visionPerSession = int('VISION_POR_SESION', 5, 0);
+    this.macActions = process.env.MAC_ACCIONES !== '0';
     this.imagesDailySearches = int('IMAGES_DAILY_SEARCHES', 150, 1);
     this.databaseUrl = (process.env.DATABASE_URL ?? '').trim();
     if (this.databaseUrl && !/^postgres(ql)?:\/\//.test(this.databaseUrl)) throw new Error('DATABASE_URL debe empezar por postgres://');

@@ -18,6 +18,7 @@ import { createDiag } from './diag.js';
 import { createLook } from './look.js';
 import { createChat } from './chat.js';
 import { createCompact } from './compacto.js';
+import { createMac } from './mac.js';
 import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
@@ -396,6 +397,10 @@ function onMessage(msg) {
       newsScene = news.active && typeof msg.scene === 'string' ? msg.scene : null; if (state !== 'speaking' || newsScene) backdrop.show(restScene()); break;
     case 'markets': // mercados de prediccion
       showMarkets(msg); break;
+    case 'mac': // el servidor pide hacer algo en este Mac: lo decide y lo hace la app; aquí solo se pasa el recado
+      if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 4000) }));
+      else socket?.send({ type: 'mac_result', id: msg.id, ok: false, text: 'esta página no está dentro de la app de Mac' });
+      break;
     case 'look': // el avatar va a mirar porque la persona se lo pidio: una foto de la camara, o el aviso de que esta apagada
       look.take(); break;
     case 'locate': // el servidor necesita la ubicacion (trayecto o cargadores): el navegador pide permiso una vez
@@ -455,6 +460,8 @@ function openShortcut() {
 // App instalada: modo compacto con la ventana pequeña, y avisos del Mac (notificación e insignia del Dock) para el dueño.
 const QS = new URLSearchParams(location.search);
 createCompact({ force: QS.get('compacto') === '1', floating: QS.get('flotante') === '1' });
+// Dentro de la app de Mac: acciones en el computador (la app decide cuáles; ver mac.js).
+const mac = createMac();
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || QS.get('avisos') === '1';
 function deskNotices() {
   if (!INSTALLED) return;
@@ -468,7 +475,8 @@ function startSession() {
   if (live || connecting) return;
   connecting = true; closeReason = '';
   socket?.close();
-  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}) });
+  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}) });
+  void mac?.refresh(); // para la próxima conversación, por si cambiaron los atajos permitidos
 }
 
 /** Franja de marca del enlace de una demo: nombre del negocio, aviso de que es una demo con IA, preguntas sugeridas y contacto. */

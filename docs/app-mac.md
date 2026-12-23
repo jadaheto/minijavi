@@ -78,6 +78,33 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
   la barra de menús. Tocar la notificación trae la ventana.
 - **Cerrar la ventana termina la conversación**: el micrófono no queda abierto a escondidas.
 
+### Que el avatar haga cosas en tu Mac
+
+Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el chat:
+
+| Dile | Qué hace |
+|---|---|
+| «Ábreme Spotify», «abre Notas» | Abre esa aplicación (por su nombre en español o en inglés). |
+| «Abre youtube.com» | Abre esa página en tu navegador. Solo direcciones https. |
+| «Súbele», «bájale», «pon el volumen en 40», «silencia» | Cambia el volumen del Mac. |
+| «Bloquea la pantalla» | Apaga la pantalla; queda bloqueada si tu Mac pide la clave al volver. |
+| «¿Qué atajos puedes usar?» | Te dice los atajos que le permitiste. |
+| «Corre mi atajo de modo trabajo» | Ejecuta ese atajo de la app Atajos. |
+
+**Tus atajos.** En el icono de las gafas → «Atajos que puede usar el avatar» salen todos los atajos de tu Mac. En cada uno:
+«Permitir al avatar» y «Pedir mi "sí" antes de ejecutarlo» (encendido al permitirlo). Lo que el atajo devuelva, el avatar
+te lo cuenta. Con atajos puedes darle casi cualquier cosa que tú hayas preparado: modo de concentración, luces, abrir
+tu espacio de trabajo, mandar un mensaje.
+
+**Cómo se protege:**
+- El servidor no ejecuta nada en tu Mac: pide la acción y la **app** decide contra su lista, que vive en tu computador.
+  No se pueden agregar acciones desde una conversación.
+- No hay más acciones que las de la tabla: no cierra aplicaciones, no escribe ni hace clic, no abre archivos.
+- Nunca en un aviso automático, ni en la misma respuesta en que el avatar leyó un correo, una página o un archivo.
+  Después de leer algo privado, tampoco abre páginas con una dirección escrita por él.
+- «Permitir acciones en este Mac» (icono de las gafas) lo apaga todo. En el servidor, `MAC_ACCIONES=0`.
+- Por Telegram, WhatsApp, la página normal y la app del Dock esto no existe: solo dentro de la app nativa.
+
 Para instalarla (una vez, y cada vez que cambie la app, no el avatar): en la carpeta `mac/` del proyecto,
 `./compilar.sh instalar`. Queda en `~/Applications/Javi.app`. Detalle en [mac/LEEME.md](../mac/LEEME.md).
 

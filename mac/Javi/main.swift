@@ -57,7 +57,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         cfg.mediaTypesRequiringUserActionForPlayback = []          // la voz del avatar suena sin esperar un clic
         cfg.applicationNameForUserAgent = "JaviMac/1"
         // La página puede saber que corre dentro de la app (no cambia permisos: es solo una marca).
-        guionBase = "window.__javiMac = true;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : "")
+        guionBase = "window.__javiMac = true; window.__javiMacAcciones = 1;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : "")
         // Micrófono que funcione aunque el de por defecto esté apagado (tapa cerrada): ver microfono.js.
         if let u = Bundle.main.url(forResource: "microfono", withExtension: "js"), let js = try? String(contentsOf: u, encoding: .utf8) { guionMic = js }
         cfg.userContentController.add(self, name: "javi")          // la página avisa cuánto arrastraron el avatar (modo flotante)
@@ -99,6 +99,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                 DispatchQueue.main.asyncAfter(deadline: .now() + 22) {
                     self.web.evaluateJavaScript("JSON.stringify({estado: document.getElementById('status-text')?.textContent, gate: getComputedStyle(document.getElementById('gate')).display, gateTexto: document.getElementById('gate-text')?.textContent.slice(0,120), gateError: document.getElementById('gate-error')?.textContent, mic: document.getElementById('mic')?.hidden, sub: document.getElementById('sub-avatar')?.textContent.slice(0,80), micElegido: window.__javiMic || 'el de por defecto', inyectado: window.__javiMicListo === true, picos: window.__javiMicInfo || null, picos: window.__javiMicInfo, diag: document.getElementById('diag')?.innerText.replace(/\\s+/g,' ').slice(0,600), ctx: (window.__ctxs||[]).map((c) => c.state + '@' + c.sampleRate), errores: window.__errs})") { r, _ in self.micPrueba = (r as? String) ?? "sin dato"; self.autoprueba(salida) }
                 }
+            } else if let vol = ProcessInfo.processInfo.environment["JAVI_PRUEBA_ACCIONES"] {
+                // Le habla a la app como lo haría la página: qué permite, y que niega lo que no está en su lista. No abre nada.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    self.web.callAsyncJavaScript("const app = webkit.messageHandlers.javi; let n = 900; const ask = (m) => new Promise((r) => { const id = ++n, prev = window.__javiMacReply; window.__javiMacReply = (i, x) => { if (i === id) r(x); else if (prev) prev(i, x); }; app.postMessage({ ...m, id }); setTimeout(() => r({ sinRespuesta: true }), 9000); }); const o = {}; o.caps = await ask({ tipo: 'capacidades' }); o.calculadora = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'calculadora' }); o.notas = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'Notas' }); o.noExiste = await ask({ tipo: 'accion', accion: 'abrir_app', nombre: 'Aplicacion Que No Existe' }); o.http = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'http://example.com' }); o.archivo = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'file:///etc/passwd' }); o.atajoNoPermitido = await ask({ tipo: 'accion', accion: 'atajo', nombre: 'Atajo que nadie permitió' }); o.volumenIgual = await ask({ tipo: 'accion', accion: 'volumen', nivel: Number(vol) }); o.cambioRaro = await ask({ tipo: 'accion', accion: 'volumen', cambio: 'explotar' }); o.cerrar = await ask({ tipo: 'accion', accion: 'cerrar_app', nombre: 'Safari' }); o.puente = typeof window.__javiMacCaps; return JSON.stringify(o);", arguments: ["vol": vol], in: nil, in: .page) { r in
+                        if case .success(let v) = r { self.micPrueba = String(describing: v) } else { self.micPrueba = "error al evaluar: \(r)" }
+                    }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.autoprueba(salida) }
             } else { DispatchQueue.main.asyncAfter(deadline: .now() + 7) { self.autoprueba(salida) } }
         }
     }
@@ -143,6 +151,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func escucharAvisos() { oyenteVivo = true; oyenteIntento = Date(); oyente?.load(URLRequest(url: URL(string: "/app-avisos.html", relativeTo: home)!)) }
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard m.frameInfo.isMainFrame, propio(m.frameInfo.request.url), let d = m.body as? [String: Any], let tipo = d["tipo"] as? String else { return }
+        if tipo == "capacidades" || tipo == "accion" {            // la página pasa lo que el servidor pide hacer en este Mac
+            guard m.webView === web, let id = (d["id"] as? NSNumber)?.intValue else { return }
+            if tipo == "capacidades" { responder(id, ["ok": accionesOn, "caps": capacidades()]); return }
+            accion(d) { ok, texto in self.responder(id, ["ok": ok, "text": texto]) }
+            return
+        }
         if tipo == "mover" {                                      // arrastraron el avatar: la ventana sin marco lo sigue
             guard m.webView === web, modo == .flotante, let dx = (d["dx"] as? NSNumber)?.doubleValue, let dy = (d["dy"] as? NSNumber)?.doubleValue, abs(dx) < 2000, abs(dy) < 2000 else { return }
             var o = window.frame.origin; o.x += dx; o.y -= dy; window.setFrameOrigin(o); return
@@ -165,6 +179,115 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     /// Tocar la notificación trae la ventana.
     func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) { DispatchQueue.main.async { self.mostrar() }; done() }
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .sound]) }
+
+    // ---------- acciones en este Mac ----------
+    // Lo ÚNICO que el avatar puede hacer aquí: abrir una app o una página https, el volumen, apagar la pantalla y ejecutar
+    // los atajos que Javier marcó en el menú. La lista vive en este Mac; ni el servidor ni la página la pueden cambiar.
+    var accionesOn: Bool { get { prefs.object(forKey: "acciones") as? Bool ?? true } set { prefs.set(newValue, forKey: "acciones") } }
+    /// Atajos permitidos: nombre → si hay que pedirle su «sí» antes de ejecutarlo.
+    var permitidos: [String: Bool] { get { (prefs.dictionary(forKey: "atajos.permitidos") as? [String: Bool]) ?? [:] } set { prefs.set(newValue, forKey: "atajos.permitidos") } }
+    func capacidades() -> [String: Any] { ["atajos": accionesOn ? permitidos.keys.sorted().map { ["nombre": $0, "confirmar": permitidos[$0] ?? true] as [String: Any] } : []] }
+    func responder(_ id: Int, _ r: [String: Any]) {
+        guard let j = try? JSONSerialization.data(withJSONObject: r), let t = String(data: j, encoding: .utf8) else { return }
+        DispatchQueue.main.async { self.web.evaluateJavaScript("window.__javiMacReply && window.__javiMacReply(\(id), \(t))") }
+    }
+    func avisarCapacidades() {
+        guard cargada, let j = try? JSONSerialization.data(withJSONObject: capacidades()), let t = String(data: j, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.__javiMacCaps && window.__javiMacCaps(\(accionesOn ? t : "null"))")
+    }
+    /// Ejecuta un programa del sistema con argumentos fijos (sin shell) y un tope de tiempo. Devuelve el código y lo que escribió.
+    func correr(_ ruta: String, _ args: [String], segundos: Double) -> (Int32, String) {
+        let p = Process(), salida = Pipe(); p.executableURL = URL(fileURLWithPath: ruta); p.arguments = args; p.standardOutput = salida; p.standardError = salida
+        do { try p.run() } catch { return (-1, "no se pudo iniciar") }
+        let tope = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + segundos, execute: tope)
+        let datos = salida.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); tope.cancel()
+        return (p.terminationStatus, String(data: datos.prefix(8000), encoding: .utf8) ?? "")
+    }
+    func todosLosAtajos() -> [String] {
+        let (c, t) = correr("/usr/bin/shortcuts", ["list"], segundos: 5)
+        return c == 0 ? t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } : []
+    }
+    func plegar(_ t: String) -> String { t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased().trimmingCharacters(in: .whitespaces) }
+    /// La aplicación instalada con ese nombre (el del archivo o el que muestra el Finder); si no es exacto, la única que lo contiene.
+    func buscarApp(_ dicho: String) -> URL? {
+        let fm = FileManager.default, quiero = plegar(dicho); if quiero.isEmpty { return nil }
+        var todas: [(String, URL)] = []
+        for base in ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", NSHomeDirectory() + "/Applications"] {
+            for n in (try? fm.contentsOfDirectory(atPath: base)) ?? [] where n.hasSuffix(".app") {
+                let u = URL(fileURLWithPath: base).appendingPathComponent(n), visible = fm.displayName(atPath: u.path)
+                todas.append((plegar(String(n.dropLast(4))), u)); todas.append((plegar(visible.hasSuffix(".app") ? String(visible.dropLast(4)) : visible), u))
+            }
+        }
+        if let e = todas.first(where: { $0.0 == quiero }) { return e.1 }
+        let cerca = Set(todas.filter { $0.0.contains(quiero) }.map { $0.1 })
+        return cerca.count == 1 ? cerca.first : nil
+    }
+    func accion(_ d: [String: Any], _ listo: @escaping (Bool, String) -> Void) {
+        guard accionesOn else { listo(false, "las acciones en este Mac están apagadas (icono de las gafas → «Permitir acciones en este Mac»)"); return }
+        let nombre = String(((d["nombre"] as? String) ?? "").prefix(80))
+        switch (d["accion"] as? String) ?? "" {
+        case "buscar_app" where prueba != nil:                    // solo en la autoprueba: busca sin abrir
+            listo(buscarApp(nombre) != nil, buscarApp(nombre)?.lastPathComponent ?? "no encontrada")
+        case "abrir_app":
+            guard let u = buscarApp(nombre) else { listo(false, "no encontré una aplicación llamada «\(nombre)» (o hay varias parecidas)"); return }
+            NSWorkspace.shared.openApplication(at: u, configuration: NSWorkspace.OpenConfiguration()) { _, e in listo(e == nil, e == nil ? "abrí \(u.deletingPathExtension().lastPathComponent)" : "no se pudo abrir \(u.deletingPathExtension().lastPathComponent)") }
+        case "abrir_pagina":
+            guard let t = d["direccion"] as? String, t.count <= 500, let u = URL(string: t), u.scheme == "https", let h = u.host, h.contains("."), u.user == nil else { listo(false, "solo se abren direcciones https de un sitio"); return }
+            listo(NSWorkspace.shared.open(u), "abrí \(h) en el navegador")
+        case "volumen":
+            var guion: [String]
+            if let n = (d["nivel"] as? NSNumber)?.intValue { guion = ["set volume output volume \(min(100, max(0, n)))", "set volume output muted false"] }
+            else {
+                switch (d["cambio"] as? String) ?? "" {
+                case "subir": guion = ["set v to (output volume of (get volume settings)) + 12", "if v > 100 then set v to 100", "set volume output volume v", "set volume output muted false"]
+                case "bajar": guion = ["set v to (output volume of (get volume settings)) - 12", "if v < 0 then set v to 0", "set volume output volume v"]
+                case "silenciar": guion = ["set volume output muted true"]
+                case "activar": guion = ["set volume output muted false"]
+                default: listo(false, "ese cambio de volumen no existe"); return
+                }
+            }
+            guion.append("set s to (get volume settings)"); guion.append("return ((output volume of s) as text) & \",\" & ((output muted of s) as text)")
+            DispatchQueue.global().async {
+                let (c, t) = self.correr("/usr/bin/osascript", guion.flatMap { ["-e", $0] }, segundos: 8), p = t.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ",")
+                listo(c == 0, c == 0 ? (p.last == "true" ? "el sonido quedó en silencio" : "el volumen quedó en \(p.first ?? "?") de 100") : "no se pudo cambiar el volumen")
+            }
+        case "bloquear":
+            DispatchQueue.global().async { let (c, _) = self.correr("/usr/bin/pmset", ["displaysleepnow"], segundos: 8); listo(c == 0, c == 0 ? "apagué la pantalla (queda bloqueada si tu Mac pide la clave al volver)" : "no se pudo apagar la pantalla") }
+        case "atajo":
+            guard permitidos[nombre] != nil else { listo(false, "ese atajo no está permitido en este Mac"); return }
+            let texto = String(((d["texto"] as? String) ?? "").prefix(2000))
+            DispatchQueue.global().async {
+                let tmp = FileManager.default.temporaryDirectory, sello = UUID().uuidString, entra = tmp.appendingPathComponent("javi-\(sello)-entrada.txt"), sale = tmp.appendingPathComponent("javi-\(sello)-salida.txt")
+                var args = ["run", nombre, "--output-path", sale.path, "--output-type", "public.plain-text"]
+                if !texto.isEmpty, (try? texto.write(to: entra, atomically: true, encoding: .utf8)) != nil { args += ["--input-path", entra.path] }
+                let (c, t) = self.correr("/usr/bin/shortcuts", args, segundos: 60)
+                let fuera = (try? String(contentsOf: sale, encoding: .utf8)) ?? ""
+                try? FileManager.default.removeItem(at: entra); try? FileManager.default.removeItem(at: sale)
+                listo(c == 0, c == 0 ? String(fuera.prefix(3000)) : "el atajo no terminó bien: \(String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)))")
+            }
+        default: listo(false, "esa acción no existe en este Mac")
+        }
+    }
+    // Menú «Atajos que puede usar el avatar»: se arma al abrirlo con los atajos que hay en este Mac.
+    let menuAtajos = NSMenu()
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === menuAtajos else { return }
+        menu.removeAllItems()
+        let todos = todosLosAtajos(), dados = permitidos
+        if todos.isEmpty { menu.addItem(NSMenuItem(title: "No hay atajos en este Mac (se crean en la app Atajos)", action: nil, keyEquivalent: "")); return }
+        for n in todos {
+            let i = NSMenuItem(title: n, action: nil, keyEquivalent: ""), sub = NSMenu(); i.state = dados[n] != nil ? .on : .off
+            let a = NSMenuItem(title: "Permitir al avatar", action: #selector(mAtajo(_:)), keyEquivalent: ""); a.target = self; a.representedObject = n; a.state = dados[n] != nil ? .on : .off
+            let b = NSMenuItem(title: "Pedir mi «sí» antes de ejecutarlo", action: #selector(mAtajoSi(_:)), keyEquivalent: ""); b.target = self; b.representedObject = n; b.state = (dados[n] ?? true) ? .on : .off; b.isEnabled = dados[n] != nil
+            sub.autoenablesItems = false; sub.addItem(a); sub.addItem(b); i.submenu = sub; menu.addItem(i)
+        }
+        // Un atajo permitido que ya no existe deja de estarlo.
+        let vivos = dados.filter { todos.contains($0.key) }; if vivos.count != dados.count { permitidos = vivos; avisarCapacidades() }
+    }
+    @objc func mAtajo(_ s: NSMenuItem) { guard let n = s.representedObject as? String else { return }; var p = permitidos; if p[n] != nil { p[n] = nil } else { p[n] = true }; permitidos = p; avisarCapacidades() }
+    @objc func mAtajoSi(_ s: NSMenuItem) { guard let n = s.representedObject as? String, let v = permitidos[n] else { return }; var p = permitidos; p[n] = !v; permitidos = p; avisarCapacidades() }
+    @objc func mAcciones(_ s: NSMenuItem) { accionesOn.toggle(); avisarCapacidades() }
 
     // ---------- tecla global (⌥ Espacio) ----------
     // Con el registro de teclas de Carbon no hace falta el permiso de Accesibilidad (un monitor global de teclado sí lo pide).
@@ -191,6 +314,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(item("Solo el avatar", #selector(mModo(_:)), tag: 1)); m.addItem(item("Grande", #selector(mModo(_:)), tag: 2)); m.addItem(item("Pantalla completa", #selector(mModo(_:)), tag: 3)); m.addItem(item("Con ventana, en la esquina", #selector(mModo(_:)), tag: 4))
         let t = NSMenu(); ["Pequeño", "Mediano", "Grande"].enumerated().forEach { t.addItem(item($0.element, #selector(mTam(_:)), tag: $0.offset)) }
         let ti = NSMenuItem(title: "Tamaño del avatar", action: nil, keyEquivalent: ""); ti.submenu = t; m.addItem(ti)
+        m.addItem(.separator())
+        m.addItem(item("Permitir acciones en este Mac", #selector(mAcciones(_:))))
+        let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
@@ -302,6 +428,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mTam(_:)) { i.state = modo == .flotante && i.tag == tam ? .on : .off }
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
+        if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }
         if i.action == #selector(mLogin(_:)) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         if i.action == #selector(mAlternar) { i.title = teclaLista ? "Mostrar u ocultar   ⌥ Espacio" : "Mostrar u ocultar (la tecla ⌥ Espacio está ocupada)" }
         return true

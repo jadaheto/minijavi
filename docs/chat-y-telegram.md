@@ -407,5 +407,8 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+Dentro de la app nativa, en modo dueño, el avatar puede además abrir aplicaciones y páginas, cambiar el volumen, apagar la
+pantalla y ejecutar los atajos que tú le permitas. No está en Telegram ni en WhatsApp.
+
 El avatar se instala en el Dock con Safari y trae accesos directos al chat escrito, al resumen del día y al panel, un modo
 compacto para dejarlo en una esquina y avisos del Mac en modo dueño. Guía: [app-mac.md](app-mac.md).
