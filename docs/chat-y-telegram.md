@@ -407,6 +407,9 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+Con el avatar flotando, los datos salen en una tarjeta al lado de la cabeza y los avisos que llegan con la conversación
+abierta te los cuenta ahí mismo.
+
 Dentro de la app nativa, en modo dueño, el avatar puede además abrir aplicaciones y páginas, cambiar el volumen, apagar la
 pantalla y ejecutar los atajos que tú le permitas. No está en Telegram ni en WhatsApp.
 

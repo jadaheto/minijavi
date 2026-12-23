@@ -157,6 +157,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             accion(d) { ok, texto in self.responder(id, ["ok": ok, "text": texto]) }
             return
         }
+        if tipo == "tarjeta" {                                    // el avatar flotante muestra u oculta una tarjeta al lado
+            guard m.webView === web else { return }
+            if (d["on"] as? Bool) == true { ponerTarjeta() } else { quitarTarjeta() }
+            return
+        }
         if tipo == "mover" {                                      // arrastraron el avatar: la ventana sin marco lo sigue
             guard m.webView === web, modo == .flotante, let dx = (d["dx"] as? NSNumber)?.doubleValue, let dy = (d["dy"] as? NSNumber)?.doubleValue, abs(dx) < 2000, abs(dy) < 2000 else { return }
             var o = window.frame.origin; o.x += dx; o.y -= dy; window.setFrameOrigin(o); return
@@ -167,7 +172,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let num = (d["id"] as? Int) ?? 0
         if num > 0 { if yaVistos.contains(num) { return }; yaVistos.insert(num); if yaVistos.count > 500 { yaVistos.removeAll() } }
         llegados += 1
-        if visible && NSApp.isActive { return }                  // con la ventana al frente ya se ve y se oye ahí
+        // Con la página cargada, el avatar lo muestra en su burbuja y, si hay conversación abierta, lo cuenta ('dicho').
+        if cargada, visible, let j = try? JSONSerialization.data(withJSONObject: ["id": num, "titulo": String(((d["titulo"] as? String) ?? "").prefix(120))]), let t = String(data: j, encoding: .utf8) {
+            web.evaluateJavaScript("window.__javiAviso ? window.__javiAviso(\(t)) : ''") { r, _ in self.avisar(d, num, (r as? String) ?? "") }
+        } else { avisar(d, num, "") }
+    }
+    /// Lo que hace el Mac con un aviso según lo que hizo la página: si el avatar lo dijo, nada más; si solo lo mostró
+    /// y la app está al frente, un sonido corto; si la app no está al frente, notificación e insignia.
+    func avisar(_ d: [String: Any], _ num: Int, _ pagina: String) {
+        ultimoAviso = pagina
+        if pagina == "dicho" { return }
+        if visible && NSApp.isActive { if pagina == "mostrado" && prueba == nil { NSSound(named: "Glass")?.play() }; return }
         sinVer += 1; NSApp.dockTile.badgeLabel = String(sinVer)
         if prueba != nil { return }
         let n = UNMutableNotificationContent()
@@ -350,7 +365,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let w = min(1180, v.width - 80), h = min(760, v.height - 80)
         return NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h)
     }
+    // Tarjeta al lado del avatar flotante: la ventana se ensancha hacia donde haya sitio y la página acomoda la cabeza.
+    var tarjetaLado: String?
+    var ultimoAviso = ""
+    let tarjetaAncho: CGFloat = 240
+    func ponerTarjeta() {
+        guard modo == .flotante, tarjetaLado == nil else { return }
+        var f = window.frame
+        let v = (window.screen ?? NSScreen.main)?.visibleFrame ?? f
+        let lado = f.minX - tarjetaAncho >= v.minX ? "izq" : "der"
+        if lado == "izq" { f.origin.x -= tarjetaAncho }
+        f.size.width += tarjetaAncho
+        tarjetaLado = lado; window.setFrame(f, display: true)
+        web.evaluateJavaScript("window.__javiTarjeta && window.__javiTarjeta('\(lado)')")
+    }
+    func quitarTarjeta() {
+        guard let lado = tarjetaLado else { return }
+        tarjetaLado = nil
+        var f = window.frame
+        if lado == "izq" { f.origin.x += tarjetaAncho }
+        f.size.width = max(160, f.size.width - tarjetaAncho)
+        if modo == .flotante { window.setFrame(f, display: true) }
+        if cargada { web.evaluateJavaScript("window.__javiTarjeta && window.__javiTarjeta('')") }
+    }
     func recordar() {
+        quitarTarjeta()                                            // la posición que se recuerda es la del avatar solo
         if modo == .completa || window.styleMask.contains(.fullScreen) { return }
         // Del flotante se recuerda la esquina inferior derecha: al cambiar de tamaño crece hacia arriba y a la izquierda.
         if modo == .flotante { prefs.set(NSStringFromPoint(NSPoint(x: window.frame.maxX, y: window.frame.minY)), forKey: "flotante.ancla") }
@@ -497,13 +536,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         // Antes de la foto: se simula arrastrar el avatar 30 a la derecha y 20 hacia abajo, para ver que la ventana lo sigue.
         let antes = window.frame.origin
         web.evaluateJavaScript("(() => { const ev = (t, x, y) => document.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, screenX: x, screenY: y })); ev('pointerdown', 500, 500); ev('pointermove', 510, 505); ev('pointermove', 530, 520); ev('pointerup', 530, 520); })()")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"; self.autoprueba2(carpeta) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"
+            guard ProcessInfo.processInfo.environment["JAVI_PRUEBA_TARJETA"] != nil else { self.autoprueba2(carpeta); return }
+            // Tarjeta de ejemplo y un aviso, como llegarían del servidor: la ventana se ensancha y la foto los muestra.
+            let w0 = self.window.frame.width
+
+            self.web.evaluateJavaScript("window.__miniPrueba && window.__miniPrueba()") { _, _ in }
+            self.web.evaluateJavaScript("window.__javiAviso && window.__javiAviso({ id: 0, titulo: 'Nuevo interesado: Ana (ejemplo)' })") { r, _ in self.ultimoAviso = (r as? String) ?? "" }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                self.tarjetaPrueba = "\(self.tarjetaLado ?? "sin"):\(Int(self.window.frame.width - w0))"
+                self.autoprueba2(carpeta)
+            }
+        }
     }
     var arrastre = ""
+    var tarjetaPrueba = ""
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

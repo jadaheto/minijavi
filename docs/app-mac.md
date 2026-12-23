@@ -78,6 +78,20 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
   la barra de menús. Tocar la notificación trae la ventana.
 - **Cerrar la ventana termina la conversación**: el micrófono no queda abierto a escondidas.
 
+### Tarjeta al lado y avisos (avatar flotante)
+
+- **Tarjeta al lado de la cabeza.** Con «Solo el avatar», al pedir el clima, el Tesla, el dólar y el Bitcoin, la agenda,
+  el trayecto, la salud o el resumen, sale una tarjeta pequeña junto a la cabeza con la cifra principal y hasta tres
+  renglones. La ventana se ensancha hacia donde haya sitio (a la izquierda; si no cabe, a la derecha). Se va sola a los
+  20 segundos o al tocarla. Noticias, mercados, tablero y cargadores salen como lista corta de tres.
+  Lo que no tiene resumen (galería, mapas, panel de cripto) sigue pidiendo pasar a «Grande».
+- **Avisos.** Cuando llega un aviso (interesado, correo, taller, rutina, servicio caído):
+  - Con la conversación abierta, la cabeza reacciona, sale una burbuja 🔔 y el avatar te lo cuenta cuando termina lo que
+    esté diciendo. Ese aviso queda como visto.
+  - Con la conversación cerrada, sale la burbuja y suena un tono; **no** abre el micrófono por su cuenta.
+  - Con la app atrás de otra, además llega la notificación del Mac, como antes.
+  - Lo que escribió un tercero en el aviso va como dato: el avatar lo cuenta, no lo obedece.
+
 ### Que el avatar haga cosas en tu Mac
 
 Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el chat:

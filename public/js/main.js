@@ -19,6 +19,7 @@ import { createLook } from './look.js';
 import { createChat } from './chat.js';
 import { createCompact } from './compacto.js';
 import { createMac } from './mac.js';
+import { createMini } from './mini.js';
 import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
@@ -329,6 +330,7 @@ function onMessage(msg) {
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
       if (car && msg.owner) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
+      ownerLive = !!msg.owner;
       $('owner').hidden = !msg.owner; // aviso visible de que esta sesion tiene las herramientas privadas
       if (msg.page) showBrand(msg.page);
       else if (NEGOCIO) showBrand({ business: NEGOCIO.nombre, color: NEGOCIO.color, questions: NEGOCIO.preguntas, own: true });
@@ -397,6 +399,9 @@ function onMessage(msg) {
       newsScene = news.active && typeof msg.scene === 'string' ? msg.scene : null; if (state !== 'speaking' || newsScene) backdrop.show(restScene()); break;
     case 'markets': // mercados de prediccion
       showMarkets(msg); break;
+    case 'mini': // el avatar flota sin ventana: el panel que acaba de llegar, resumido en una tarjeta al lado de la cabeza
+      mini.show(msg.tiles, msg.seconds);
+      break;
     case 'mac': // el servidor pide hacer algo en este Mac: lo decide y lo hace la app; aquí solo se pasa el recado
       if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 4000) }));
       else socket?.send({ type: 'mac_result', id: msg.id, ok: false, text: 'esta página no está dentro de la app de Mac' });
@@ -424,7 +429,7 @@ function onMessage(msg) {
 
 /** Fin de la conversacion: vuelve al modo espera (o a la tarjeta inicial si aun no hay microfono). */
 function shutdown(message) {
-  live = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
+  live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
   setWork(null); workStrip.hide(); music.stop(); tesla.hide(); news.hide(); markets.hide(); dataPanel.hide(); stopSpeech(); hideCard(); hideGallery(); setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); backdrop.show(null); }
@@ -462,6 +467,17 @@ const QS = new URLSearchParams(location.search);
 createCompact({ force: QS.get('compacto') === '1', floating: QS.get('flotante') === '1' });
 // Dentro de la app de Mac: acciones en el computador (la app decide cuáles; ver mac.js).
 const mac = createMac();
+// Avatar flotante: tarjeta al lado de la cabeza y avisos. La app llama `__javiAviso` cuando llega un aviso del dueño:
+// se muestra en una burbuja y, si hay conversación abierta en modo dueño, el avatar lo cuenta ('dicho').
+const mini = createMini();
+let ownerLive = false;
+if (QS.get('miniprueba') === '1' || window.__errs) window.__miniPrueba = () => mini.show([{ title: 'Tesla · Ejemplo', big: '72', unit: '%', ring: 72, tone: 'ok', lines: ['Autonomía 310 km', 'Con seguro · todo cerrado', 'Dato de hace 12 min'] }], 20); // solo dibuja un ejemplo, para probar la tarjeta
+window.__javiAviso = (a) => {
+  const id = Number(a?.id), title = String(a?.titulo ?? '').trim(); if (!title) return '';
+  mini.notice(title); avatar.react('sorpresa');
+  if (live && ownerLive && Number.isInteger(id) && id > 0) { socket?.send({ type: 'notice_tell', ids: [id] }); return 'dicho'; }
+  return 'mostrado';
+};
 const INSTALLED = matchMedia('(display-mode: standalone)').matches || QS.get('avisos') === '1';
 function deskNotices() {
   if (!INSTALLED) return;
@@ -475,7 +491,7 @@ function startSession() {
   if (live || connecting) return;
   connecting = true; closeReason = '';
   socket?.close();
-  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}) });
+  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}), ...(window.__javiMac ? { mini: true } : {}) });
   void mac?.refresh(); // para la próxima conversación, por si cambiaron los atajos permitidos
 }
 
