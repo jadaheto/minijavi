@@ -215,9 +215,11 @@ const prebuffer = [];
 // Compuerta del microfono: suspendido, o con musica o un encargo en curso y 20 s sin que nadie hable, el audio solo se
 // envia cuando hay voz. El servidor decide si se usa y con que umbral (`ready.gate`).
 let gate = null, lastTalk = 0;
-// App de Mac sin «escuchar siempre mi nombre»: la conversación se cierra sola a los MAC_QUIET_MS sin que Javier le hable
+// App de Mac: la conversación se cierra sola a los MAC_QUIET_MS sin que Javier le hable
 // (para no gastar escucha con el micrófono abierto). Las voces de fondo no reinician la cuenta: solo una frase aceptada.
-const MAC_QUIET_MS = 20000, MAC_SHORT = !!window.__javiMac && !window.__javiNombre;
+// Con «llamarlo por su nombre» (el nombre lo oye el Mac por sí solo, sin enviar audio) la conversación dura lo justo: 8 s.
+const MAC_SHORT = !!window.__javiMac, MAC_QUIET_MS = window.__javiNombre ? 8000 : 20000;
+const tellApp = (m) => { try { window.webkit?.messageHandlers?.javi?.postMessage(m); } catch { /* fuera de la app */ } };
 let macQuiet = 0;
 const ecoMode = (now) => !!gate && (suspended || ((!!work || music.active || car) && state === 'listening' && now - lastTalk > 20000));
 
@@ -331,6 +333,7 @@ function onMessage(msg) {
       if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now(); macQuiet = lastTalk;
+      tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
       if (car && msg.owner && !msg.byName) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
@@ -444,7 +447,8 @@ function onMessage(msg) {
 function shutdown(message) {
   // App de Mac sin «escuchar siempre mi nombre»: al cerrarse la conversación no queda oyendo ni se reabre sola con la voz.
   // Se suelta el micrófono (se apaga el punto naranja de macOS); para volver hay que llamarlo con la tecla o tocarlo.
-  if (window.__javiMac && !window.__javiNombre && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
+  if (window.__javiMac && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
+  tellApp({ tipo: 'conversacion', viva: false }); // la app vuelve a oír el nombre por su cuenta
   live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
@@ -535,7 +539,7 @@ function startSession() {
   if (live || connecting) return;
   connecting = true; closeReason = '';
   socket?.close();
-  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}), ...(window.__javiMac ? { mini: true } : {}), ...(window.__javiNombre ? { nombre: true } : {}) });
+  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}), ...(window.__javiMac ? { mini: true } : {}) });
   void mac?.refresh(); // para la próxima conversación, por si cambiaron los atajos permitidos
 }
 
@@ -636,6 +640,18 @@ function onMicChunk(buffer) {
   loud = rms > 0.03 ? loud + 1 : Math.max(0, loud - 1);
   if (loud >= 6) { loud = 0; startSession(); }
 }
+
+// App de Mac: el Mac oyó «Javi…» por sí solo (reconocimiento en el dispositivo) y pasa lo que vino después, ya en texto.
+// Con dispositivo del dueño, esa orden entra como si Javier la hubiera escrito (no gasta escucha); luego el micrófono
+// queda abierto unos segundos para seguir. Sin modo dueño solo se abre la conversación.
+window.__javiLlamado = async (orden) => {
+  const t = String(orden ?? '').replace(/\s+/g, ' ').trim().slice(0, 300), typed = !!t && chat.shown;
+  if (live) { if (typed) socket?.send({ type: 'text', text: t, files: [] }); return 'viva'; }
+  if (connecting) return 'abriendo';
+  if (typed) { pendingText = t; pendingFiles = []; }
+  await begin();
+  return typed ? 'enviado' : 'abierta';
+};
 
 async function begin() {
   $('gate-error').textContent = '';

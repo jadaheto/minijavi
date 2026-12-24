@@ -407,7 +407,7 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
-En la app nativa se puede dejar «siempre a la escucha»: solo atiende lo que empieza con «Javi» (icono de las gafas; apagado de fábrica).
+En la app nativa se le puede llamar por su nombre («Javi, …»): el nombre lo oye el Mac por sí solo, sin gastar escucha, y la orden entra como texto (icono de las gafas → «Llamarlo por su nombre»; apagado de fábrica).
 
 Dentro de la app nativa también puedes pedirle «mira mi pantalla»: toma una captura en ese momento y te ayuda con lo que ve.
 

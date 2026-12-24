@@ -123,20 +123,21 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
 
 ### Llamarlo por su nombre y clics que atraviesan
 
-- **«Escuchar siempre mi nombre» (icono de las gafas; apagado de fábrica).** Con el avatar a la vista, el micrófono queda
-  abierto y el avatar solo atiende lo que empieza con su nombre: «Javi, ¿qué hora es?». Lo demás que se oiga se
-  descarta en el servidor: no llega al modelo ni a la pantalla.
-  - Después de una respuesta tienes unos 8 segundos para seguir sin repetir «Javi»; tras tres respuestas seguidas sin
-    oír el nombre, lo vuelve a pedir. Al abrirse la conversación no hay esa ventana: la primera frase necesita el nombre.
-  - No saluda al abrir. Con música sonando toda orden necesita «Javi». «Silénciate» lo suspende, como siempre.
-  - Qué sale de tu Mac: mientras está encendido, lo que capte el micrófono por encima del ruido de fondo viaja al
-    servicio de escucha para poder reconocer el nombre (se cobra por tiempo de audio). No se guarda. Si la ventana del
-    avatar está cerrada, no escucha.
-  - Solo funciona en modo dueño (app registrada como dispositivo del dueño).
+- **«Llamarlo por su nombre» (icono de las gafas; apagado de fábrica).** Como Siri o Alexa: con el avatar a la vista dices
+  «Javi, ábreme las noticias de Colombia» y lo hace.
+  - El nombre lo oye **tu Mac por sí solo**, con el reconocimiento de voz de Apple dentro del computador: mientras espera
+    no sale audio a ningún servicio y **no gasta saldo de escucha**. macOS pide una vez el permiso de Reconocimiento de voz.
+  - Lo que dices después de «Javi» llega al avatar ya en texto, como si lo hubieras escrito (tampoco gasta escucha).
+  - Tras responder, el micrófono queda abierto **8 segundos** para seguir la conversación sin repetir el nombre (ese rato
+    sí usa el servicio de escucha). Luego se cierra y el Mac vuelve a esperar el nombre.
+  - Decir solo «Javi» abre la conversación para hablarle normal.
+  - Mientras espera el nombre verás el punto naranja del micrófono: lo está usando el Mac, no internet.
+  - Con la ventana del avatar cerrada no escucha. Solo en modo dueño la orden entra directa; sin él, solo abre la conversación.
+  - Reconoce en español de México (el único que este Mac trae sin internet); puede equivocarse con voces de fondo que
+    digan algo parecido a «Javi».
 - **Con ese modo apagado, no se queda oyendo.** La conversación se cierra sola a los 20 segundos sin que le hables
-  (las voces de fondo no reinician la cuenta; no se cierra mientras habla, hay un encargo, música o una tarjeta en
-  pantalla). Al cerrarse (o al colgar), la app suelta el micrófono (se apaga el punto naranja de macOS) y no vuelve a abrirse sola con la voz: se le
-  llama con ⌥ Espacio o tocando «Hablar con Javier». En el navegador sigue como antes (se reabre al oír voz).
+  (no se cierra mientras habla, hay un encargo, música o una tarjeta en pantalla) y la app suelta el micrófono; se le
+  llama con ⌥ Espacio o tocando «Hablar con Javier». En el navegador sigue como antes.
 - **Clics que atraviesan (encendido de fábrica).** Con «Solo el avatar», el cuadro transparente alrededor de la cabeza
   deja pasar el ratón a lo que haya detrás. Se pueden tocar la cabeza, las burbujas, la tarjeta y el botón.
   Se apaga en el icono de las gafas → «Dejar pasar los clics por lo transparente».

@@ -135,7 +135,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         // Tras registrar el dispositivo en el panel, la espera de avisos se vuelve a intentar (como mucho una vez por minuto).
         if w === web, propio(w.url), oyente != nil, !oyenteVivo, Date().timeIntervalSince(oyenteIntento) > 60 { escucharAvisos() }
         guard w === web else { return }
-        guard escucharAlCargar || (nombre && prueba == nil), propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
+        ajustarEscucha()
+        guard escucharAlCargar, propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
         escucharAlCargar = false
         // Equivale a pulsar «Hablar con Javier»: lo pidió Javier con la tecla. Se espera a que la página termine de armarse.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { w.evaluateJavaScript("(() => { const g = document.getElementById('gate'); if (g && getComputedStyle(g).display !== 'none') document.getElementById('btn-start')?.click(); })()") }
@@ -165,6 +166,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             guard m.webView === web else { return }
             if (d["on"] as? Bool) == true { ponerTarjeta() } else { quitarTarjeta() }
             return
+        }
+        if tipo == "conversacion" {                               // la página avisa si hay conversación abierta
+            guard m.webView === web else { return }
+            conversacionViva = (d["viva"] as? Bool) == true; ajustarEscucha(); return
         }
         if tipo == "zonas" {                                      // dónde hay algo que tocar en el avatar flotante (lo demás deja pasar el ratón)
             guard m.webView === web, modo == .flotante, let lista = d["r"] as? [[NSNumber]] else { return }
@@ -385,7 +390,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(item("Probar si me oyes decir «Javi»…", #selector(mOido)))
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
-        m.addItem(item("Escuchar siempre mi nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
+        m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Salir de Javi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
@@ -405,7 +410,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
 
     // Cerrar la ventana termina la conversación: la página se descarga para que el micrófono no quede abierto a escondidas.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        recordar(); window.orderOut(nil); cargada = false
+        recordar(); window.orderOut(nil); cargada = false; conversacionViva = false; ajustarEscucha()
         web.loadHTMLString("<body style='background:#101418'></body>", baseURL: nil)
         return false
     }
@@ -423,7 +428,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     // movimientos, así que se mira dónde está el puntero unas veinte veces por segundo (no pide ningún permiso).
     var zonas: [NSRect] = []                                     // en puntos de la página, origen arriba a la izquierda
     var atravesar: Bool { get { prefs.object(forKey: "atravesar") as? Bool ?? true } set { prefs.set(newValue, forKey: "atravesar") } }
-    /// «Javi» siempre a la escucha: el micrófono queda abierto y el avatar solo atiende lo que trae su nombre. Apagado de fábrica.
+    // ---------- llamarlo por su nombre, sin gasto ----------
+    // Con el interruptor encendido y el avatar a la vista, el Mac oye por sí solo (reconocimiento de Apple en el
+    // dispositivo: no sale audio). Al oír «Javi…» le pasa a la página lo que vino después, ya en texto. Mientras hay
+    // conversación abierta deja de oír (si no, se oiría a sí mismo); al cerrarse, vuelve.
+    var escucha: Oido?
+    var llamadoPrueba = ""
+    var conversacionViva = false
+    var escuchaPausa = Date.distantPast
+    var llamados = 0
+    func ajustarEscucha() {
+        let quiere = nombre && visible && cargada && !conversacionViva && oidoPanel == nil && prueba == nil && Date() > escuchaPausa
+        if quiere, escucha == nil {
+            let o = Oido(); escucha = o
+            o.alOir = { [weak self] _, orden, fin in
+                guard let self = self, fin, let orden = orden, self.escucha === o else { return }
+                self.llamar(orden)
+            }
+            o.empezar()
+        } else if !quiere, let o = escucha { o.parar(); escucha = nil }
+    }
+    func llamar(_ orden: String) {
+        llamados += 1
+        escucha?.parar(); escucha = nil; escuchaPausa = Date().addingTimeInterval(6)   // margen para que la página abra la conversación
+        guard cargada, let j = try? JSONSerialization.data(withJSONObject: [String(orden.prefix(300))]), let t = String(data: j, encoding: .utf8) else { return }
+        web.evaluateJavaScript("window.__javiLlamado ? window.__javiLlamado(\(t)[0]) : ''", completionHandler: nil)
+    }
+    /// «Llamarlo por su nombre»: apagado de fábrica.
     var nombre: Bool { get { prefs.object(forKey: "nombre") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre") } }
     var vigia: Timer?
     func enZona(_ x: CGFloat, _ y: CGFloat) -> Bool { zonas.contains { $0.insetBy(dx: -2, dy: -2).contains(NSPoint(x: x, y: y)) } }
@@ -441,11 +472,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         guard vigia == nil else { return }
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.revisarPuntero() }
         RunLoop.main.add(t, forMode: .common); vigia = t
+        let e = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.ajustarEscucha() }   // ventana cerrada o mostrada, pausa vencida…
+        RunLoop.main.add(e, forMode: .common)
     }
     @objc func mAtravesar(_ s: NSMenuItem) { atravesar.toggle(); revisarPuntero() }
     @objc func mNombre(_ s: NSMenuItem) {
         nombre.toggle(); guiones()
-        if cargada { web.reload() }                               // la página nace otra vez con (o sin) la marca y vuelve a escuchar
+        if cargada { conversacionViva = false; web.reload() }      // la página nace otra vez con (o sin) la marca
+        ajustarEscucha()
     }
     // ---------- prueba del oído local ----------
     // Una ventanita que muestra lo que el Mac reconoce por sí solo (sin enviar audio) y si oyó el nombre. Solo para medir
@@ -671,7 +705,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

@@ -1,6 +1,7 @@
 // Oído local: reconoce el nombre del avatar DENTRO del Mac con el reconocimiento de voz de Apple, sin enviar audio a
 // ningún servicio (se exige el modo «en el dispositivo»; si este Mac no lo tiene para el idioma, no arranca).
-// Por ahora solo lo usa la prueba «Probar si me oyes decir Javi»: muestra lo que oye; no abre conversaciones ni guarda nada.
+// Lo usan la prueba «Probar si me oyes decir Javi» y «Llamarlo por su nombre»: al oír el nombre, la app le pasa a la página
+// lo que vino después, ya en texto. Nada de lo oído se guarda.
 import AVFoundation
 import Speech
 
@@ -112,7 +113,7 @@ final class Oido: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         // trama tal como llega del micrófono tumbaba la app cuando el reconocedor no entendía su formato.
         if let b = Oido.convertir(sb) { tramas += 1; pedido?.append(b) }
         // Una frase termina cuando el texto deja de cambiar un par de segundos; un pedido muy largo también se cierra.
-        if !texto.isEmpty, Date().timeIntervalSince(cambio) > 1.8 { cerrarFrase() }
+        if !texto.isEmpty, Date().timeIntervalSince(cambio) > 1.3 { cerrarFrase() }
         else if texto.isEmpty, Date().timeIntervalSince(cambio) > 45 { nuevoPedido() }
     }
     /// La trama del micrófono como audio de una sola voz en decimales, a su misma frecuencia. Acepta enteros de 16 bits o
