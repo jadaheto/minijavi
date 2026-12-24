@@ -44,8 +44,8 @@ export function createMini() {
     },
     hide,
     /** Un aviso que acaba de llegar: una burbuja corta bajo la cabeza. */
-    notice(text, seconds = 12) {
-      note.textContent = `🔔 ${String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 110)}`; note.hidden = false;
+    notice(text, seconds = 12, bell = false) {
+      note.textContent = `${bell ? '🔔 ' : ''}${String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 110)}`; note.hidden = false;
       clearTimeout(noteT); noteT = setTimeout(() => { note.hidden = true; }, seconds * 1000);
     },
   };

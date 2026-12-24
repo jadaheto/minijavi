@@ -385,7 +385,14 @@ function onMessage(msg) {
     case 'demo_doc': // lectura del documento del negocio (subido aqui o desde el celular)
       demoDoc.update(msg); break;
     case 'know_upload': // modo dueño: boton y QR para subir un documento del que el avatar va a aprender
-      hideCard(); demoDoc.knowledge(msg); break;
+      hideCard(); demoDoc.knowledge(msg);
+      // Un documento que Javier soltó sobre el avatar flotante: se sube solo con la clave que acaba de llegar.
+      if (dropDoc && !msg.kind && Date.now() - dropDoc.at < 90_000) {
+        const f = dropDoc.file; dropDoc = null; mini.notice(`Leyendo ${f.name}…`, 30);
+        fetch(new URL(`api/conocimiento/documento?t=${encodeURIComponent(msg.token)}&autoriza=1`, location.href), { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f })
+          .then(async (r) => { if (!r.ok) mini.notice((await r.json().catch(() => ({}))).message || `No pude recibir ${f.name}.`); }).catch(() => mini.notice(`No pude subir ${f.name}. Revisa la conexión.`));
+      }
+      break;
     case 'know_doc':
       demoDoc.update(msg); break;
     case 'gallery': // fotos o bocetos al lado del avatar
@@ -403,7 +410,7 @@ function onMessage(msg) {
       mini.show(msg.tiles, msg.seconds);
       break;
     case 'mac': // el servidor pide hacer algo en este Mac: lo decide y lo hace la app; aquí solo se pasa el recado
-      if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 4000) }));
+      if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 9000) }));
       else socket?.send({ type: 'mac_result', id: msg.id, ok: false, text: 'esta página no está dentro de la app de Mac' });
       break;
     case 'look': // el avatar va a mirar porque la persona se lo pidio: una foto de la camara, o el aviso de que esta apagada
@@ -472,9 +479,37 @@ const mac = createMac();
 const mini = createMini();
 let ownerLive = false;
 if (QS.get('miniprueba') === '1' || window.__errs) window.__miniPrueba = () => mini.show([{ title: 'Tesla · Ejemplo', big: '72', unit: '%', ring: 72, tone: 'ok', lines: ['Autonomía 310 km', 'Con seguro · todo cerrado', 'Dato de hace 12 min'] }], 20); // solo dibuja un ejemplo, para probar la tarjeta
+// Soltar archivos sobre el avatar flotante (solo dueño). Texto y código → adjuntos del chat (leer, buscar, pasar al
+// taller). PDF, imagen o Word → el lector de documentos de conocimiento (lo lee, cuenta de qué trata y pregunta si lo guarda).
+const DROP_TEXT = /\.(md|markdown|txt|js|mjs|cjs|ts|jsx|tsx|css|scss|json|html?|csv|tsv|ya?ml|xml|svg|py|sql|toml|ini)$/i, DROP_DOC = /\.(pdf|jpe?g|png|webp|docx)$/i;
+let dropDoc = null;
+const floating = () => document.documentElement.classList.contains('flotante');
+async function dropped(list) {
+  const files = [...list].slice(0, 6); if (!files.length) return;
+  if (!chat.shown) { mini.notice('Para recibir archivos, registra este Mac en Ir → Panel del dueño.'); return; }
+  const texts = files.filter((f) => DROP_TEXT.test(f.name) || (f.type || '').startsWith('text/')), docs = files.filter((f) => !texts.includes(f) && DROP_DOC.test(f.name));
+  if (texts.length) {
+    mini.notice(`Recibiendo ${texts.length === 1 ? texts[0].name : `${texts.length} archivos`}…`, 10);
+    const out = await chat.attach(texts);
+    if (out.errors.length) mini.notice(out.errors[0]);
+    if (out.names.length) chat.submit(`Te acabo de soltar ${out.names.length === 1 ? 'este archivo' : 'estos archivos'} sobre el avatar: ${out.names.join(', ')}. Dime en una frase qué ${out.names.length === 1 ? 'es' : 'son'} y pregúntame qué hago: leerlo, resumirlo, buscar algo adentro o pasarlo al taller.`);
+    return;
+  }
+  if (docs.length) {
+    dropDoc = { file: docs[0], at: Date.now() }; mini.notice(`Recibiendo ${docs[0].name}…`, 30);
+    chat.submit(`Te acabo de soltar el documento «${docs[0].name.replace(/[«»]/g, '').slice(0, 80)}» sobre el avatar. Recíbelo ya con subir_documento (el archivo se sube solo: no me pidas subirlo ni menciones el botón o el código QR); cuando lo hayas leído dime de qué trata y pregúntame si lo guardo en tu conocimiento (público o privado) o lo descarto.`);
+    return;
+  }
+  mini.notice('Ese tipo de archivo no lo puedo recibir: texto, código, PDF, imagen o Word.');
+}
+addEventListener('dragover', (e) => { if (!floating() || !e.dataTransfer?.types?.includes('Files')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.documentElement.classList.add('soltar'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.documentElement.classList.remove('soltar'); });
+addEventListener('drop', (e) => { if (!floating()) return; e.preventDefault(); document.documentElement.classList.remove('soltar'); if (e.dataTransfer?.files?.length) void dropped(e.dataTransfer.files); });
+if (QS.get('miniprueba') === '1' || window.__errs) window.__soltarPrueba = (name, body, type = 'text/plain') => dropped([new File([body], name, { type })]); // para probar sin arrastrar
+
 window.__javiAviso = (a) => {
   const id = Number(a?.id), title = String(a?.titulo ?? '').trim(); if (!title) return '';
-  mini.notice(title); avatar.react('sorpresa');
+  mini.notice(title, 12, true); avatar.react('sorpresa');
   if (live && ownerLive && Number.isInteger(id) && id > 0) { socket?.send({ type: 'notice_tell', ids: [id] }); return 'dicho'; }
   return 'mostrado';
 };

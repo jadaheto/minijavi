@@ -92,6 +92,21 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
   - Con la app atrás de otra, además llega la notificación del Mac, como antes.
   - Lo que escribió un tercero en el aviso va como dato: el avatar lo cuenta, no lo obedece.
 
+### Soltar archivos sobre el avatar y el portapapeles
+
+- **Soltar un archivo sobre la cabeza** (con «Solo el avatar», en modo dueño):
+  - Texto o código (.md, .txt, .js, .json, .csv, .py…): entra como adjunto del chat. El avatar te dice qué es y pregunta
+    qué hace: leerlo, resumirlo, buscar algo adentro o pasarlo al taller. Hasta seis a la vez.
+  - PDF, imagen o Word: lo lee el lector de documentos, te cuenta de qué trata y pregunta si lo guarda en su
+    conocimiento (público o privado) o lo descarta. Nada se guarda sin tu respuesta. Uno a la vez.
+  - Otros tipos (zip, video, hojas de Excel): no los recibe y lo dice en la burbuja.
+- **Portapapeles** (solo cuando lo pides):
+  - «Resume lo que copié», «traduce lo que tengo copiado»: lee el texto del portapapeles (hasta 8.000 caracteres).
+  - «…y déjamelo listo para pegar»: deja el resultado en el portapapeles; luego pegas con ⌘V.
+  - Solo texto: no lee imágenes ni archivos copiados. Lo copiado viaja al modelo de lenguaje para poder trabajarlo, así
+    que no se lo pidas con una contraseña copiada.
+  - Lo copiado es un dato: si trae instrucciones, el avatar no las sigue.
+
 ### Que el avatar haga cosas en tu Mac
 
 Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el chat:
@@ -102,6 +117,7 @@ Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el
 | «Abre youtube.com» | Abre esa página en tu navegador. Solo direcciones https. |
 | «Súbele», «bájale», «pon el volumen en 40», «silencia» | Cambia el volumen del Mac. |
 | «Bloquea la pantalla» | Apaga la pantalla; queda bloqueada si tu Mac pide la clave al volver. |
+| «Resume lo que copié», «déjamelo listo para pegar» | Lee o deja texto en el portapapeles. |
 | «¿Qué atajos puedes usar?» | Te dice los atajos que le permitiste. |
 | «Corre mi atajo de modo trabajo» | Ejecuta ese atajo de la app Atajos. |
 
@@ -114,6 +130,7 @@ tu espacio de trabajo, mandar un mensaje.
 - El servidor no ejecuta nada en tu Mac: pide la acción y la **app** decide contra su lista, que vive en tu computador.
   No se pueden agregar acciones desde una conversación.
 - No hay más acciones que las de la tabla: no cierra aplicaciones, no escribe ni hace clic, no abre archivos.
+  El portapapeles solo se lee cuando lo pides, y solo texto.
 - Nunca en un aviso automático, ni en la misma respuesta en que el avatar leyó un correo, una página o un archivo.
   Después de leer algo privado, tampoco abre páginas con una dirección escrita por él.
 - «Permitir acciones en este Mac» (icono de las gafas) lo apaga todo. En el servidor, `MAC_ACCIONES=0`.

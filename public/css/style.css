@@ -838,3 +838,4 @@ html.flotante.tarjeta-izq .hud, html.flotante.tarjeta-izq .subtitles, html.flota
 html.flotante.tarjeta-der .hud, html.flotante.tarjeta-der .subtitles, html.flotante.tarjeta-der .gate, html.flotante.tarjeta-der .away, html.flotante.tarjeta-der .compact-hint, html.flotante.tarjeta-der .mini-note { right: 246px !important; }
 html.flotante .mini-note { display: block; position: fixed; z-index: 21; left: 6px; right: 6px; bottom: 48px; margin: 0; padding: 7px 10px; border-radius: 12px; font-size: 12px; line-height: 1.3; text-align: center; background: rgba(10, 13, 17, .94); color: var(--fg); }
 html.flotante .mini-note:not([hidden]) ~ .subtitles, html.flotante:has(.mini-note:not([hidden])) .subtitles { bottom: 88px !important; }
+html.flotante.soltar #stage { filter: drop-shadow(0 0 14px var(--accent)); }

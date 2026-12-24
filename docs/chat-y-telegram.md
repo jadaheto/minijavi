@@ -407,6 +407,9 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+Sobre el avatar flotante puedes soltar archivos (texto y código como adjuntos; PDF, imagen o Word al lector de
+documentos) y pedirle que lea o deje texto en el portapapeles.
+
 Con el avatar flotando, los datos salen en una tarjeta al lado de la cabeza y los avisos que llegan con la conversación
 abierta te los cuenta ahí mismo.
 

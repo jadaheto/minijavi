@@ -27,17 +27,19 @@ export function createChat(root, { onSend, onMute }) {
     chips.hidden = !files.length;
   };
   const upload = async (list) => {
+    const out = { names: [], errors: [] }, bad = (t) => { out.errors.push(t); say(t, true); };
     for (const file of [...list].slice(0, 10)) {
       uploading++; say(`Subiendo ${file.name}…`);
       try {
         const r = await fetch(new URL(`owner/adjuntos?nombre=${encodeURIComponent(file.name)}`, location.href), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
         const j = await r.json().catch(() => ({}));
         uploading--;
-        if (r.ok && j.id) { files.push(j); drawChips(); say(''); }
-        else say(j.message || (r.status === 401 ? 'Este dispositivo no está registrado.' : r.status === 413 ? `${file.name} pesa demasiado.` : `No se pudo adjuntar ${file.name}.`), true);
-      } catch { uploading--; say(`No se pudo subir ${file.name}. Revisa la conexión.`, true); }
+        if (r.ok && j.id) { files.push(j); out.names.push(file.name); drawChips(); say(''); }
+        else bad(j.message || (r.status === 401 ? 'Este dispositivo no está registrado.' : r.status === 413 ? `${file.name} pesa demasiado.` : `No se pudo adjuntar ${file.name}.`));
+      } catch { uploading--; bad(`No se pudo subir ${file.name}. Revisa la conexión.`); }
     }
     input.focus();
+    return out;
   };
   clip.addEventListener('click', () => pick.click());
   pick.addEventListener('change', () => { if (pick.files?.length) void upload(pick.files); pick.value = ''; });
@@ -76,6 +78,8 @@ export function createChat(root, { onSend, onMute }) {
     /** Envía un texto como si Javier lo hubiera escrito (acceso directo «Resumen del día»). */
     submit(text) { if (root.hidden || !String(text ?? '').trim()) return; input.value = String(text); submit(); },
     get shown() { return !root.hidden; },
+    /** Adjunta archivos como lo haría el clip (los soltaron sobre el avatar flotante). Devuelve cuáles entraron y los errores. */
+    attach: (list) => upload(list),
     user: (t) => add('yo', t), avatar: (t) => add('javi', t), note: (t) => add('aviso', t),
     focus: () => input.focus(),
   };
