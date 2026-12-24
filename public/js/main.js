@@ -215,6 +215,10 @@ const prebuffer = [];
 // Compuerta del microfono: suspendido, o con musica o un encargo en curso y 20 s sin que nadie hable, el audio solo se
 // envia cuando hay voz. El servidor decide si se usa y con que umbral (`ready.gate`).
 let gate = null, lastTalk = 0;
+// App de Mac sin «escuchar siempre mi nombre»: la conversación se cierra sola a los MAC_QUIET_MS sin que Javier le hable
+// (para no gastar escucha con el micrófono abierto). Las voces de fondo no reinician la cuenta: solo una frase aceptada.
+const MAC_QUIET_MS = 20000, MAC_SHORT = !!window.__javiMac && !window.__javiNombre;
+let macQuiet = 0;
 const ecoMode = (now) => !!gate && (suspended || ((!!work || music.active || car) && state === 'listening' && now - lastTalk > 20000));
 
 // Identificador al azar de este navegador, para que el avatar reconozca a quien vuelve. En un kiosco compartido se
@@ -326,7 +330,7 @@ function onMessage(msg) {
       if (msg.owner && !CAR) chat.show(true);
       if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
-      gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now();
+      gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now(); macQuiet = lastTalk;
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
       if (car && msg.owner && !msg.byName) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
@@ -356,6 +360,7 @@ function onMessage(msg) {
     case 'deaf': // la escucha no está disponible: la conversación sigue abierta para escribir
       $('mic').hidden = true; chat.show(true); chat.note('En este momento no puedo oírte (el servicio de escucha no está disponible). Escríbeme aquí y te respondo.'); break;
     case 'user_final':
+      macQuiet = performance.now();
       chat.user(msg.text); setSub('sub-user', msg.text.length > 160 ? `${msg.text.slice(0, 160).trimEnd()}…` : msg.text); setSub('sub-avatar', ''); hideCard(); setState('thinking'); break;
     case 'speech_start':
       stopSpeech(); speechId = msg.id; subShown = 0; player.begin(msg.sampleRate); backdrop.show(restScene()); break;
@@ -611,6 +616,10 @@ function onMicChunk(buffer) {
   if (live) {
     const now = performance.now();
     if (state === 'speaking' || state === 'thinking') lastTalk = now;
+    if (MAC_SHORT) {
+      if (state !== 'listening' || suspended || work || music.active || !mini.quiet) macQuiet = now; // hablando, pensando, con encargo, música o una tarjeta en pantalla: no se cierra
+      else if (now - macQuiet > MAC_QUIET_MS) { armed = false; closeReason = ''; socket?.close(); shutdown(''); return; }
+    }
     let out = 0;
     if (!gate) { socket.sendAudio(buffer); out = 1; } else for (const b of gate.push(buffer, ecoMode(now))) { socket.sendAudio(b); out++; }
     diag?.chunk(buffer, out > 0);

@@ -133,8 +133,9 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
     servicio de escucha para poder reconocer el nombre (se cobra por tiempo de audio). No se guarda. Si la ventana del
     avatar está cerrada, no escucha.
   - Solo funciona en modo dueño (app registrada como dispositivo del dueño).
-- **Con ese modo apagado, no se queda oyendo.** Cuando la conversación se cierra (dos minutos de silencio, o al
-  colgar), la app suelta el micrófono (se apaga el punto naranja de macOS) y no vuelve a abrirse sola con la voz: se le
+- **Con ese modo apagado, no se queda oyendo.** La conversación se cierra sola a los 20 segundos sin que le hables
+  (las voces de fondo no reinician la cuenta; no se cierra mientras habla, hay un encargo, música o una tarjeta en
+  pantalla). Al cerrarse (o al colgar), la app suelta el micrófono (se apaga el punto naranja de macOS) y no vuelve a abrirse sola con la voz: se le
   llama con ⌥ Espacio o tocando «Hablar con Javier». En el navegador sigue como antes (se reabre al oír voz).
 - **Clics que atraviesan (encendido de fábrica).** Con «Solo el avatar», el cuadro transparente alrededor de la cabeza
   deja pasar el ratón a lo que haya detrás. Se pueden tocar la cabeza, las burbujas, la tarjeta y el botón.

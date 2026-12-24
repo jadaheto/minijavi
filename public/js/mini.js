@@ -32,6 +32,8 @@ export function createMini() {
   box.addEventListener('click', hide);
   return {
     get open() { return !box.hidden; },
+    /** Sin tarjeta ni aviso a la vista (la app de Mac no cierra la conversación mientras haya algo que leer). */
+    get quiet() { return box.hidden && note.hidden; },
     /** Tarjetas que mandó el servidor junto con un panel. Solo se dibujan con el avatar flotando. */
     show(list, seconds = 20) {
       if (!on() || !Array.isArray(list) || !list.length) return false;
