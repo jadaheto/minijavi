@@ -146,6 +146,7 @@ interface Session {
   gadgetRate?: number;   // frecuencia del audio que pidio la placa (16000 o 24000)
   gadget?: boolean;      // Javi de bolsillo: una placa con pantalla pequeña (audio en binario, bocas ya calculadas, sin paneles)
   car?: boolean;         // modo carro: solo atiende las frases que traen su nombre (o las que siguen a una respuesta)
+  byName?: boolean;      // app de Mac con «escuchar siempre mi nombre»: misma compuerta del modo carro (solo atiende si oye «Javi»), sin sus reglas de manejo
   carDirty?: boolean;    // la frase en curso empezo a oirse mientras el avatar hablaba (o justo despues): puede ser su propio eco
   carChain?: number;     // respuestas seguidas sin oir su nombre (tope: asi un bucle de eco se corta solo)
   geoOff?: boolean;      // el navegador ya dijo que no entrega la ubicacion (el del Tesla): no se le vuelve a esperar
@@ -436,6 +437,12 @@ export const REMOTE_MUSIC_RULES = `
 MÚSICA: este aparato NO reproduce música. Con la herramienta musica controlas el Spotify de Javier en sus otros dispositivos (celular, computador, parlante): poner una canción, artista o género, pausar, continuar, siguiente, anterior, volumen o decir qué suena. La música sale por ese otro dispositivo (y por los audífonos que tenga conectados ahí); en la pantalla sale una tarjeta con la canción. Dile siempre en qué dispositivo quedó sonando. Si la herramienta dice que no hay ningún dispositivo con Spotify abierto o que falta volver a conectar la cuenta, dilo tal cual y no lo intentes de nuevo por tu cuenta.`;
 
 /** Modo carro: quien habla va manejando. */
+/** App de Mac con «escuchar siempre mi nombre»: el micrófono queda abierto y solo llega aquí lo que trae su nombre. */
+const NAME_RULES = `
+
+MODO «LLÁMAME POR MI NOMBRE»
+Javier te tiene a la escucha en su computador mientras trabaja y te llama diciendo tu nombre. Responde directo a lo que pide, sin saludar ni presentarte. Si lo que oíste no se entiende o no parece dirigido a ti, dilo en una sola frase corta y no supongas una orden.`;
+
 const CAR_RULES = `
 
 MODO CARRO: la persona va manejando y solo te oye; no puede mirar la pantalla ni tocar nada. Responde en una o dos frases cortas, sin listas, y no le pidas mirar, leer ni tocar. Solo te llegan las frases en las que dice tu nombre: no comentes que te llamó ni repitas su nombre en cada respuesta.`;
@@ -635,6 +642,8 @@ export class SessionGateway implements OnGatewayConnection {
         if (this.active >= this.cfg.maxSessions) { this.send(client, { type: 'error', reason: 'ocupado' }); client.close(4429, 'ocupado'); return; }
         if (!s.owner && this.memory.valid(msg.visitor)) s.visitor = msg.visitor;
         if (msg.car === true && !internal) s.car = true; // modo carro: lo pide la pagina con ?carro=1
+        // App de Mac, «escuchar siempre mi nombre»: solo el dueño dentro de su app. Usa la compuerta del modo carro.
+        if (msg.nombre === true && msg.mini === true && !internal && s.owner && !s.gadget && !this.biz?.on) { s.car = true; s.byName = true; }
         // App de Mac del dueño: acciones en su computador. Solo dueño, con pantalla y fuera del modo negocio; la app decide qué se puede.
         if (msg.mac && !internal && s.owner && !s.gadget && !this.biz?.on && this.cfg.macActions) s.mac = parseCaps(msg.mac);
         if (msg.mini === true && !internal && !s.gadget && !this.biz?.on) { s.mini = true; this.minis.add(client); } // avatar flotante de la app de Mac: los paneles llegan también como tarjeta
@@ -728,7 +737,7 @@ export class SessionGateway implements OnGatewayConnection {
       : '';
     if (this.biz?.on) s.history.push({ role: 'system', content: this.biz.prompt() + TAG_RULES }); // MODO NEGOCIO: el asistente de ese cliente, nada de Javier
     else if (s.page) s.history.push({ role: 'system', content: pagePrompt(s.page) + TAG_RULES });
-    else s.history.push({ role: 'system', content: this.cfg.systemPrompt + this.cfg.costenoPrompt + (s.owner && this.cfg.ownerPrompt ? '\n\n' + this.cfg.ownerPrompt : LEAD_RULES) + (s.owner && this.workshop.enabled ? TALLER_RULES(this.workshop.defaultModel.label) : '') + (s.music?.remote ? REMOTE_MUSIC_RULES : s.music ? MUSIC_RULES(this.cfg.musicDefaultQuery, this.workshop.enabled) : '') + (s.owner ? DATA_RULES + (this.connections?.voiceOn ? CONNECTION_RULES : '') : DEMO_RULES) + (s.gallery && (this.images.enabled || (s.owner && (this.workshop.enabled || this.images.canGenerate))) ? IMAGE_RULES(this.images.enabled, s.owner && this.workshop.enabled, s.owner && this.images.canGenerate) : '') + this.portfolio.prompt(!!s.gallery) + (this.knowDocs?.prompt(s.owner) ?? '') + (s.owner ? this.ownerMemory?.prompt() ?? '' : '') + (s.owner ? '' : this.catalog.prompt()) + TAG_RULES + (s.callerPhone ? '' : cardRules) + callNote + memoryNote + (s.gadget ? GADGET_RULES : '') + (s.car ? CAR_RULES : '') + (s.mac ? macRules(s.mac) : '') });
+    else s.history.push({ role: 'system', content: this.cfg.systemPrompt + this.cfg.costenoPrompt + (s.owner && this.cfg.ownerPrompt ? '\n\n' + this.cfg.ownerPrompt : LEAD_RULES) + (s.owner && this.workshop.enabled ? TALLER_RULES(this.workshop.defaultModel.label) : '') + (s.music?.remote ? REMOTE_MUSIC_RULES : s.music ? MUSIC_RULES(this.cfg.musicDefaultQuery, this.workshop.enabled) : '') + (s.owner ? DATA_RULES + (this.connections?.voiceOn ? CONNECTION_RULES : '') : DEMO_RULES) + (s.gallery && (this.images.enabled || (s.owner && (this.workshop.enabled || this.images.canGenerate))) ? IMAGE_RULES(this.images.enabled, s.owner && this.workshop.enabled, s.owner && this.images.canGenerate) : '') + this.portfolio.prompt(!!s.gallery) + (this.knowDocs?.prompt(s.owner) ?? '') + (s.owner ? this.ownerMemory?.prompt() ?? '' : '') + (s.owner ? '' : this.catalog.prompt()) + TAG_RULES + (s.callerPhone ? '' : cardRules) + callNote + memoryNote + (s.gadget ? GADGET_RULES : '') + (s.car ? (s.byName ? NAME_RULES : CAR_RULES) : '') + (s.mac ? macRules(s.mac) : '') });
     s.stt = this.stt.open({
       // Idioma: en modo carro la escucha es solo en español (con ruido y musica la deteccion de idioma falla y el avatar
       // terminaba respondiendo en ingles). En una sesion del dueño con musica sonando tampoco se cambia de idioma por lo
@@ -783,7 +792,7 @@ export class SessionGateway implements OnGatewayConnection {
       if (!working && Date.now() - s.startedAt > this.cfg.sessionMaxSeconds * 1000) { this.send(client, { type: 'error', reason: 'tiempo' }); client.close(4408, 'duracion'); return; }
       if (Date.now() - s.lastActivity > this.cfg.idleSeconds * 1000) { this.send(client, { type: 'error', reason: 'inactividad' }); client.close(4408, 'inactividad'); }
     }, 5000));
-    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, ...(s.gadget ? { gadget: true } : {}) });
+    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, byName: !!s.byName, ...(s.gadget ? { gadget: true } : {}) });
     // En modo carro no saluda: la sesion se abre sola con cualquier ruido y solo debe hablar cuando lo llaman.
     const greeting = s.page ? s.page.config.saludo : s.car || s.noticeIds?.length ? '' : s.owner ? this.ownerGreeting(firstToday) : known?.name ? `¡Hola de nuevo, ${known.name}! ¿En qué te ayudo hoy?` : this.cfg.greeting;
     if (greeting) {
@@ -862,7 +871,7 @@ export class SessionGateway implements OnGatewayConnection {
     // Memoria del dueño: repaso en segundo plano de lo que dijo Javier (no en la placa ni en el carro: ahi hay mas ruido).
     if (s.owner && s.ownerSaid?.length) void this.ownerMemory?.review(s.ownerSaid);
     // Conversaciones pasadas: lo dicho queda guardado (con un resumen) para poder buscarlo despues. Nunca lo que devolvieron las herramientas.
-    if (s.owner && s.talk?.length) void this.talks?.save(s.gadget ? 'placa' : s.car ? 'carro' : 'voz', s.startedAt, s.talk);
+    if (s.owner && s.talk?.length) void this.talks?.save(s.gadget ? 'placa' : s.car && !s.byName ? 'carro' : 'voz', s.startedAt, s.talk);
     // Una sesion de ideas que quedo abierta al colgar: el borrador se redacta igual y queda en el panel.
     if (s.owner && s.idea?.id) { void this.ideas?.draft(s.idea.id); s.idea = {}; }
     if (!s.owner && s.userTurns > 0 && !s.page && !this.biz?.on) void this.wrapUp(s); // la charla con el asistente de un negocio no es una visita de un interesado
@@ -896,7 +905,9 @@ export class SessionGateway implements OnGatewayConnection {
       if (text && !s.carHeard && (busy || (last > 0 && since < this.cfg.carEchoMs))) s.carDirty = true;
       const called = this.hasWakeWord(heard) && !(busy && this.isEcho(s, heard, true));
       const chained = this.cfg.carFollowMax > 0 && (s.carChain ?? 0) >= this.cfg.carFollowMax; // ya contesto varias veces seguidas sin oir su nombre
-      const open = !busy && !s.carDirty && !chained && since < this.cfg.carFollowSeconds * 1000 && last > 0 && !s.music?.playing; // con musica sonando no hay ventana: la letra de la cancion se tomaria como una orden
+      const open = !busy && !s.carDirty && !chained && since < this.cfg.carFollowSeconds * 1000 && last > 0 && !s.music?.playing && (!s.byName || s.userTurns > 0); // con musica sonando no hay ventana: la letra de la cancion se tomaria como una orden
+      // En el Mac la conversación se abre sola con cualquier ruido: la ventana para seguir sin el nombre solo existe después de
+      // que Javier ya lo llamó una vez en esta conversación (al abrir no hay nada que «seguir»).
       if (!s.carHeard && !called && !(open && !!text)) {
         if (text && isFinal) { s.finals.push(text); if (lang) s.langs.push(lang); if (s.finals.length > 6) { s.finals.shift(); s.langs.shift(); } } // el nombre puede llegar mas adelante en la misma frase
         if (speechFinal) { s.finals = []; s.langs = []; s.carDirty = false; }
@@ -1293,7 +1304,7 @@ export class SessionGateway implements OnGatewayConnection {
     const turn = this.newTurn(s);
     turn.lang = lang; if (!auto) s.userTurns++;
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
-    if (!auto && s.owner && !s.gadget && !s.car && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
+    if (!auto && s.owner && !s.gadget && (!s.car || s.byName) && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
     if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: (extra.shown ?? userText).slice(0, 4000) });
     // Respuesta adelantada: sirve solo si se pidio con el mismo texto que quedo como definitivo.
     const spec = s.spec && norm(s.spec.text) === norm(userText) && s.spec.lang === lang && !s.spec.err ? s.spec : undefined;
@@ -1392,7 +1403,7 @@ export class SessionGateway implements OnGatewayConnection {
           }
           else {
             if (s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'N', text: `consultó ${c.name}` });
-            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
+            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
             if (c.name === 'buscar_imagenes' && out.gallery) s.imageSearches++;

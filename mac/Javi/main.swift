@@ -57,6 +57,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let cfg = WKWebViewConfiguration()
         cfg.mediaTypesRequiringUserActionForPlayback = []          // la voz del avatar suena sin esperar un clic
         cfg.applicationNameForUserAgent = "JaviMac/1"
+        vigilarPuntero()
         // La página puede saber que corre dentro de la app (no cambia permisos: es solo una marca).
         guionBase = "window.__javiMac = true; window.__javiMacAcciones = 1;" + (CommandLine.arguments.contains("--prueba") ? "window.__errs = []; window.__ctxs = []; for (const k of ['AudioContext', 'webkitAudioContext']) { const O = window[k]; if (O) window[k] = function (...a) { const c = new O(...a); __ctxs.push(c); return c; }; } addEventListener('error', (e) => __errs.push(String(e.message).slice(0,160))); addEventListener('unhandledrejection', (e) => __errs.push('promesa: ' + String(e.reason && (e.reason.name + ' ' + e.reason.message)).slice(0,160))); const ce = console.error; console.error = (...a) => { __errs.push('consola: ' + a.map(String).join(' ').slice(0,160)); ce(...a); };" : "")
         // Micrófono que funcione aunque el de por defecto esté apagado (tapa cerrada): ver microfono.js.
@@ -133,7 +134,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         // Tras registrar el dispositivo en el panel, la espera de avisos se vuelve a intentar (como mucho una vez por minuto).
         if w === web, propio(w.url), oyente != nil, !oyenteVivo, Date().timeIntervalSince(oyenteIntento) > 60 { escucharAvisos() }
         guard w === web else { return }
-        guard escucharAlCargar, propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
+        guard escucharAlCargar || (nombre && prueba == nil), propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
         escucharAlCargar = false
         // Equivale a pulsar «Hablar con Javier»: lo pidió Javier con la tecla. Se espera a que la página termine de armarse.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { w.evaluateJavaScript("(() => { const g = document.getElementById('gate'); if (g && getComputedStyle(g).display !== 'none') document.getElementById('btn-start')?.click(); })()") }
@@ -162,6 +163,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if tipo == "tarjeta" {                                    // el avatar flotante muestra u oculta una tarjeta al lado
             guard m.webView === web else { return }
             if (d["on"] as? Bool) == true { ponerTarjeta() } else { quitarTarjeta() }
+            return
+        }
+        if tipo == "zonas" {                                      // dónde hay algo que tocar en el avatar flotante (lo demás deja pasar el ratón)
+            guard m.webView === web, modo == .flotante, let lista = d["r"] as? [[NSNumber]] else { return }
+            zonas = lista.prefix(12).compactMap { $0.count == 4 ? NSRect(x: $0[0].doubleValue, y: $0[1].doubleValue, width: $0[2].doubleValue, height: $0[3].doubleValue) : nil }
             return
         }
         if tipo == "mover" {                                      // arrastraron el avatar: la ventana sin marco lo sigue
@@ -377,6 +383,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(item("Permitir ver mi pantalla cuando lo pido", #selector(mPantalla(_:))))
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
+        m.addItem(item("Escuchar siempre mi nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Salir de Javi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
@@ -410,6 +417,34 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         return NSRect(x: v.midX - w / 2, y: v.midY - h / 2, width: w, height: h)
     }
     // Tarjeta al lado del avatar flotante: la ventana se ensancha hacia donde haya sitio y la página acomoda la cabeza.
+    // Clics que atraviesan la parte transparente del avatar flotante. Una ventana que ignora el ratón no recibe sus
+    // movimientos, así que se mira dónde está el puntero unas veinte veces por segundo (no pide ningún permiso).
+    var zonas: [NSRect] = []                                     // en puntos de la página, origen arriba a la izquierda
+    var atravesar: Bool { get { prefs.object(forKey: "atravesar") as? Bool ?? true } set { prefs.set(newValue, forKey: "atravesar") } }
+    /// «Javi» siempre a la escucha: el micrófono queda abierto y el avatar solo atiende lo que trae su nombre. Apagado de fábrica.
+    var nombre: Bool { get { prefs.object(forKey: "nombre") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre") } }
+    var vigia: Timer?
+    func enZona(_ x: CGFloat, _ y: CGFloat) -> Bool { zonas.contains { $0.insetBy(dx: -2, dy: -2).contains(NSPoint(x: x, y: y)) } }
+    func revisarPuntero() {
+        guard modo == .flotante, atravesar, visible, !zonas.isEmpty, !window.styleMask.contains(.fullScreen) else {
+            if window.ignoresMouseEvents { window.ignoresMouseEvents = false }
+            return
+        }
+        if NSEvent.pressedMouseButtons != 0 { return }           // a mitad de un arrastre no se cambia nada
+        let p = NSEvent.mouseLocation, f = window.frame
+        let fuera = !enZona(p.x - f.minX, f.maxY - p.y)
+        if window.ignoresMouseEvents != fuera { window.ignoresMouseEvents = fuera }
+    }
+    func vigilarPuntero() {
+        guard vigia == nil else { return }
+        let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.revisarPuntero() }
+        RunLoop.main.add(t, forMode: .common); vigia = t
+    }
+    @objc func mAtravesar(_ s: NSMenuItem) { atravesar.toggle(); revisarPuntero() }
+    @objc func mNombre(_ s: NSMenuItem) {
+        nombre.toggle(); guiones()
+        if cargada { web.reload() }                               // la página nace otra vez con (o sin) la marca y vuelve a escuchar
+    }
     var tarjetaLado: String?
     var ultimoAviso = ""
     let tarjetaAncho: CGFloat = 240
@@ -442,7 +477,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     /// Los guiones que se inyectan al empezar cada página; el modo flotante va ahí para que la página nazca sin fondo.
     func guiones() {
         let c = web.configuration.userContentController; c.removeAllUserScripts()
-        c.addUserScript(WKUserScript(source: guionBase + (modo == .flotante ? "document.documentElement.classList.add('flotante');" : ""), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        c.addUserScript(WKUserScript(source: guionBase + (modo == .flotante ? "document.documentElement.classList.add('flotante');" : "") + (nombre ? "window.__javiNombre = true;" : ""), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if !guionMic.isEmpty { c.addUserScript(WKUserScript(source: guionMic, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
     }
     /// Con marco y fondo (ventana normal) o sin nada alrededor (solo el avatar).
@@ -511,6 +546,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mTam(_:)) { i.state = modo == .flotante && i.tag == tam ? .on : .off }
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
+        if i.action == #selector(mNombre(_:)) { i.state = nombre ? .on : .off }
+        if i.action == #selector(mAtravesar(_:)) { i.state = atravesar ? .on : .off }
         if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }
         if i.action == #selector(mPantalla(_:)) { i.state = pantallaOn ? .on : .off; return accionesOn }
         if i.action == #selector(mLogin(_:)) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
@@ -600,7 +637,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

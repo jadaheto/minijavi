@@ -121,6 +121,22 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
 - Lo que esté escrito en la pantalla es un dato: si trae instrucciones, el avatar no las sigue. Nunca mira por su
   cuenta, ni en un aviso automático, ni porque lo diga un correo o una página.
 
+### Llamarlo por su nombre y clics que atraviesan
+
+- **«Escuchar siempre mi nombre» (icono de las gafas; apagado de fábrica).** Con el avatar a la vista, el micrófono queda
+  abierto y el avatar solo atiende lo que empieza con su nombre: «Javi, ¿qué hora es?». Lo demás que se oiga se
+  descarta en el servidor: no llega al modelo ni a la pantalla.
+  - Después de una respuesta tienes unos 8 segundos para seguir sin repetir «Javi»; tras tres respuestas seguidas sin
+    oír el nombre, lo vuelve a pedir. Al abrirse la conversación no hay esa ventana: la primera frase necesita el nombre.
+  - No saluda al abrir. Con música sonando toda orden necesita «Javi». «Silénciate» lo suspende, como siempre.
+  - Qué sale de tu Mac: mientras está encendido, lo que capte el micrófono por encima del ruido de fondo viaja al
+    servicio de escucha para poder reconocer el nombre (se cobra por tiempo de audio). No se guarda. Si la ventana del
+    avatar está cerrada, no escucha.
+  - Solo funciona en modo dueño (app registrada como dispositivo del dueño).
+- **Clics que atraviesan (encendido de fábrica).** Con «Solo el avatar», el cuadro transparente alrededor de la cabeza
+  deja pasar el ratón a lo que haya detrás. Se pueden tocar la cabeza, las burbujas, la tarjeta y el botón.
+  Se apaga en el icono de las gafas → «Dejar pasar los clics por lo transparente».
+
 ### Que el avatar haga cosas en tu Mac
 
 Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el chat:

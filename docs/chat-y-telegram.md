@@ -407,6 +407,8 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+En la app nativa se puede dejar «siempre a la escucha»: solo atiende lo que empieza con «Javi» (icono de las gafas; apagado de fábrica).
+
 Dentro de la app nativa también puedes pedirle «mira mi pantalla»: toma una captura en ese momento y te ayuda con lo que ve.
 
 Sobre el avatar flotante puedes soltar archivos (texto y código como adjuntos; PDF, imagen o Word al lector de
