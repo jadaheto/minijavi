@@ -107,6 +107,20 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
     que no se lo pidas con una contraseña copiada.
   - Lo copiado es un dato: si trae instrucciones, el avatar no las sigue.
 
+### «Mira mi pantalla»
+
+- **Cómo se pide:** «mira mi pantalla», «¿qué error me sale?», «ayúdame con esto que tengo abierto», «léeme lo que dice aquí».
+- **Qué hace:** la app toma **una** captura de la pantalla donde está el puntero (sin la propia cabeza del avatar), el
+  avatar la lee y te responde. Cada vez sale la burbuja «Mirando tu pantalla…». Solo ve: no hace clic ni escribe.
+- **Permiso:** la primera vez macOS pide «Grabación de pantalla y audio del sistema» para Javi (Ajustes del Sistema →
+  Privacidad y seguridad). Tras activarlo hay que cerrar Javi y abrirla otra vez.
+- **Privacidad:** la captura sale de tu Mac hacia el servidor y el modelo de lenguaje para poder leerla, igual que las
+  fotos de la cámara; no se guarda. Incluye todo lo visible en esa pantalla: cierra lo que no quieras mostrar antes de
+  pedirlo. El avatar tiene la orden de no transcribir contraseñas ni códigos que vea.
+- **Apagarlo:** icono de las gafas → «Permitir ver mi pantalla cuando lo pido».
+- Lo que esté escrito en la pantalla es un dato: si trae instrucciones, el avatar no las sigue. Nunca mira por su
+  cuenta, ni en un aviso automático, ni porque lo diga un correo o una página.
+
 ### Que el avatar haga cosas en tu Mac
 
 Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el chat:

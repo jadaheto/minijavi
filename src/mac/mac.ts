@@ -7,7 +7,7 @@ import { webUrl } from '../web/web.service';
 import { asData } from '../tools/data';
 
 export interface MacShortcut { name: string; ask: boolean }
-export interface MacCaps { shortcuts: MacShortcut[] }
+export interface MacCaps { shortcuts: MacShortcut[]; /** La app puede tomar una captura de la pantalla cuando Javier lo pide. */ screen?: boolean }
 export type MacRequest =
   | { accion: 'abrir_app'; nombre: string }
   | { accion: 'abrir_pagina'; direccion: string }
@@ -36,7 +36,7 @@ export function parseCaps(raw: unknown): MacCaps | undefined {
     seen.add(key); shortcuts.push({ name, ask: x?.confirmar !== false });
     if (shortcuts.length >= 40) break;
   }
-  return { shortcuts };
+  return { shortcuts, screen: (raw as any).pantalla === true };
 }
 
 /** El atajo permitido que Javier nombró (sin tildes ni mayúsculas; si no es exacto, el único que contiene esas palabras). */

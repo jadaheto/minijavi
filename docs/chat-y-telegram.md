@@ -407,6 +407,8 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+Dentro de la app nativa también puedes pedirle «mira mi pantalla»: toma una captura en ese momento y te ayuda con lo que ve.
+
 Sobre el avatar flotante puedes soltar archivos (texto y código como adjuntos; PDF, imagen o Word al lector de
 documentos) y pedirle que lea o deje texto en el portapapeles.
 

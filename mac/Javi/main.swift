@@ -9,6 +9,7 @@ import Carbon.HIToolbox
 import ServiceManagement
 import UserNotifications
 import AVFoundation
+import ScreenCaptureKit
 
 let info = Bundle.main.infoDictionary ?? [:]
 let home = URL(string: (info["JaviURL"] as? String) ?? "") ?? URL(string: "https://yo.minijavi.com")!
@@ -102,7 +103,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             } else if let vol = ProcessInfo.processInfo.environment["JAVI_PRUEBA_ACCIONES"] {
                 // Le habla a la app como lo haría la página: qué permite, y que niega lo que no está en su lista. No abre nada.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                    self.web.callAsyncJavaScript("const app = webkit.messageHandlers.javi; let n = 900; const ask = (m) => new Promise((r) => { const id = ++n, prev = window.__javiMacReply; window.__javiMacReply = (i, x) => { if (i === id) r(x); else if (prev) prev(i, x); }; app.postMessage({ ...m, id }); setTimeout(() => r({ sinRespuesta: true }), 9000); }); const o = {}; o.caps = await ask({ tipo: 'capacidades' }); o.calculadora = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'calculadora' }); o.notas = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'Notas' }); o.noExiste = await ask({ tipo: 'accion', accion: 'abrir_app', nombre: 'Aplicacion Que No Existe' }); o.http = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'http://example.com' }); o.archivo = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'file:///etc/passwd' }); o.atajoNoPermitido = await ask({ tipo: 'accion', accion: 'atajo', nombre: 'Atajo que nadie permitió' }); o.volumenIgual = await ask({ tipo: 'accion', accion: 'volumen', nivel: Number(vol) }); o.cambioRaro = await ask({ tipo: 'accion', accion: 'volumen', cambio: 'explotar' }); o.cerrar = await ask({ tipo: 'accion', accion: 'cerrar_app', nombre: 'Safari' }); const pp = await ask({ tipo: 'accion', accion: 'portapapeles_leer' }); o.portapapeles = { ok: pp.ok, largo: pp.ok ? String(pp.text || '').length : 0, motivo: pp.ok ? '' : pp.text }; o.ponerVacio = await ask({ tipo: 'accion', accion: 'portapapeles_poner', texto: '' }); o.puente = typeof window.__javiMacCaps; return JSON.stringify(o);", arguments: ["vol": vol], in: nil, in: .page) { r in
+                    self.web.callAsyncJavaScript("const app = webkit.messageHandlers.javi; let n = 900; const ask = (m) => new Promise((r) => { const id = ++n, prev = window.__javiMacReply; window.__javiMacReply = (i, x) => { if (i === id) r(x); else if (prev) prev(i, x); }; app.postMessage({ ...m, id }); setTimeout(() => r({ sinRespuesta: true }), 9000); }); const o = {}; o.caps = await ask({ tipo: 'capacidades' }); o.calculadora = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'calculadora' }); o.notas = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'Notas' }); o.noExiste = await ask({ tipo: 'accion', accion: 'abrir_app', nombre: 'Aplicacion Que No Existe' }); o.http = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'http://example.com' }); o.archivo = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'file:///etc/passwd' }); o.atajoNoPermitido = await ask({ tipo: 'accion', accion: 'atajo', nombre: 'Atajo que nadie permitió' }); o.volumenIgual = await ask({ tipo: 'accion', accion: 'volumen', nivel: Number(vol) }); o.cambioRaro = await ask({ tipo: 'accion', accion: 'volumen', cambio: 'explotar' }); o.cerrar = await ask({ tipo: 'accion', accion: 'cerrar_app', nombre: 'Safari' }); const pp = await ask({ tipo: 'accion', accion: 'portapapeles_leer' }); o.portapapeles = { ok: pp.ok, largo: pp.ok ? String(pp.text || '').length : 0, motivo: pp.ok ? '' : pp.text }; o.pantalla = await ask({ tipo: 'accion', accion: 'pantalla' }).then((r) => ({ ok: r.ok, text: r.text, kb: r.image ? Math.round(r.image.length * 0.75 / 1024) : 0 })); o.ponerVacio = await ask({ tipo: 'accion', accion: 'portapapeles_poner', texto: '' }); o.puente = typeof window.__javiMacCaps; return JSON.stringify(o);", arguments: ["vol": vol], in: nil, in: .page) { r in
                         if case .success(let v) = r { self.micPrueba = String(describing: v) } else { self.micPrueba = "error al evaluar: \(r)" }
                     }
                 }
@@ -154,6 +155,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if tipo == "capacidades" || tipo == "accion" {            // la página pasa lo que el servidor pide hacer en este Mac
             guard m.webView === web, let id = (d["id"] as? NSNumber)?.intValue else { return }
             if tipo == "capacidades" { responder(id, ["ok": accionesOn, "caps": capacidades()]); return }
+            if (d["accion"] as? String) == "pantalla" { capturar { ok, texto, img in self.responder(id, img == nil ? ["ok": ok, "text": texto] : ["ok": ok, "text": texto, "image": img!]) }; return }
             accion(d) { ok, texto in self.responder(id, ["ok": ok, "text": texto]) }
             return
         }
@@ -201,7 +203,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     var accionesOn: Bool { get { prefs.object(forKey: "acciones") as? Bool ?? true } set { prefs.set(newValue, forKey: "acciones") } }
     /// Atajos permitidos: nombre → si hay que pedirle su «sí» antes de ejecutarlo.
     var permitidos: [String: Bool] { get { (prefs.dictionary(forKey: "atajos.permitidos") as? [String: Bool]) ?? [:] } set { prefs.set(newValue, forKey: "atajos.permitidos") } }
-    func capacidades() -> [String: Any] { ["atajos": accionesOn ? permitidos.keys.sorted().map { ["nombre": $0, "confirmar": permitidos[$0] ?? true] as [String: Any] } : []] }
+    func capacidades() -> [String: Any] { ["pantalla": accionesOn && pantallaOn, "atajos": accionesOn ? permitidos.keys.sorted().map { ["nombre": $0, "confirmar": permitidos[$0] ?? true] as [String: Any] } : []] }
     func responder(_ id: Int, _ r: [String: Any]) {
         guard let j = try? JSONSerialization.data(withJSONObject: r), let t = String(data: j, encoding: .utf8) else { return }
         DispatchQueue.main.async { self.web.evaluateJavaScript("window.__javiMacReply && window.__javiMacReply(\(id), \(t))") }
@@ -311,6 +313,39 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     @objc func mAtajo(_ s: NSMenuItem) { guard let n = s.representedObject as? String else { return }; var p = permitidos; if p[n] != nil { p[n] = nil } else { p[n] = true }; permitidos = p; avisarCapacidades() }
     @objc func mAtajoSi(_ s: NSMenuItem) { guard let n = s.representedObject as? String, let v = permitidos[n] else { return }; var p = permitidos; p[n] = !v; permitidos = p; avisarCapacidades() }
     @objc func mAcciones(_ s: NSMenuItem) { accionesOn.toggle(); avisarCapacidades() }
+    @objc func mPantalla(_ s: NSMenuItem) { pantallaOn.toggle(); avisarCapacidades() }
+
+    // ---------- «mira mi pantalla» ----------
+    // UNA captura, solo cuando la página lo pide (y la página solo lo pide cuando Javier se lo dice al avatar): la pantalla
+    // donde está el puntero, sin las ventanas de esta app, reducida y en JPEG. No se guarda en disco.
+    var pantallaOn: Bool { get { prefs.object(forKey: "pantalla") as? Bool ?? true } set { prefs.set(newValue, forKey: "pantalla") } }
+    func capturar(_ listo: @escaping (Bool, String, String?) -> Void) {
+        let fin: (Bool, String, String?) -> Void = { a, b, c in DispatchQueue.main.async { listo(a, b, c) } }
+        guard accionesOn, pantallaOn else { fin(false, "ver la pantalla está apagado en este Mac (icono de las gafas → «Permitir ver mi pantalla»)", nil); return }
+        guard #available(macOS 14.0, *) else { fin(false, "esta versión de macOS no permite la captura", nil); return }
+        if !CGPreflightScreenCaptureAccess() {
+            if prueba == nil { CGRequestScreenCaptureAccess() }   // muestra el aviso del sistema la primera vez
+            fin(false, "falta el permiso de Grabación de pantalla para Javi: actívalo en Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y audio del sistema, cierra Javi y vuelve a abrirla", nil); return
+        }
+        let punto = NSEvent.mouseLocation
+        let pantalla = NSScreen.screens.first(where: { NSMouseInRect(punto, $0.frame, false) }) ?? NSScreen.main
+        let numero = (pantalla?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { contenido, error in
+            guard let c = contenido, let d = c.displays.first(where: { $0.displayID == numero }) ?? c.displays.first else { fin(false, "no se pudo leer la pantalla (\(error?.localizedDescription ?? "sin detalle"))", nil); return }
+            let propias = c.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
+            let filtro = SCContentFilter(display: d, excludingApplications: propias, exceptingWindows: [])
+            let cfg = SCStreamConfiguration()
+            let ancho = min(1600, d.width * 2); cfg.width = ancho; cfg.height = max(1, ancho * d.height / max(1, d.width)); cfg.showsCursor = false
+            SCScreenshotManager.captureImage(contentFilter: filtro, configuration: cfg) { imagen, e in
+                guard let img = imagen else { fin(false, "no se pudo tomar la captura (\(e?.localizedDescription ?? "sin detalle"))", nil); return }
+                let rep = NSBitmapImageRep(cgImage: img)
+                for calidad in [0.6, 0.4, 0.25, 0.12] {
+                    if let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: calidad]), jpg.count <= 850_000 { fin(true, "captura de \(img.width)×\(img.height)", jpg.base64EncodedString()); return }
+                }
+                fin(false, "la captura quedó demasiado pesada", nil)
+            }
+        }
+    }
 
     // ---------- tecla global (⌥ Espacio) ----------
     // Con el registro de teclas de Carbon no hace falta el permiso de Accesibilidad (un monitor global de teclado sí lo pide).
@@ -339,6 +374,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let ti = NSMenuItem(title: "Tamaño del avatar", action: nil, keyEquivalent: ""); ti.submenu = t; m.addItem(ti)
         m.addItem(.separator())
         m.addItem(item("Permitir acciones en este Mac", #selector(mAcciones(_:))))
+        m.addItem(item("Permitir ver mi pantalla cuando lo pido", #selector(mPantalla(_:))))
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
@@ -476,6 +512,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }
+        if i.action == #selector(mPantalla(_:)) { i.state = pantallaOn ? .on : .off; return accionesOn }
         if i.action == #selector(mLogin(_:)) { i.state = SMAppService.mainApp.status == .enabled ? .on : .off }
         if i.action == #selector(mAlternar) { i.title = teclaLista ? "Mostrar u ocultar   ⌥ Espacio" : "Mostrar u ocultar (la tecla ⌥ Espacio está ocupada)" }
         return true

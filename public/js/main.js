@@ -410,7 +410,8 @@ function onMessage(msg) {
       mini.show(msg.tiles, msg.seconds);
       break;
     case 'mac': // el servidor pide hacer algo en este Mac: lo decide y lo hace la app; aquí solo se pasa el recado
-      if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 9000) }));
+      if (msg.accion === 'pantalla') mini.notice('Mirando tu pantalla…', 8); // que se note cada vez que se toma una captura
+      if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 9000), ...(msg.accion === 'pantalla' && typeof r?.image === 'string' ? { image: r.image } : {}) }));
       else socket?.send({ type: 'mac_result', id: msg.id, ok: false, text: 'esta página no está dentro de la app de Mac' });
       break;
     case 'look': // el avatar va a mirar porque la persona se lo pidio: una foto de la camara, o el aviso de que esta apagada
