@@ -1229,6 +1229,18 @@ export class SessionGateway implements OnGatewayConnection {
     return ctx;
   }
 
+  /**
+   * Herramientas que dependen de dónde corre la conversación: la cámara, las acciones del Mac y «mira mi pantalla».
+   * UNA sola lista para el turno normal y para el arranque anticipado de la voz: si el anticipado no las tuviera, una
+   * frase dicha («mira mi pantalla», «ábreme Notas») se respondería sin ellas (pasó: usó la cámara en vez de la pantalla).
+   */
+  private extraTools(s: Session, defs: any[]): any[] {
+    if (this.canLook(s) && !s.demo.on) defs = [...defs, LOOK_TOOL as any]; // «mira esto»: donde hay cámara
+    if (s.mac && s.owner) defs = [...defs, MAC_TOOL as any]; // acciones en el Mac: solo dentro de su app
+    if (this.canScreen(s)) defs = [...defs, SCREEN_TOOL as any]; // «mira mi pantalla»: solo si la app lo ofrece
+    return defs;
+  }
+
   /** Pide por adelantado la respuesta a `text` (primera ronda del modelo) y la va guardando. */
   private speculate(s: Session, text: string) {
     if (!s.ready || s.turn || s.clientPlaying || s.demo.on || s.page) return; // en una demostracion cada frase lleva una nota del sistema: no se adelanta
@@ -1239,7 +1251,7 @@ export class SessionGateway implements OnGatewayConnection {
     s.spec = spec;
     (async () => {
       const [tools, ctx] = await Promise.all([this.biz?.on ? this.desk?.definitions() ?? [] : this.tools.definitions(s.owner), this.context(s, text)]);
-      for await (const ev of this.llm.chat([...healHistory(s.history), { role: 'user', content: userMsg(text, lang) + ctx }], this.canLook(s) ? [...tools, LOOK_TOOL as any] : tools, spec.ctrl.signal, s.owner ? 2000 : 400)) {
+      for await (const ev of this.llm.chat([...healHistory(s.history), { role: 'user', content: userMsg(text, lang) + ctx }], this.extraTools(s, tools as any[]), spec.ctrl.signal, s.owner ? 2000 : 400)) {
         if (ev.type === 'text') spec.tFirst ??= Date.now();
         spec.events.push(ev); spec.wake?.();
       }
@@ -1333,9 +1345,7 @@ export class SessionGateway implements OnGatewayConnection {
           if (round === 0) turn.capable = this.guard.useCapable(route, s.owner);
           // Durante una demostracion solo existe la herramienta demo (impuesto aqui, no solo en el prompt).
           let defs = this.biz?.on ? (this.desk?.definitions() ?? []) as any[] : s.page ? [] : s.demo.on ? (await this.tools.definitions(s.owner) as any[]).filter((t) => t.function?.name === 'demo') : this.guard.tools(await this.tools.definitions(s.owner) as any[], route);
-          if (this.canLook(s) && !s.demo.on && !auto) defs = [...defs, LOOK_TOOL as any]; // «mira esto»: donde hay cámara
-          if (s.mac && s.owner && !auto) defs = [...defs, MAC_TOOL as any]; // acciones en el Mac: solo dentro de su app
-          if (this.canScreen(s) && !auto) defs = [...defs, SCREEN_TOOL as any]; // «mira mi pantalla»: solo si la app lo ofrece
+          if (!auto) defs = this.extraTools(s, defs); // cámara, acciones del Mac y «mira mi pantalla», donde existan
           source = turn.capable ? this.viaCapable(s, turn, view, defs) : this.llm.chat(view, defs, turn.ctrl.signal, s.owner ? 2000 : 400);
         }
         for await (const ev of source) {

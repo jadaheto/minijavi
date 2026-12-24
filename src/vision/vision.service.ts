@@ -17,7 +17,7 @@ export const LOOK_TOOL = {
     name: 'mirar',
     description:
       'Mira por la cámara de la persona: toma una foto en este momento y te devuelve la descripción de lo que se ve. Úsala SOLO cuando la persona te pida que mires o veas algo ("mira esto", "¿qué ves?", "¿qué es esto?", "léeme esto"). ' +
-      'Si la cámara está apagada te lo dice. Nunca identifiques a una persona ni opines sobre su aspecto; de las personas di solo lo necesario.',
+      'Es la CÁMARA: no sirve para ver la pantalla del computador (si te piden ver su pantalla y existe mirar_pantalla, usa esa). Si la cámara está apagada te lo dice. Nunca identifiques a una persona ni opines sobre su aspecto; de las personas di solo lo necesario.',
     parameters: { type: 'object', properties: { pregunta: { type: 'string', description: 'Qué quiere saber la persona de lo que muestra (por ejemplo "qué producto es", "lee el texto").' } } },
   },
 } as const;
