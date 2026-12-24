@@ -18,6 +18,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSMicrophoneUsageDescription</key><string>Javi usa el micrófono para oírte cuando le hablas.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Javi reconoce su nombre dentro de este Mac, sin enviar tu voz a ningún servicio, para saber cuándo lo llamas.</string>
   <key>NSCameraUsageDescription</key><string>Javi usa la cámara solo cuando la enciendes para mostrarle algo.</string>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>JaviURL</key><string>__JAVI_URL__</string>

@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 URL="${JAVI_URL:-https://yo.minijavi.com}"
 APP=build/Javi.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos13.0" -framework AppKit -framework WebKit -framework ScreenCaptureKit Javi/*.swift -o "$APP/Contents/MacOS/Javi"
+swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos13.0" -framework AppKit -framework WebKit -framework ScreenCaptureKit -framework Speech Javi/*.swift -o "$APP/Contents/MacOS/Javi"
 sed "s|__JAVI_URL__|$URL|" Info.plist > "$APP/Contents/Info.plist"
 cp Javi/*.js "$APP/Contents/Resources/"
 # Icono: el mismo de la app instalada, en los tamaños que pide macOS.

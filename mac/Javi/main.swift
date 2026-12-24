@@ -381,6 +381,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(.separator())
         m.addItem(item("Permitir acciones en este Mac", #selector(mAcciones(_:))))
         m.addItem(item("Permitir ver mi pantalla cuando lo pido", #selector(mPantalla(_:))))
+        m.addItem(item("Probar si me oyes decir «Javi»…", #selector(mOido)))
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
         m.addItem(item("Escuchar siempre mi nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
@@ -444,6 +445,38 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     @objc func mNombre(_ s: NSMenuItem) {
         nombre.toggle(); guiones()
         if cargada { web.reload() }                               // la página nace otra vez con (o sin) la marca y vuelve a escuchar
+    }
+    // ---------- prueba del oído local ----------
+    // Una ventanita que muestra lo que el Mac reconoce por sí solo (sin enviar audio) y si oyó el nombre. Solo para medir
+    // qué tan bien lo oye antes de construir el «Javi…» sin gasto; no abre conversaciones ni guarda lo que oye.
+    var oido: Oido?
+    var oidoPanel: NSPanel?
+    var oidoVeces = 0
+    @objc func mOido() {
+        if let p = oidoPanel { p.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 230), styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        p.title = "Prueba: ¿te oigo decir «Javi»?"; p.isFloatingPanel = true; p.isReleasedWhenClosed = false; p.center()
+        func texto(_ y: CGFloat, _ alto: CGFloat, _ tam: CGFloat, _ negrita: Bool = false) -> NSTextField {
+            let t = NSTextField(wrappingLabelWithString: ""); t.frame = NSRect(x: 16, y: y, width: 428, height: alto)
+            t.font = negrita ? .boldSystemFont(ofSize: tam) : .systemFont(ofSize: tam); p.contentView?.addSubview(t); return t
+        }
+        let estado = texto(178, 40, 12), oyendo = texto(96, 76, 15), llamado = texto(34, 56, 14, true), cuenta = texto(8, 20, 11)
+        estado.textColor = .secondaryLabelColor; cuenta.textColor = .secondaryLabelColor
+        estado.stringValue = "Preparando…"; cuenta.stringValue = "Nada de lo que oye esta prueba sale de tu Mac."
+        oidoVeces = 0
+        let o = Oido(); oido = o; oidoPanel = p
+        o.alEstado = { estado.stringValue = $0 }
+        o.alOir = { [weak self] t, orden, fin in
+            guard let self = self else { return }
+            oyendo.stringValue = "Oigo: " + String(t.suffix(160))
+            if let orden = orden, fin {
+                self.oidoVeces += 1
+                llamado.stringValue = "✅ Te oí llamarme (\(self.oidoVeces)). Orden: «" + (orden.isEmpty ? "solo el nombre" : String(orden.prefix(120))) + "»"
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] _ in self?.oido?.parar(); self?.oido = nil; self?.oidoPanel = nil }
+        p.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        o.empezar()
     }
     var tarjetaLado: String?
     var ultimoAviso = ""
@@ -637,7 +670,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

@@ -437,6 +437,9 @@ function onMessage(msg) {
 
 /** Fin de la conversacion: vuelve al modo espera (o a la tarjeta inicial si aun no hay microfono). */
 function shutdown(message) {
+  // App de Mac sin «escuchar siempre mi nombre»: al cerrarse la conversación no queda oyendo ni se reabre sola con la voz.
+  // Se suelta el micrófono (se apaga el punto naranja de macOS); para volver hay que llamarlo con la tecla o tocarlo.
+  if (window.__javiMac && !window.__javiNombre && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
   live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
