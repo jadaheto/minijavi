@@ -567,6 +567,16 @@ async function loadFocus() {
 }
 function watchFocus() { void loadFocus(); setInterval(paintFocus, 1000); setInterval(() => void loadFocus(), 60_000); }
 
+// App de Mac: terminó una reunión de la que tomó nota. La app trae la transcripción (hecha dentro del Mac) y la página la
+// entrega al servidor con la sesión del dueño, para que redacte el acta. La página no guarda el texto.
+window.__javiReunion = async (p) => {
+  try {
+    const r = await fetch(new URL('owner/reunion', location.href), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ titulo: String(p?.titulo ?? ''), minutos: Number(p?.minutos) || 1, texto: String(p?.texto ?? '') }) });
+    if (r.ok) { mini.notice('Redactando el acta de la reunión…', 12); return 'ok'; }
+    return r.status === 400 ? 'corta' : `error ${r.status}`;
+  } catch { return 'sin red'; }
+};
+
 async function webEar() {
   if (window.__javiMac || !window.isSecureContext) return;
   const e = createWebEar({ onCall: (orden) => { void window.__javiLlamado(orden); }, onChange: (on, why) => { paint(); if (!on && why) chat.note(why === 'not-allowed' ? 'Sin permiso de micrófono no puedo oír mi nombre.' : 'Este navegador dejó de reconocer en el equipo: el llamado por nombre quedó apagado.'); } });

@@ -10,6 +10,7 @@ import ServiceManagement
 import UserNotifications
 import AVFoundation
 import ScreenCaptureKit
+import Speech
 
 let info = Bundle.main.infoDictionary ?? [:]
 let home = URL(string: (info["JaviURL"] as? String) ?? "") ?? URL(string: "https://yo.minijavi.com")!
@@ -161,6 +162,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if w === web, propio(w.url), oyente != nil, !oyenteVivo, Date().timeIntervalSince(oyenteIntento) > 60 { escucharAvisos() }
         guard w === web else { return }
         ajustarEscucha()
+        if reunionPendiente != nil, propio(w.url), w.url?.path == "/" { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.entregarReunion() } }
         if ordenPendiente != nil, propio(w.url), w.url?.path == "/" { escucharAlCargar = false; entregarPendiente(); return }
         guard escucharAlCargar, propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
         escucharAlCargar = false
@@ -245,7 +247,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     var accionesOn: Bool { get { prefs.object(forKey: "acciones") as? Bool ?? true } set { prefs.set(newValue, forKey: "acciones") } }
     /// Atajos permitidos: nombre → si hay que pedirle su «sí» antes de ejecutarlo.
     var permitidos: [String: Bool] { get { (prefs.dictionary(forKey: "atajos.permitidos") as? [String: Bool]) ?? [:] } set { prefs.set(newValue, forKey: "atajos.permitidos") } }
-    func capacidades() -> [String: Any] { ["pantalla": accionesOn && pantallaOn, "atajos": accionesOn ? permitidos.keys.sorted().map { ["nombre": $0, "confirmar": permitidos[$0] ?? true] as [String: Any] } : []] }
+    func capacidades() -> [String: Any] { ["pantalla": accionesOn && pantallaOn, "reunion": accionesOn && reunionOn, "atajos": accionesOn ? permitidos.keys.sorted().map { ["nombre": $0, "confirmar": permitidos[$0] ?? true] as [String: Any] } : []] }
     func responder(_ id: Int, _ r: [String: Any]) {
         guard let j = try? JSONSerialization.data(withJSONObject: r), let t = String(data: j, encoding: .utf8) else { return }
         DispatchQueue.main.async { self.web.evaluateJavaScript("window.__javiMacReply && window.__javiMacReply(\(id), \(t))") }
@@ -358,6 +360,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
                     let j = (try? JSONSerialization.data(withJSONObject: lista)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
                     listo(true, j)
                 }
+            }
+        case "reunion":                                            // tomar nota de una reunión (transcribe dentro del Mac)
+            guard reunionOn else { listo(false, "tomar nota de reuniones está apagado en este Mac (icono de las gafas)"); return }
+            switch (d["op"] as? String) ?? "" {
+            case "empezar": let r = empezarReunion((d["titulo"] as? String) ?? ""); listo(r.0, r.1)
+            case "terminar": let r = terminarReunion(); listo(r.0, r.1)
+            default: listo(true, reunion.map { "tomando nota desde hace \(max(1, Int(Date().timeIntervalSince($0.inicio) / 60))) min, \($0.lineas.count) frases" } ?? "no está tomando nota de ninguna reunión")
             }
         case "abrir_archivo":                                      // solo uno de la última lista (10 minutos)
             let n = (d["numero"] as? NSNumber)?.intValue ?? 0
@@ -532,6 +541,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(.separator())
         m.addItem(item("Permitir acciones en este Mac", #selector(mAcciones(_:))))
         m.addItem(item("Permitir ver mi pantalla cuando lo pido", #selector(mPantalla(_:))))
+        m.addItem(item("Permitir tomar nota de reuniones", #selector(mReunionOn(_:)))); m.addItem(item("Terminar la reunión y hacer el acta", #selector(mReunionFin)))
         m.addItem(item("Probar si me oyes decir «Javi»…", #selector(mOido)))
         let ci = NSMenuItem(title: "Carpetas donde puede buscar archivos", action: nil, keyEquivalent: ""), cm = NSMenu()
         for par in App.carpetasBase { cm.addItem(item(par.0, #selector(mCarpeta(_:)))) }
@@ -589,11 +599,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func ajustarEscucha() {
         // A la vista, con la página cargada; u oculto, si Javier encendió «oírme también con el avatar oculto».
         let donde = (visible && cargada) || (nombreOculto && !visible)
-        let quiere = nombre && donde && !conversacionViva && oidoPanel == nil && prueba == nil && Date() > escuchaPausa
+        let enReunion = reunion != nil                             // tomando nota: oye siempre, esté o no a la vista el avatar
+        let quiere = (enReunion || (nombre && donde && Date() > escuchaPausa)) && !conversacionViva && oidoPanel == nil && prueba == nil
         if quiere, escucha == nil {
             let o = Oido(); escucha = o
-            o.alOir = { [weak self] _, orden, fin in
-                guard let self = self, fin, let orden = orden, self.escucha === o else { return }
+            o.alOir = { [weak self] t, orden, fin in
+                guard let self = self, fin, self.escucha === o else { return }
+                if self.reunion != nil { self.reunionOye(t, orden); return }   // en una reunión todo se anota; el nombre solo sirve para terminarla
+                guard let orden = orden else { return }
                 self.llamar(orden)
             }
             o.empezar()
@@ -628,6 +641,65 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     /// También con el avatar oculto (aparece al llamarlo y se vuelve a guardar). Apagado de fábrica.
     var nombreOculto: Bool { get { prefs.object(forKey: "nombre.oculto") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre.oculto") } }
     @objc func mNombreOculto(_ s: NSMenuItem) { nombreOculto.toggle(); ajustarEscucha() }
+
+    // ---------- modo reunión ----------
+    // «Javi, toma nota de esta reunión»: el Mac transcribe lo que se oye, dentro del computador, y lo guarda solo en memoria.
+    // Al terminar («Javi, termina la reunión», el menú, tres horas o el tope de texto) la página del dueño entrega el texto
+    // al servidor, que redacta el acta; aquí se borra. Mientras dura, el icono de la barra dice «● Reunión».
+    struct Reunion { var titulo: String; let inicio: Date; var lineas: [String]; var chars: Int }
+    var reunion: Reunion?
+    var reunionPendiente: [String: Any]?
+    var reunionOn: Bool { get { prefs.object(forKey: "reunion") as? Bool ?? true } set { prefs.set(newValue, forKey: "reunion") } }
+    @objc func mReunionOn(_ s: NSMenuItem) { reunionOn.toggle(); avisarCapacidades() }
+    @objc func mReunionFin() { _ = terminarReunion() }
+    /// ¿La frase dicha después de «Javi» pide terminar la reunión?
+    static func pideTerminar(_ orden: String) -> Bool {
+        let t = orden.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        return t.contains("reunion") && ["termin", "acab", "cierr", "finaliz", "fin de"].contains { t.contains($0) }
+    }
+    func empezarReunion(_ titulo: String) -> (Bool, String) {
+        if reunion != nil { return (true, "ya estaba tomando nota") }
+        if prueba == nil {
+            guard let r = SFSpeechRecognizer(locale: Locale(identifier: Oido.idioma)), r.supportsOnDeviceRecognition else { return (false, "este Mac no puede transcribir en español sin internet") }
+            let st = SFSpeechRecognizer.authorizationStatus()
+            if st == .denied || st == .restricted { return (false, "falta el permiso de Reconocimiento de voz para Javi (Ajustes del Sistema → Privacidad y seguridad)") }
+        }
+        reunion = Reunion(titulo: String(titulo.prefix(100)), inicio: Date(), lineas: [], chars: 0)
+        estado.button?.title = " ● Reunión"
+        ajustarEscucha()
+        return (true, "queda tomando nota; el icono de la barra dice «Reunión»")
+    }
+    func reunionOye(_ texto: String, _ orden: String?) {
+        guard var r = reunion else { return }
+        if let o = orden, App.pideTerminar(o) { _ = terminarReunion(); return }
+        let linea = texto.trimmingCharacters(in: .whitespacesAndNewlines); guard !linea.isEmpty else { return }
+        r.lineas.append(linea); r.chars += linea.count + 1; reunion = r
+        if r.chars >= 78_000 || Date().timeIntervalSince(r.inicio) > 3 * 3600 { _ = terminarReunion() }   // tope de lo que el servidor recibe
+    }
+    func terminarReunion() -> (Bool, String) {
+        guard let r = reunion else { return (false, "no estaba tomando nota de ninguna reunión") }
+        reunion = nil; estado.button?.title = ""; ajustarEscucha()
+        let minutos = max(1, Int(Date().timeIntervalSince(r.inicio) / 60))
+        guard r.chars >= 200 else { return (true, "duró \(minutos) min pero casi no se oyó nada: no hay de qué hacer un acta") }
+        reunionPendiente = ["titulo": r.titulo, "minutos": minutos, "texto": r.lineas.joined(separator: "\n")]
+        entregarReunion()
+        return (true, "\(minutos) min, \(r.lineas.count) frases")
+    }
+    /// La transcripción sale por la página del dueño (que tiene su sesión). Si no se puede, se guarda en memoria y se reintenta al cargar la página.
+    func entregarReunion() {
+        guard let p = reunionPendiente else { return }
+        if !cargada { ir("/"); window.orderFrontRegardless(); return }
+        web.callAsyncJavaScript("return window.__javiReunion ? await window.__javiReunion(p) : 'sin página'", arguments: ["p": p], in: nil, in: .page) { [weak self] res in
+            guard let self = self else { return }
+            var r = "error"; if case .success(let v) = res { r = (v as? String) ?? "error" }
+            self.reunionEntrega = r
+            if r == "ok" || r == "corta" { self.reunionPendiente = nil; return }
+            guard self.prueba == nil else { return }
+            let c = UNMutableNotificationContent(); c.title = "No pude entregar la reunión"; c.body = "La transcripción sigue en este Mac. Abre el avatar con tu dispositivo de dueño y se envía sola."
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "reunion", content: c, trigger: nil))
+        }
+    }
+    var reunionEntrega = ""
 
     // ---------- saludo al empezar el día ----------
     // La primera vez que Javier usa el Mac en la mañana de un día hábil, el avatar aparece y abre la conversación (si es la
@@ -819,6 +891,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mNombre(_:)) { i.state = nombre ? .on : .off }
         if i.action == #selector(mCarpeta(_:)) { i.state = carpetaOn(i.title) ? .on : .off; return accionesOn }
+        if i.action == #selector(mReunionOn(_:)) { i.state = reunionOn ? .on : .off; return accionesOn }
+        if i.action == #selector(mReunionFin) { return reunion != nil }
         if i.action == #selector(mSaludo(_:)) { i.state = saludo ? .on : .off }
         if i.action == #selector(mNombreOculto(_:)) { i.state = nombreOculto ? .on : .off; return nombre }
         if i.action == #selector(mAtravesar(_:)) { i.state = atravesar ? .on : .off }
@@ -894,6 +968,22 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.evaluateJavaScript("(() => { const ev = (t, x, y) => document.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, screenX: x, screenY: y })); ev('pointerdown', 500, 500); ev('pointermove', 510, 505); ev('pointermove', 530, 520); ev('pointerup', 530, 520); })()")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"
+            if ProcessInfo.processInfo.environment["JAVI_PRUEBA_REUNION2"] != nil {
+                // Sin micrófono: se empieza, se le «dicen» frases como las entregaría el oído, y se termina por voz.
+                var paso = "empezar=\(self.empezarReunion("Prueba").0) icono=\(self.estado.button?.title ?? "")"
+                for i in 1...12 { self.reunionOye("Esta es la frase número \(i) de la reunión de prueba, con un acuerdo sobre el punto \(i).", nil) }
+                self.reunionOye("Javi cómo vas con eso", "cómo vas con eso")           // lo nombran sin pedir terminar: se anota y sigue
+                paso += " · frases=\(self.reunion?.lineas.count ?? -1) termina=\(App.pideTerminar("termina la reunión por favor")),\(App.pideTerminar("qué hora es")),\(App.pideTerminar("ya acabamos la reunión"))"
+                self.reunionOye("Javi termina la reunión", "termina la reunión")
+                let t = (self.reunionPendiente?["texto"] as? String) ?? ""
+                paso += " · activa=\(self.reunion != nil) icono=«\(self.estado.button?.title ?? "")» pendiente=\(t.count) caracteres, \(t.components(separatedBy: "\n").count) líneas, sin la orden=\(!t.contains("termina la reunión"))"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.zonaPrueba = paso + " · entrega=\(self.reunionEntrega) sigue pendiente=\(self.reunionPendiente != nil)"; self.autoprueba2(carpeta) }
+                return
+            }
+            if let audio = ProcessInfo.processInfo.environment["JAVI_PRUEBA_REUNION"] {
+                Oido.probarArchivo(audio) { r in DispatchQueue.main.async { self.zonaPrueba = r; self.autoprueba2(carpeta) } }
+                return
+            }
             if ProcessInfo.processInfo.environment["JAVI_PRUEBA_ZONA"] != nil, let p = NSScreen.main {
                 // El velo aparece, se «marca» un recuadro como lo haría el ratón y debe llegar en puntos de la pantalla; luego uno cancelado.
                 self.elegirZona(p) { r in

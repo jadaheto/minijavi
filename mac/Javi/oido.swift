@@ -18,6 +18,7 @@ final class Oido: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     private var pedido: SFSpeechAudioBufferRecognitionRequest?
     private var tarea: SFSpeechRecognitionTask?
     private var texto = "", serie = 0
+    private var inicioPedido = Date()                              // cuándo empezó el pedido en curso (uno muy largo se corta)
     private(set) var tramas = 0                                   // tramas de audio entregadas al reconocedor (para la autoprueba)
     private var soloAudio = false
     /// (lo oído, lo que vino después del nombre o nil si no lo nombró, frase terminada)
@@ -82,7 +83,7 @@ final class Oido: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     }
     private func nuevoPedido() {
         tarea?.cancel(); serie += 1; let mia = serie
-        texto = ""; cambio = Date()
+        texto = ""; cambio = Date(); inicioPedido = Date()
         let p = SFSpeechAudioBufferRecognitionRequest()
         if soloAudio { pedido = p; return }
         p.requiresOnDeviceRecognition = true                       // nada de audio sale del Mac
@@ -114,6 +115,7 @@ final class Oido: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         if let b = Oido.convertir(sb) { tramas += 1; pedido?.append(b) }
         // Una frase termina cuando el texto deja de cambiar un par de segundos; un pedido muy largo también se cierra.
         if !texto.isEmpty, Date().timeIntervalSince(cambio) > 1.3 { cerrarFrase() }
+        else if !texto.isEmpty, Date().timeIntervalSince(inicioPedido) > 50 { cerrarFrase() }   // alguien habla de corrido: se guarda lo que va y se sigue
         else if texto.isEmpty, Date().timeIntervalSince(cambio) > 45 { nuevoPedido() }
     }
     /// La trama del micrófono como audio de una sola voz en decimales, a su misma frecuencia. Acepta enteros de 16 bits o
@@ -133,6 +135,20 @@ final class Oido: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
         else { base.withMemoryRebound(to: Int16.self, capacity: n * paso) { f in for i in 0..<n { destino[i] = Float(f[i * paso]) / 32768 } } }
         buf.frameLength = AVAudioFrameCount(n)
         return buf
+    }
+    /// Solo para la autoprueba: transcribe un archivo de audio dentro del Mac, de corrido, y dice cuánto texto salió y en
+    /// cuánto tiempo. No pide permisos: si esta copia de la app aún no tiene el de voz, lo dice y no hace nada.
+    static func probarArchivo(_ ruta: String, _ listo: @escaping (String) -> Void) {
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized else { listo("sin permiso de voz en esta copia (estado \(SFSpeechRecognizer.authorizationStatus().rawValue))"); return }
+        guard let r = SFSpeechRecognizer(locale: Locale(identifier: idioma)), r.supportsOnDeviceRecognition else { listo("sin reconocimiento en el equipo"); return }
+        let p = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: ruta)); p.requiresOnDeviceRecognition = true; p.shouldReportPartialResults = false
+        if #available(macOS 13.0, *) { p.addsPunctuation = true }
+        let t0 = Date(); var hecho = false
+        _ = r.recognitionTask(with: p) { res, e in
+            if hecho { return }
+            if let res = res, res.isFinal { hecho = true; let t = res.bestTranscription.formattedString; listo("\(t.count) caracteres en \(Int(Date().timeIntervalSince(t0))) s · inicio: \(t.prefix(260)) … fin: \(t.suffix(200))") }
+            else if let e = e { hecho = true; listo("error: \(e.localizedDescription)") }
+        }
     }
     /// Pico de la trama (0 a 1), para saber si el micrófono trae señal.
     static func nivel(_ sb: CMSampleBuffer) -> Float {

@@ -422,6 +422,13 @@ proyecto y sabe cuáles son tuyos: los que tienen al menos una tarea asignada a 
 - La primera lectura tarda un par de minutos (son más de cien módulos y se leen despacio). Después solo se vuelven a
   leer los módulos cuyas cifras cambiaron; una vez al día se repasan todos.
 
+### Actas de reuniones
+
+«¿Qué actas tengo?», «muéstrame el acta de la reunión», «déjala en mi Drive» (con tu «sí»). Las actas salen de las
+reuniones de las que el avatar tomó nota en la app de Mac (ver `docs/app-mac.md`). Se pueden consultar por voz, chat,
+Telegram y WhatsApp; empezar y terminar de tomar nota solo se puede dentro de la app de Mac. Se guarda solo el acta, no
+la transcripción; no van en el respaldo diario. `REUNIONES=0` lo apaga.
+
 ### Sesiones de trabajo
 
 - «Voy a trabajar una hora en el módulo 11.1», «pon 25 minutos para el informe»: arranca un reloj (50 minutos si no dices

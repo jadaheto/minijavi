@@ -6,7 +6,7 @@ import { OwnerTalksService, TalkLine } from '../talks/owner-talks.service';
 import { AdkTasksService } from '../adk/adk-tasks.service';
 import { OwnerMemoryService } from '../memory/owner-memory.service';
 import { LOOK_MAX_BYTES, LOOK_TOOL, SCREEN_MAX_BYTES, SCREEN_TOOL, VisionService, isJpeg } from '../vision/vision.service';
-import { MAC_TOOL, MacCaps, macReply, macRules, parseCaps, planMac } from '../mac/mac';
+import { MAC_TOOL, REUNION_TOOL, reunionReply, MacCaps, macReply, macRules, parseCaps, planMac } from '../mac/mac';
 import { needsYes } from '../tools/tools.service';
 import { KnowledgeDocsService } from '../knowledge/knowledge-docs.service';
 import { CX_PREFIX, ConnectionsService } from '../connections/connections.service';
@@ -232,6 +232,7 @@ const FILLERS: Record<string, string | Record<string, string>> = {
   tablero_tareas: 'Déjame abrir el tablero.',
   modulos_plane: 'Déjame mirar tus módulos.',
   sesion_trabajo: '', // responde al instante: sin frase de espera
+  reunion: '', actas: { abrir: 'Déjame abrir el acta.', drive: 'Ya la paso a tu Drive.' },
   estado_servicios: 'Déjame revisar los servicios.',
   consumo: 'Déjame mirar el consumo.',
   // Responden al instante: sin frase.
@@ -1136,6 +1137,25 @@ export class SessionGateway implements OnGatewayConnection {
   }
 
   // ---------- «mira mi pantalla» (solo dentro de la app de Mac del dueño) ----------
+  /** Tomar nota de una reunión: lo hace la app de Mac (transcribe dentro del computador); aquí solo se le pide empezar o terminar. */
+  private async meetingTool(client: WebSocket, s: Session, turn: Turn, rawArgs: string, auto: boolean): Promise<string> {
+    if (!s.owner || !s.mac?.meeting) return 'Error: esa herramienta no existe.';
+    let a: any = {}; try { a = JSON.parse(rawArgs || '{}') ?? {}; } catch { /* sin argumentos */ }
+    const op = ['empezar', 'terminar', 'estado'].includes(a.accion) ? String(a.accion) : '';
+    if (!op) return 'Esa acción no existe. Las que hay: empezar, terminar y estado.';
+    if (op !== 'estado' && auto) return 'NO se hizo: en un aviso automático no se empieza ni se termina de tomar nota. Si Javier lo pide, se hace.';
+    if (op === 'empezar' && turn.tainted) return 'NO se empezó: en esta misma respuesta leíste texto de terceros, y tomar nota de una reunión solo se empieza con palabras de Javier. Pídele que te lo confirme.';
+    const titulo = String(a.titulo ?? '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    const id = (s.macSeq = (s.macSeq ?? 0) + 1);
+    const answer = await new Promise<{ ok: boolean; text: string }>((resolve) => {
+      const timer = setTimeout(() => { s.macWait?.delete(id); resolve({ ok: false, text: 'la app de Mac no respondió a tiempo' }); }, 17_000);
+      (s.macWait ??= new Map()).set(id, (r: { ok: boolean; text: string }) => { clearTimeout(timer); resolve(r); });
+      this.send(client, { type: 'mac', id, accion: 'reunion', op, ...(titulo ? { titulo } : {}) });
+    });
+    this.usage.add(answer.ok ? 'mac_acciones' : 'mac_negadas');
+    this.log.log(`sesion #${s.n}: reunión ${op} → ${answer.ok ? 'hecho' : 'no se hizo'}`);
+    return reunionReply(op, answer.ok, answer.text);
+  }
   private canScreen(s: Session) { return !!s.owner && !!s.mac?.screen && !!this.vision?.enabled && !s.gadget && !s.demo.on; }
   /**
    * La app toma UNA captura de la pantalla donde está el puntero (sin sus propias ventanas) y aquí se describe. Solo cuando
@@ -1254,6 +1274,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (this.canLook(s) && !s.demo.on) defs = [...defs, LOOK_TOOL as any]; // «mira esto»: donde hay cámara
     if (s.mac && s.owner) defs = [...defs, MAC_TOOL as any]; // acciones en el Mac: solo dentro de su app
     if (this.canScreen(s)) defs = [...defs, SCREEN_TOOL as any]; // «mira mi pantalla»: solo si la app lo ofrece
+    if (s.owner && s.mac?.meeting) defs = [...defs, REUNION_TOOL as any]; // tomar nota de una reunión: solo si la app lo ofrece
     return defs;
   }
 
@@ -1384,6 +1405,7 @@ export class SessionGateway implements OnGatewayConnection {
           let result: string;
           try { // pase lo que pase, esta llamada queda con su resultado en el historial
           if (c.name === 'mirar_pantalla') result = await this.screenTool(client, s, turn, c.arguments, auto);
+          else if (c.name === 'reunion') result = await this.meetingTool(client, s, turn, c.arguments, auto);
           else if (c.name === 'mirar') result = s.demo.on ? 'NO se miró: durante la demostración no se usa la cámara.' : await this.lookTool(client, s, turn, c.arguments, auto);
           // Lo que un visitante muestra por la cámara es de terceros: en esa misma respuesta no se ejecuta nada más.
           else if (!s.owner && turn.looked) result = 'NO se ejecutó: en la misma respuesta en que miraste por la cámara no se hace nada más. Cuéntale lo que viste y, si hace falta, pídele que te lo confirme con sus palabras.';

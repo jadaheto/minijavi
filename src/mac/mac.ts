@@ -7,7 +7,7 @@ import { webUrl } from '../web/web.service';
 import { asData } from '../tools/data';
 
 export interface MacShortcut { name: string; ask: boolean }
-export interface MacCaps { shortcuts: MacShortcut[]; /** La app puede tomar una captura de la pantalla cuando Javier lo pide. */ screen?: boolean }
+export interface MacCaps { shortcuts: MacShortcut[]; /** La app puede tomar una captura de la pantalla cuando Javier lo pide. */ screen?: boolean; /** La app puede tomar nota de una reunión (transcribe dentro del Mac). */ meeting?: boolean }
 export type MacRequest =
   | { accion: 'abrir_app'; nombre: string }
   | { accion: 'abrir_pagina'; direccion: string }
@@ -40,7 +40,7 @@ export function parseCaps(raw: unknown): MacCaps | undefined {
     seen.add(key); shortcuts.push({ name, ask: x?.confirmar !== false });
     if (shortcuts.length >= 40) break;
   }
-  return { shortcuts, screen: (raw as any).pantalla === true };
+  return { shortcuts, screen: (raw as any).pantalla === true, meeting: (raw as any).reunion === true };
 }
 
 /** El atajo permitido que Javier nombró (sin tildes ni mayúsculas; si no es exacto, el único que contiene esas palabras). */
@@ -136,6 +136,18 @@ export function planMac(rawArgs: string, caps: MacCaps, o: { privateRead?: boole
 }
 
 /** Lo que la app respondió, limpio. La salida de un atajo es un dato (puede traer texto de otras personas). */
+/** Tomar nota de una reunión en el Mac de Javier. Solo existe dentro de su app y solo si la app lo ofrece. */
+export const REUNION_TOOL = { type: 'function', function: { name: 'reunion',
+  description: 'Toma nota de una reunión en el Mac de Javier. `empezar`: desde ese momento su computador transcribe lo que se oye en la sala, DENTRO del computador (no sale audio), hasta que la reunión termine; pasa `titulo` si lo dijo. `terminar`: deja de tomar nota y manda a redactar el acta. `estado`: si está tomando nota y cuánto lleva. Úsala SOLO cuando Javier lo pida con sus palabras ("toma nota de esta reunión", "termina la reunión"). El acta se consulta después con la herramienta `actas`.',
+  parameters: { type: 'object', properties: { accion: { type: 'string', enum: ['empezar', 'terminar', 'estado'] }, titulo: { type: 'string', description: 'Nombre de la reunión, si Javier lo dijo.' } }, required: ['accion'] } } } as const;
+/** Lo que se le dice al modelo según lo que respondió la app. */
+export function reunionReply(op: string, ok: boolean, text: unknown): string {
+  const t = String(text ?? '').replace(/[\u0000-\u001f\u007f<>]+/g, ' ').trim().slice(0, 300);
+  if (!ok) return `NO se hizo: ${t || 'la app no dijo por qué'}. Díselo tal cual.`;
+  if (op === 'empezar') return `Listo: su Mac empieza a tomar nota en cuanto termine esta conversación (${t}). Di AHORA, en voz alta y en una sola frase, que estás tomando nota de esta reunión, para que todos en la sala lo sepan, y que para terminar diga «Javi, termina la reunión» o use el icono de las gafas. No sigas conversando ni hagas preguntas.`;
+  if (op === 'terminar') return `Listo: dejó de tomar nota (${t}). El acta se está redactando y le llega un aviso cuando esté lista; se ve con la herramienta actas. Díselo en una frase.`;
+  return `Estado: ${t}. Díselo.`;
+}
 /** La lista que devuelve la app al buscar: se valida y se limpia (los nombres de archivo son texto de terceros). */
 export function parseFiles(raw: string): MacFile[] {
   let list: unknown; try { list = JSON.parse(raw); } catch { return []; }

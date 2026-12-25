@@ -110,6 +110,8 @@ const SCHEMA = [
   // Archivos que el avatar creo en el Drive de Javier (solo puede tocar los suyos): que, cuando y de donde salio el texto.
   `CREATE TABLE IF NOT EXISTS health_days (id {{ID}}, day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL, at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS health_notes (id {{ID}}, day TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL)`,
+  // Actas de reuniones: solo el acta redactada; la transcripción no se guarda.
+  `CREATE TABLE IF NOT EXISTS meetings (id {{ID}}, at TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', minutes INTEGER NOT NULL DEFAULT 0, chars INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT '', acta TEXT NOT NULL DEFAULT '', writer TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '')`,
   // Sesiones de trabajo de Javier con reloj (una en curso a la vez) y la nota de lo que avanzó.
   `CREATE TABLE IF NOT EXISTS work_sessions (id {{ID}}, at TEXT NOT NULL, ends_at TEXT NOT NULL, ended_at TEXT, minutes INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', note TEXT, notified INTEGER NOT NULL DEFAULT 0)`,
   `CREATE TABLE IF NOT EXISTS n8n_flows (id {{ID}}, at TEXT NOT NULL, n8n_id TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', slug TEXT NOT NULL DEFAULT '', nodes INTEGER NOT NULL DEFAULT 0, hash TEXT NOT NULL DEFAULT '')`,

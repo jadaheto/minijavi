@@ -107,6 +107,25 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
     que no se lo pidas con una contraseña copiada.
   - Lo copiado es un dato: si trae instrucciones, el avatar no las sigue.
 
+### Tomar nota de una reunión
+
+- **Cómo se pide:** «Javi, toma nota de esta reunión» (puedes decir cuál es). El avatar dice en voz alta que está tomando
+  nota, para que todos en la sala lo sepan, y la conversación se cierra.
+- **Qué hace:** tu Mac transcribe lo que se oye por el micrófono **dentro del computador** (reconocimiento de Apple en el
+  equipo: no sale audio y no gasta escucha). El icono de la barra dice «● Reunión» mientras dura. El texto vive solo en
+  la memoria de la app.
+- **Terminar:** «Javi, termina la reunión», o icono de las gafas → «Terminar la reunión y hacer el acta». También termina
+  sola a las tres horas o al llenarse el tope de texto (~80.000 caracteres).
+- **El acta:** al terminar, la transcripción sale hacia el servidor por tu sesión de dueño; el modelo redacta resumen,
+  acuerdos, tareas y pendientes; el servidor guarda **solo el acta** y la transcripción se descarta. Te llega un aviso.
+  «Muéstrame el acta» la pone en pantalla; «déjala en mi Drive» la crea como documento privado, con tu «sí».
+- **Límites:** solo oye el micrófono (no lo que suena por el Mac en una videollamada); no distingue quién habla; reconoce
+  en español de México y puede oír mal nombres y cifras: el acta las marca «por confirmar» cuando lo nota. Mientras toma
+  nota, decir «Javi» no abre conversación (solo sirve para terminar). Si la app se cierra durante la reunión, lo anotado
+  se pierde. Si la entrega falla (sin red o sin sesión de dueño), el texto queda en memoria y se envía al abrir el avatar.
+- **Apagarlo:** icono de las gafas → «Permitir tomar nota de reuniones».
+- Avisar a los asistentes de que se está transcribiendo es responsabilidad tuya; el avatar lo dice una vez al empezar.
+
 ### «Mira mi pantalla»
 
 - **Cómo se pide:** «mira mi pantalla», «¿qué error me sale?», «ayúdame con esto que tengo abierto», «léeme lo que dice aquí».
