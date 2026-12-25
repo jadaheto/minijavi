@@ -135,6 +135,9 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
   - Con la ventana del avatar cerrada no escucha. Solo en modo dueño la orden entra directa; sin él, solo abre la conversación.
   - Reconoce en español de México (el único que este Mac trae sin internet); puede equivocarse con voces de fondo que
     digan algo parecido a «Javi».
+- **En el carro y en el navegador todavía no.** Para saber si se puede, abre `https://yo.minijavi.com/oido.html` en ese
+  navegador: dice si trae reconocimiento de voz, si puede hacerlo dentro del equipo, y deja probar «Javi…». No envía nada
+  al servidor del avatar. El «Código para Claude» que muestra resume el resultado.
 - **Con ese modo apagado, no se queda oyendo.** La conversación se cierra sola a los 20 segundos sin que le hables
   (no se cierra mientras habla, hay un encargo, música o una tarjeta en pantalla) y la app suelta el micrófono; se le
   llama con ⌥ Espacio o tocando «Hablar con Javier». En el navegador sigue como antes.
