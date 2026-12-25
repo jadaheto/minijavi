@@ -132,7 +132,11 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
     sí usa el servicio de escucha). Luego se cierra y el Mac vuelve a esperar el nombre.
   - Decir solo «Javi» abre la conversación para hablarle normal.
   - Mientras espera el nombre verás el punto naranja del micrófono: lo está usando el Mac, no internet.
-  - Con la ventana del avatar cerrada no escucha. Solo en modo dueño la orden entra directa; sin él, solo abre la conversación.
+  - **«Oírme también con el avatar oculto»** (icono de las gafas; apagado de fábrica): con el avatar guardado, el Mac
+    sigue esperando el nombre. Al llamarlo, el avatar aparece sin quitarle el foco a lo que estés haciendo, ejecuta la
+    orden y unos 20 segundos después de terminar se vuelve a guardar (si lo mueves o lo llamas con la tecla, se queda).
+    Con eso apagado, con la ventana cerrada no escucha.
+  - Solo en modo dueño la orden entra directa; sin él, solo abre la conversación.
   - Reconoce en español de México (el único que este Mac trae sin internet); puede equivocarse con voces de fondo que
     digan algo parecido a «Javi».
 - **En el carro y en el navegador todavía no.** Para saber si se puede, abre `https://yo.minijavi.com/oido.html` en ese

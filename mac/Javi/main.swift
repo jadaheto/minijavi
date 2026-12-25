@@ -125,6 +125,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     var visible: Bool { window.isVisible && !window.isMiniaturized }
     /// La tecla global y el icono de la barra: si está al frente se guarda (y deja de oír); si no, aparece.
     func alternar() {
+        aparecioSolo = false                                       // Javier lo llamó o lo guardó a mano: ya no se oculta solo
         if visible && NSApp.isActive { _ = windowShouldClose(window); return }
         if visible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         escucharAlCargar = escuchar && !cargada
@@ -136,6 +137,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if w === web, propio(w.url), oyente != nil, !oyenteVivo, Date().timeIntervalSince(oyenteIntento) > 60 { escucharAvisos() }
         guard w === web else { return }
         ajustarEscucha()
+        if ordenPendiente != nil, propio(w.url), w.url?.path == "/" { escucharAlCargar = false; entregarPendiente(); return }
         guard escucharAlCargar, propio(w.url), w.url?.path == "/" else { escucharAlCargar = false; return }
         escucharAlCargar = false
         // Equivale a pulsar «Hablar con Javier»: lo pidió Javier con la tecla. Se espera a que la página termine de armarse.
@@ -169,7 +171,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         }
         if tipo == "conversacion" {                               // la página avisa si hay conversación abierta
             guard m.webView === web else { return }
-            conversacionViva = (d["viva"] as? Bool) == true; ajustarEscucha(); return
+            conversacionViva = (d["viva"] as? Bool) == true
+            if conversacionViva { fueViva = true }
+            else if aparecioSolo && fueViva { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in guard let s = self, !s.conversacionViva else { return }; s.ocultarSolo() } } // deja leer la respuesta y se guarda
+            ajustarEscucha(); return
         }
         if tipo == "zonas" {                                      // dónde hay algo que tocar en el avatar flotante (lo demás deja pasar el ratón)
             guard m.webView === web, modo == .flotante, let lista = d["r"] as? [[NSNumber]] else { return }
@@ -177,6 +182,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             return
         }
         if tipo == "mover" {                                      // arrastraron el avatar: la ventana sin marco lo sigue
+            aparecioSolo = false                                   // lo movió: se queda a la vista
             guard m.webView === web, modo == .flotante, let dx = (d["dx"] as? NSNumber)?.doubleValue, let dy = (d["dy"] as? NSNumber)?.doubleValue, abs(dx) < 2000, abs(dy) < 2000 else { return }
             var o = window.frame.origin; o.x += dx; o.y -= dy; window.setFrameOrigin(o); return
         }
@@ -390,7 +396,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(item("Probar si me oyes decir «Javi»…", #selector(mOido)))
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
-        m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
+        m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Oírme también con el avatar oculto", #selector(mNombreOculto(_:))))
+        m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Salir de Javi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
@@ -438,7 +445,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     var escuchaPausa = Date.distantPast
     var llamados = 0
     func ajustarEscucha() {
-        let quiere = nombre && visible && cargada && !conversacionViva && oidoPanel == nil && prueba == nil && Date() > escuchaPausa
+        // A la vista, con la página cargada; u oculto, si Javier encendió «oírme también con el avatar oculto».
+        let donde = (visible && cargada) || (nombreOculto && !visible)
+        let quiere = nombre && donde && !conversacionViva && oidoPanel == nil && prueba == nil && Date() > escuchaPausa
         if quiere, escucha == nil {
             let o = Oido(); escucha = o
             o.alOir = { [weak self] _, orden, fin in
@@ -448,12 +457,34 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             o.empezar()
         } else if !quiere, let o = escucha { o.parar(); escucha = nil }
     }
+    var ocultoPrueba = ""
     func llamar(_ orden: String) {
         llamados += 1
         escucha?.parar(); escucha = nil; escuchaPausa = Date().addingTimeInterval(6)   // margen para que la página abra la conversación
+        if visible && cargada { pasarOrden(orden); return }
+        // Estaba oculto: aparece sin quitarle el foco a lo que Javier esté haciendo, carga la página y, al estar lista, le pasa
+        // la orden. Cuando la conversación termina se vuelve a ocultar (si Javier no lo tocó mientras tanto).
+        ordenPendiente = String(orden.prefix(300)); aparecioSolo = true; fueViva = false; escuchaPausa = Date().addingTimeInterval(15)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !cargada { ir("/") } else { entregarPendiente() }
+        window.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in guard let s = self, s.aparecioSolo, !s.fueViva, !s.conversacionViva else { return }; s.ocultarSolo() }  // no llegó a abrir conversación
+    }
+    var ordenPendiente: String?
+    var aparecioSolo = false, fueViva = false
+    func pasarOrden(_ orden: String) {
         guard cargada, let j = try? JSONSerialization.data(withJSONObject: [String(orden.prefix(300))]), let t = String(data: j, encoding: .utf8) else { return }
         web.evaluateJavaScript("window.__javiLlamado ? window.__javiLlamado(\(t)[0]) : ''", completionHandler: nil)
     }
+    func entregarPendiente() {
+        guard let o = ordenPendiente else { return }
+        ordenPendiente = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.pasarOrden(o) }   // la página termina de armarse
+    }
+    func ocultarSolo() { guard aparecioSolo, visible else { aparecioSolo = false; return }; aparecioSolo = false; _ = windowShouldClose(window) }
+    /// También con el avatar oculto (aparece al llamarlo y se vuelve a guardar). Apagado de fábrica.
+    var nombreOculto: Bool { get { prefs.object(forKey: "nombre.oculto") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre.oculto") } }
+    @objc func mNombreOculto(_ s: NSMenuItem) { nombreOculto.toggle(); ajustarEscucha() }
     /// «Llamarlo por su nombre»: apagado de fábrica.
     var nombre: Bool { get { prefs.object(forKey: "nombre") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre") } }
     var vigia: Timer?
@@ -615,6 +646,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mNombre(_:)) { i.state = nombre ? .on : .off }
+        if i.action == #selector(mNombreOculto(_:)) { i.state = nombreOculto ? .on : .off; return nombre }
         if i.action == #selector(mAtravesar(_:)) { i.state = atravesar ? .on : .off }
         if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }
         if i.action == #selector(mPantalla(_:)) { i.state = pantallaOn ? .on : .off; return accionesOn }
@@ -688,6 +720,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.evaluateJavaScript("(() => { const ev = (t, x, y) => document.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, screenX: x, screenY: y })); ev('pointerdown', 500, 500); ev('pointermove', 510, 505); ev('pointermove', 530, 520); ev('pointerup', 530, 520); })()")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"
+            if ProcessInfo.processInfo.environment["JAVI_PRUEBA_OCULTO"] != nil {
+                // Como si lo llamaran con el avatar oculto: se guarda, «oye» una orden y debe aparecer con la página cargada.
+                _ = self.windowShouldClose(self.window)
+                let antes = "oculto=\(!self.visible)"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { self.llamar("qué hora es") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 14.0) {
+                    self.web.evaluateJavaScript("document.getElementById('gate') ? String(document.getElementById('gate').hidden) + ' [' + (document.getElementById('gate-error')?.textContent || '') + '] ' + typeof window.__javiLlamado : 'sin página'") { r, _ in
+                        self.ocultoPrueba = "\(antes) → visible=\(self.visible) cargada=\(self.cargada) entregada=\(self.ordenPendiente == nil) conversación=\((r as? String) ?? "?") viva=\(self.conversacionViva)"
+                        self.autoprueba2(carpeta)
+                    }
+                }
+                return
+            }
             guard ProcessInfo.processInfo.environment["JAVI_PRUEBA_TARJETA"] != nil else { self.autoprueba2(carpeta); return }
             // Tarjeta de ejemplo y un aviso, como llegarían del servidor: la ventana se ensancha y la foto los muestra.
             let w0 = self.window.frame.width
@@ -705,7 +750,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "oculto": self.ocultoPrueba, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }

@@ -220,6 +220,8 @@ let gate = null, lastTalk = 0;
 // (para no gastar escucha con el micrófono abierto). Las voces de fondo no reinician la cuenta: solo una frase aceptada.
 // Con «llamarlo por su nombre» (el nombre lo oye el Mac por sí solo, sin enviar audio) la conversación dura lo justo: 8 s.
 // Lo mismo vale en el navegador con «Llamarme por mi nombre» encendido (el nombre lo reconoce el propio navegador).
+// Se resuelve cuando ya se sabe si este es un dispositivo del dueño (la app puede llamar a la página apenas carga).
+const ownerKnown = (() => { let done = () => undefined; const wait = new Promise((r) => { done = r; }); return { wait, done: () => done() }; })();
 let keepHold = false; // el cierre corto ya ocurrió: los cierres que le siguen (el del socket) tampoco quitan lo que hay en pantalla
 let ear = null; // oído del navegador (solo dispositivos del dueño, solo si el navegador reconoce en el equipo)
 const shortMode = () => !!window.__javiMac || !!ear?.on, quietMs = () => (window.__javiNombre || ear?.on ? 8000 : 20000);
@@ -563,7 +565,8 @@ async function webEar() {
   btn = chat.action('Llamarme por mi nombre', () => { if (e.on) { e.stop(); save(false); } else { e.start(); save(true); if (live) e.pause(); chat.note('Listo: di «Javi…» y lo que necesitas. El nombre lo reconoce este navegador, sin gastar escucha.'); } });
   if (saved()) addEventListener('pointerdown', () => { if (!e.on) { e.start(); if (live) e.pause(); } }, { once: true, capture: true });
 }
-if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); } }).catch(() => undefined);
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); } }).catch(() => undefined).finally(() => ownerKnown.done());
+else ownerKnown.done();
 
 function startSession() {
   if (live || connecting) return;
@@ -675,6 +678,7 @@ function onMicChunk(buffer) {
 // Con dispositivo del dueño, esa orden entra como si Javier la hubiera escrito (no gasta escucha); luego el micrófono
 // queda abierto unos segundos para seguir. Sin modo dueño solo se abre la conversación.
 window.__javiLlamado = async (orden) => {
+  await Promise.race([ownerKnown.wait, new Promise((r) => setTimeout(r, 3000))]); // recién cargada, aún no se sabe si es un dispositivo del dueño
   const t = String(orden ?? '').replace(/\s+/g, ' ').trim().slice(0, 300), typed = !!t && chat.shown;
   if (live) { if (typed) socket?.send({ type: 'text', text: t, files: [] }); return 'viva'; }
   if (connecting) return 'abriendo';
