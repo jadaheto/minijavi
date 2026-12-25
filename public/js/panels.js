@@ -500,7 +500,23 @@ function modulos(msg) {
   if ((msg.rows || []).length > 14) wrap.append(el('small', 'pnl-more', `+${num(msg.rows.length - 14)} más`));
   return wrap;
 }
-const KINDS = { modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
+/** Sesión de trabajo: el reloj en grande (corre solo mientras el panel está a la vista) y las últimas sesiones con su nota. */
+function trabajo(msg) {
+  const wrap = el('div', 'pnl-work'), hero = el('div', 'pnl-progress'), top = el('div', 'pnl-row'), left = el('div', 'pnl-name'), val = el('b', 'pnl-total');
+  const a = msg.active;
+  if (a) {
+    const end = Date.parse(a.endsAt), start = Date.parse(a.at), track = el('div', 'pnl-track'), fill = el('i'); track.append(fill);
+    left.append(el('strong', '', String(a.title || 'Trabajo')), el('small', '', `${num(a.minutes)} min`)); top.append(left, val); hero.append(top, track);
+    const paint = () => { if (!val.isConnected) return; const s = Math.max(0, Math.round((end - Date.now()) / 1000)); val.textContent = s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Tiempo'; fill.style.width = `${Math.min(100, Math.max(0, ((Date.now() - start) / Math.max(1, end - start)) * 100))}%`; setTimeout(paint, 1000); };
+    val.textContent = '…'; requestAnimationFrame(paint);
+  } else { left.append(el('strong', '', 'Sin sesión en curso'), el('small', '', 'Di «voy a trabajar una hora en…» para empezar una')); top.append(left); hero.append(top); }
+  wrap.append(hero);
+  const list = el('ul', 'pnl-events');
+  for (const s of (msg.items || []).slice(0, 5)) { const li = el('li'), text = el('div', 'pnl-ev'); text.append(el('strong', '', String(s.title || '')), el('small', '', [s.when, `${num(s.minutes)} min`, s.note || 'sin nota'].filter(Boolean).join(' · '))); li.append(text); list.append(li); }
+  if (list.children.length) wrap.append(list);
+  return wrap;
+}
+const KINDS = { trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };

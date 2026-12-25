@@ -422,6 +422,18 @@ proyecto y sabe cuáles son tuyos: los que tienen al menos una tarea asignada a 
 - La primera lectura tarda un par de minutos (son más de cien módulos y se leen despacio). Después solo se vuelven a
   leer los módulos cuyas cifras cambiaron; una vez al día se repasan todos.
 
+### Sesiones de trabajo
+
+- «Voy a trabajar una hora en el módulo 11.1», «pon 25 minutos para el informe»: arranca un reloj (50 minutos si no dices
+  cuánto; entre 5 y 240). Con un módulo de Plane, la sesión toma su nombre; si hay varios parecidos, pregunta cuál.
+- El reloj queda a la vista arriba de la página (y junto al avatar flotante del Mac) aunque la conversación se cierre.
+- Al cumplirse el tiempo llega un aviso (página, app de Mac y placa). La sesión sigue abierta hasta que digas qué avanzaste.
+- «Ya terminé, avancé…»: cierra la sesión y guarda tu nota. «¿Cuánto me falta?», «¿qué trabajé hoy?»: el reloj y las
+  últimas sesiones con sus notas.
+- Una sola sesión a la vez. La nota solo lleva tus palabras. **No cambia nada en Plane.**
+- En el Mac, si tienes permitido un atajo de No molestar o Concentración, el avatar lo ejecuta antes de arrancar el reloj.
+- Sirve por voz, por el chat, por Telegram y por WhatsApp. Las sesiones no van en el respaldo diario.
+
 ### Llamarlo por su nombre en el navegador
 
 En un dispositivo del dueño, si el navegador puede reconocer voz **dentro del equipo** (hoy comprobado en Chrome de

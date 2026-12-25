@@ -145,6 +145,8 @@ export class PlaneModulesService implements OnModuleInit, OnModuleDestroy {
     return v.rows.length ? { count: v.rows.length, late: v.late, names: v.rows.slice(0, 3).map((r) => `${r.name.slice(0, 60)} (${r.late ? 'venció' : 'vence'} ${r.due})`) } : undefined;
   }
 
+  /** Los módulos que coinciden con lo que Javier dijo (número o palabras). Sin el primer repaso, ninguno. */
+  find(said: string): ModuleEntry[] { return this.baseline ? findModule(this.entries, said) : []; }
   /** Lo que ve el panel del dueño y la verificación. */
   status() { return { enabled: this.enabled, project: this.project.name, modules: this.entries.length, mine: this.entries.filter((e) => e.mine.length).length, lastScan: this.lastScan, lastError: this.lastError, ready: this.baseline }; }
 

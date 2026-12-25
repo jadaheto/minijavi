@@ -156,7 +156,7 @@ let work = null;
 // cargadores y Tesla cargando: energia; tablero, servicios y consumo: los suyos). La musica de YouTube lleva ondas; la de
 // Spotify, su caratula desenfocada (otra capa). Las imagenes generadas y los bocetos no llevan fondo.
 let newsScene = null, sceneHold = 0, hadPanelScene = false;
-const DATA_SCENES = { modulos: 'tablero', finance: 'mercado', status: 'radar', usage: 'flujo', board: 'tablero', route: 'carretera', chargers: 'energia', brief: 'soleado', agenda: 'tablero', mail: 'flujo', files: 'tablero', web: 'neuronal', conexion: 'flujo', salud: 'energia', cripto: 'mercado', papel: 'mercado' };
+const DATA_SCENES = { trabajo: 'flujo', modulos: 'tablero', finance: 'mercado', status: 'radar', usage: 'flujo', board: 'tablero', route: 'carretera', chargers: 'energia', brief: 'soleado', agenda: 'tablero', mail: 'flujo', files: 'tablero', web: 'neuronal', conexion: 'flujo', salud: 'energia', cripto: 'mercado', papel: 'mercado' };
 /** Fondo del panel que esta en pantalla (null si no hay ninguno). Manda sobre el fondo que pida una respuesta. */
 const panelScene = () => (news.active ? newsScene || 'neuronal' : markets.active ? 'mercado' : tesla.active ? (tesla.charging ? 'energia' : 'carretera')
   : dataPanel.active ? dataPanel.scene || DATA_SCENES[dataPanel.kind] || null : null);
@@ -433,6 +433,7 @@ function onMessage(msg) {
     case 'locate': // el servidor necesita la ubicacion (trayecto o cargadores): el navegador pide permiso una vez
       sendLocation(); break;
     case 'panel': // dolar y Bitcoin, servicios, consumo
+      if (msg.kind === 'trabajo') void loadFocus(); // empezó o terminó una sesión: el reloj de arriba se pone al día
       hideCard(); if (gallery) hideGallery(); tesla.hide(); news.hide(); markets.hide(); dataPanel.show(msg); break;
     case 'spotify_token': { // respuesta al token pedido por el reproductor de Spotify
       const w = tokenWaiters; tokenWaiters = [];
@@ -548,6 +549,24 @@ function deskNotices() {
 // «Llamarme por mi nombre» en el navegador (solo dispositivos del dueño; en la app de Mac lo hace la propia app): el
 // navegador reconoce «Javi…» dentro del equipo, sin gastar escucha, y la orden entra como texto. Se recuerda en este
 // navegador; tras recargar hace falta un toque en la página (el navegador lo exige para el micrófono y el sonido).
+// Reloj de la sesión de trabajo (solo dispositivos del dueño): una píldora que sigue a la vista aunque la conversación se
+// cierre. El reloj lo lleva el servidor; la página lo pregunta al cargar, cada minuto y cuando llega su panel.
+let focusEnd = 0, focusTitle = '';
+function paintFocus() {
+  const box = $('focus'); if (!focusEnd) { box.hidden = true; return; }
+  const s = Math.round((focusEnd - Date.now()) / 1000), name = focusTitle.length > 34 ? `${focusTitle.slice(0, 33)}…` : focusTitle;
+  box.hidden = false; box.classList.toggle('done', s <= 0);
+  box.textContent = s > 0 ? `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} · ${name}` : `⏱ Tiempo cumplido · ${name}`;
+}
+async function loadFocus() {
+  try {
+    const r = await fetch(new URL('owner/trabajo', location.href), { cache: 'no-store', credentials: 'same-origin' }); if (!r.ok) return;
+    const a = (await r.json())?.active, end = a ? Date.parse(a.endsAt) : 0;
+    focusEnd = Number.isFinite(end) ? end : 0; focusTitle = a ? String(a.title || 'Trabajo') : ''; paintFocus();
+  } catch { /* sin red: se reintenta */ }
+}
+function watchFocus() { void loadFocus(); setInterval(paintFocus, 1000); setInterval(() => void loadFocus(), 60_000); }
+
 async function webEar() {
   if (window.__javiMac || !window.isSecureContext) return;
   const e = createWebEar({ onCall: (orden) => { void window.__javiLlamado(orden); }, onChange: (on, why) => { paint(); if (!on && why) chat.note(why === 'not-allowed' ? 'Sin permiso de micrófono no puedo oír mi nombre.' : 'Este navegador dejó de reconocer en el equipo: el llamado por nombre quedó apagado.'); } });
@@ -565,7 +584,7 @@ async function webEar() {
   btn = chat.action('Llamarme por mi nombre', () => { if (e.on) { e.stop(); save(false); } else { e.start(); save(true); if (live) e.pause(); chat.note('Listo: di «Javi…» y lo que necesitas. El nombre lo reconoce este navegador, sin gastar escucha.'); } });
   if (saved()) addEventListener('pointerdown', () => { if (!e.on) { e.start(); if (live) e.pause(); } }, { once: true, capture: true });
 }
-if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); } }).catch(() => undefined).finally(() => ownerKnown.done());
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); watchFocus(); } }).catch(() => undefined).finally(() => ownerKnown.done());
 else ownerKnown.done();
 
 function startSession() {

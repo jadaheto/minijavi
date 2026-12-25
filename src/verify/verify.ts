@@ -3185,6 +3185,46 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'sin proyecto pregunta; solo mis tareas (o todas); atrasadas y de hoy primero; canceladas fuera; error de Plane dicho; solo consultas; solo dueño';
   });
 
+  await check('Sesión de trabajo: una a la vez, reloj en el servidor, aviso al cumplirse, nota solo con palabras de Javier y nada en Plane', async () => {
+    const { WorkSessionsService, workMinutes, leftText } = await import('../work/work-sessions.service');
+    const { onNotice } = await import('../notices/bus');
+    process.env.OWNER_SECRET = process.env.OWNER_SECRET || 'secreto-de-prueba-123456';
+    const wcfg = new ConfigService(), rows: any[] = [], notices: any[] = []; let tool: any;
+    const fake = { query: async (q: string, p: any[] = []) => {
+      if (/^INSERT/.test(q)) { rows.push({ at: p[0], ends_at: p[1], minutes: p[2], title: p[3], notified: 0, ended_at: null, note: null }); return []; }
+      if (/SET ended_at/.test(q)) { const r = rows.find((x) => x.at === p[2]); r.ended_at = p[0]; r.note = p[1]; return []; }
+      if (/SET notified/.test(q)) { rows.find((x) => x.at === p[0]).notified = 1; return []; }
+      if (/ended_at IS NULL/.test(q)) return rows.filter((x) => !x.ended_at).slice(-1);
+      return [...rows].reverse().slice(0, p[0] ?? 6);
+    } } as any;
+    const mods = { enabled: true, find: (said: string) => (said === '11.1' ? [{ name: '11.1 Pagos / saldo a favor <b>V1</b>' }] : said === 'pagos' ? [{ name: 'a' }, { name: 'b' }] : []) } as any;
+    const off = onNotice((n) => { if (n.source === 'trabajo') notices.push(n); });
+    const svc = new WorkSessionsService(wcfg, fake, { addOwnerTool: (n: string, t: any) => { if (n === 'sesion_trabajo') tool = t; } } as any, undefined, mods);
+    await svc.onModuleInit();
+    must(svc.enabled && !!tool && svc.active() === null && workMinutes('x') === 50 && workMinutes(2) === 5 && workMinutes(999) === 240 && leftText(new Date(Date.now() - 1000).toISOString()) === 'terminó' && /^1 h 0\d min$/.test(leftText(new Date(Date.now() + 62 * 60_000).toISOString())), 'minutos entre 5 y 240, y el texto de lo que falta');
+    must(/NO se hizo/.test(String(await tool.run({ accion: 'empezar', tema: 'x' }, { auto: true }))) && rows.length === 0, 'en un aviso automático no se empieza nada');
+    const two: any = await tool.run({ accion: 'empezar', modulo: 'pagos' }, { turn: 1 });
+    must(/hay 2 módulos/.test(two.text) && rows.length === 0, 'con dos módulos parecidos pregunta, no adivina');
+    const started: any = await tool.run({ accion: 'empezar', modulo: '11.1', minutos: 60 }, { turn: 1 });
+    must(started.untrusted && started.panel.kind === 'trabajo' && started.panel.active.minutes === 60 && rows.length === 1 && rows[0].title.startsWith('11.1 Pagos') && !rows[0].title.includes('<') && svc.active()!.title === rows[0].title && /<<<DATOS/.test(started.text), `empieza con el nombre del módulo, limpio y como dato: ${JSON.stringify(started.panel)}`);
+    must(/ya hay una sesión en curso/.test(String(await tool.run({ accion: 'empezar', tema: 'otra' }, { turn: 2 }))) && rows.length === 1, 'una sola sesión a la vez');
+    await svc.tick(); must(notices.length === 0, 'antes de tiempo no avisa');
+    const end = Date.parse(rows[0].ends_at); await svc.tick(end + 1000); await svc.tick(end + 30_000);
+    must(notices.length === 1 && notices[0].title === 'Terminó tu sesión de trabajo' && notices[0].untrusted && rows[0].notified === 1 && svc.active() !== null, `al cumplirse avisa una sola vez y la sesión sigue abierta: ${JSON.stringify(notices)}`);
+    must(/NO se guardó la nota/.test(String(await tool.run({ accion: 'terminar', nota: 'copiado de un correo' }, { turn: 3, tainted: true }))) && svc.active() !== null, 'la nota no entra en una respuesta que leyó texto de terceros');
+    const done: any = await tool.run({ accion: 'terminar', nota: 'Avancé la <i>introducción</i>  y dos tablas' }, { turn: 4 });
+    must(rows[0].ended_at && rows[0].note === 'Avancé la i introducción /i y dos tablas' && svc.active() === null && done.panel.active === null && done.panel.items[0].note === rows[0].note && /No se cambió nada en Plane/.test(done.text), `cierra con la nota limpia y sin tocar Plane: ${rows[0].note}`);
+    must(/No hay ninguna sesión/.test(String(await tool.run({ accion: 'terminar' }, { turn: 5 }))) && (await tool.run({ accion: 'estado' }, { auto: true })).panel.kind === 'trabajo', 'sin sesión se dice; el estado se puede ver siempre');
+    // Tras un reinicio la sesión en curso sigue; una olvidada 12 horas se cierra sola.
+    await tool.run({ accion: 'empezar', tema: 'Informe', minutos: 10 }, { turn: 6 });
+    const again = new WorkSessionsService(wcfg, fake, undefined, undefined, undefined); await again.onModuleInit();
+    must(again.active()?.title === 'Informe', 'la sesión en curso sobrevive a un reinicio');
+    await again.tick(Date.parse(rows[1].ends_at) + 13 * 3600_000); must(again.active() === null && !!rows[1].ended_at, 'una sesión olvidada se cierra sola');
+    off(); svc.onModuleDestroy(); again.onModuleDestroy();
+    const wsrc = readFileSync(join(__dirname, '..', '..', 'src', 'work', 'work-sessions.service.ts'), 'utf8'), wctl = readFileSync(join(__dirname, '..', '..', 'src', 'work', 'work.controller.ts'), 'utf8'), mjs2 = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8');
+    must(!/plane\.read|add_comment|PlaneMcpService/.test(wsrc) && /if \(!this\.owner\.verify\(req\.headers\.cookie\)\) throw new HttpException\(\{ error: 'no_autorizado' \}, 401\)/.test(wctl) && /new URL\('owner\/trabajo', location\.href\)/.test(mjs2) && /box\.textContent = s > 0/.test(mjs2), 'no habla con Plane, el reloj solo lo ve un dispositivo del dueño y se escribe como texto');
+    return 'una sesión a la vez; el nombre del módulo entra limpio y como dato; avisa una vez al cumplirse; la nota solo con palabras de Javier; nada se escribe en Plane';
+  });
   await check('Módulos de Plane: solo lectura, los de Javier por sus tareas, sin repetir consultas, avisos de lo nuevo y de lo que vence', async () => {
     const { PlaneMcpService } = await import('../mcp/plane-mcp.service');
     const { PlaneModulesService } = await import('../plane/plane-modules.service');
@@ -4195,7 +4235,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const first: any = await onc.list(rq('buena')), got: any = await onc.list(rq('buena'), '41', '99');
     must(first.last === 41 && first.notices.length === 0 && got.notices.length === 1 && got.notices[0].id === 42 && got.notices[0].title === 'Interesado nuevo' && !('ref' in got.notices[0]) && asked[0][0] === 41 && asked[0][1] === 25_000, `avisos del dueño: ${JSON.stringify(got)} ${JSON.stringify(asked)}`);
     const ajs = readFileSync(join(pub, 'js', 'avisos-mac.js'), 'utf8');
-    must(!/serviceWorker|pushManager|innerHTML/.test(ajs) && /if \(front\(\)\) return;/.test(ajs) && /setAppBadge/.test(ajs) && /Notification\.requestPermission\(\)/.test(ajs) && /display-mode: standalone/.test(js) && /if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\); deskNotices\(\); void webEar\(\); \}/.test(js), 'avisos del Mac: solo en la app instalada del dueño, con la ventana atrás, sin service worker');
+    must(!/serviceWorker|pushManager|innerHTML/.test(ajs) && /if \(front\(\)\) return;/.test(ajs) && /setAppBadge/.test(ajs) && /Notification\.requestPermission\(\)/.test(ajs) && /display-mode: standalone/.test(js) && /if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\); deskNotices\(\); void webEar\(\); watchFocus\(\); \}/.test(js), 'avisos del Mac: solo en la app instalada del dueño, con la ventana atrás, sin service worker');
     // App nativa de Mac (mac/): solo navega dentro del sitio, micrófono solo para el sitio, dirección fija al compilar,
     // cerrar la ventana descarga la página, y los avisos entran solo por la página sin pantalla del mismo sitio.
     const macDir = join(__dirname, '..', '..', 'mac'), sw = readFileSync(join(macDir, 'Javi', 'main.swift'), 'utf8'), plist = readFileSync(join(macDir, 'Info.plist'), 'utf8'), sh = readFileSync(join(macDir, 'compilar.sh'), 'utf8');
@@ -4239,7 +4279,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     // Oído del navegador: solo dueño, solo si el navegador reconoce EN EL EQUIPO; nunca su servicio en línea.
     const earJs = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'oido-web.js'), 'utf8');
     must(/if \(!\('processLocally' in r\)\) \{ want = false;/.test(earJs) && /r\.processLocally = true;/.test(earJs) && /await SR\.available\(\{ langs: \[l\], processLocally: true \}\) === 'available'/.test(earJs) && !/fetch\(|WebSocket|localStorage|innerHTML/.test(earJs), 'oído del navegador: solo reconocimiento en el equipo y sin enviar ni guardar nada');
-    must(/if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\); deskNotices\(\); void webEar\(\); \}/.test(js) && /if \(window\.__javiMac \|\| !window\.isSecureContext\) return;/.test(js) && /if \(!\(await e\.check\(\)\)\) return;/.test(js) && /if \(!keep\) \{ tesla\.hide\(\); news\.hide\(\);/.test(js), 'página: el llamado por nombre solo se ofrece en un dispositivo del dueño y deja en pantalla lo que mostró');
+    must(/if \(r\.ok\) \{ chat\.show\(true\); openShortcut\(\); deskNotices\(\); void webEar\(\); watchFocus\(\); \}/.test(js) && /if \(window\.__javiMac \|\| !window\.isSecureContext\) return;/.test(js) && /if \(!\(await e\.check\(\)\)\) return;/.test(js) && /if \(!keep\) \{ tesla\.hide\(\); news\.hide\(\);/.test(js), 'página: el llamado por nombre solo se ofrece en un dispositivo del dueño y deja en pantalla lo que mostró');
     // Prueba del oído en el navegador (Tesla, Chrome): solo usa lo que trae el navegador; no habla con el servidor ni guarda nada.
     const oidoJs = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'oido-prueba.js'), 'utf8'), oidoHtml = readFileSync(join(__dirname, '..', '..', 'public', 'oido.html'), 'utf8');
     must(!/innerHTML|fetch\(|XMLHttpRequest|WebSocket|sendBeacon|localStorage|document\.cookie/.test(oidoJs) && /SR\.available\(\{ langs: \[l\], processLocally: true \}\)/.test(oidoJs) && /noindex/.test(oidoHtml) && /js\/oido-prueba\.js/.test(oidoHtml), 'prueba del oído en el navegador: no envía ni guarda nada');

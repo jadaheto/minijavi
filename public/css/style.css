@@ -846,3 +846,10 @@ html.flotante.soltar #stage { filter: drop-shadow(0 0 14px var(--accent)); }
 .pnl-mods .pnl-ev strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .pnl-mods .pnl-ev .pnl-track { margin-top: 6px; height: 4px; } .pnl-mods > .pnl-track { margin: 10px 0 6px; }
 .pnl-mods .mkt-chg { white-space: nowrap; }
+
+/* Reloj de la sesión de trabajo (modo dueño): una píldora arriba, también junto al avatar flotante. */
+.focus { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: min(80vw, 420px); padding: 7px 14px; border-radius: 999px; background: rgb(12 16 22 / 0.82); color: #e8edf2; font: 600 0.9rem/1.2 system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; backdrop-filter: blur(8px); border: 1px solid rgb(255 255 255 / 0.12); font-variant-numeric: tabular-nums; }
+.focus[hidden] { display: none; } .focus.done { border-color: #f2b84b; color: #f2b84b; }
+html.flotante .focus { top: 4px; font-size: 0.74rem; padding: 4px 10px; max-width: 92vw; }
+.pnl-work .pnl-total { font-variant-numeric: tabular-nums; }
+.pnl-work .pnl-events li { grid-template-columns: minmax(0, 1fr); }

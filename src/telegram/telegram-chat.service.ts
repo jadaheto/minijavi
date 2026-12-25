@@ -57,7 +57,7 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   hora_actual: {}, clima: {}, precio_dolar: {}, dolar_bitcoin: {}, analizar_token: {}, cripto_papel: {}, cripto_escucha: {}, billetera: {},
   noticias: { guard: only('ver', 'abrir', 'leer', 'leer_completa', 'seguir', 'siguiente', 'anterior') },
   buscar_web: {}, leer_pagina: {}, agenda: {}, correo: {}, drive: {}, salud: {},
-  ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {}, modulos_plane: {},
+  ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {}, modulos_plane: {}, sesion_trabajo: {},
   tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {}, contrato_proyecto: {}, cola_taller: {},
   consumo: {}, estado_servicios: {}, que_hiciste: {}, resumen_del_dia: {},
   memoria: {}, rutinas: {}, conversaciones: {},
