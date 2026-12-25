@@ -149,6 +149,11 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
 - **Con ese modo apagado, no se queda oyendo.** La conversación se cierra sola a los 20 segundos sin que le hables
   (no se cierra mientras habla, hay un encargo, música o una tarjeta en pantalla) y la app suelta el micrófono; se le
   llama con ⌥ Espacio o tocando «Hablar con Javier». En el navegador sigue como antes.
+- **«Saludarme al empezar el día» (icono de las gafas; apagado de fábrica).** La primera vez que usas el Mac entre las
+  6 a. m. y el mediodía de un lunes a viernes, el avatar aparece solo y abre la conversación. Si es tu primera
+  conversación del día, te cuenta el resumen (agenda, módulos, correos…); si ya habías hablado con él ese día desde otro
+  dispositivo, solo te saluda. Una vez al día, con el Mac desbloqueado y en uso, y solo si este Mac está registrado como
+  dispositivo del dueño. Durante esa conversación el micrófono queda abierto como en cualquier otra.
 - **Clics que atraviesan (encendido de fábrica).** Con «Solo el avatar», el cuadro transparente alrededor de la cabeza
   deja pasar el ratón a lo que haya detrás. Se pueden tocar la cabeza, las burbujas, la tarjeta y el botón.
   Se apaga en el icono de las gafas → «Dejar pasar los clics por lo transparente».

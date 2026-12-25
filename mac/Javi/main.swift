@@ -538,7 +538,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         ci.submenu = cm; m.addItem(ci)
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
-        m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Oírme también con el avatar oculto", #selector(mNombreOculto(_:))))
+        m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Oírme también con el avatar oculto", #selector(mNombreOculto(_:)))); m.addItem(item("Saludarme al empezar el día (lunes a viernes)", #selector(mSaludo(_:))))
         m.addItem(item("Dejar pasar los clics por lo transparente", #selector(mAtravesar(_:))))
         m.addItem(item("Empezar a escuchar al llamarlo", #selector(mEscuchar(_:)))); m.addItem(item("Abrir al iniciar sesión", #selector(mLogin(_:))))
         m.addItem(.separator())
@@ -620,7 +620,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.evaluateJavaScript("window.__javiLlamado ? window.__javiLlamado(\(t)[0]) : ''", completionHandler: nil)
     }
     func entregarPendiente() {
-        guard let o = ordenPendiente else { return }
+        guard let o = ordenPendiente else { return }                  // "" = solo abrir la conversación (saludo del día)
         ordenPendiente = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.pasarOrden(o) }   // la página termina de armarse
     }
@@ -628,6 +628,33 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     /// También con el avatar oculto (aparece al llamarlo y se vuelve a guardar). Apagado de fábrica.
     var nombreOculto: Bool { get { prefs.object(forKey: "nombre.oculto") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre.oculto") } }
     @objc func mNombreOculto(_ s: NSMenuItem) { nombreOculto.toggle(); ajustarEscucha() }
+
+    // ---------- saludo al empezar el día ----------
+    // La primera vez que Javier usa el Mac en la mañana de un día hábil, el avatar aparece y abre la conversación (si es la
+    // primera del día, el servidor le cuenta el resumen). No se mira ningún «desbloqueo»: se mira que la sesión no esté
+    // bloqueada y que haya tocado el teclado o el ratón hace un momento. Una vez al día. Apagado de fábrica.
+    var saludo: Bool { get { prefs.object(forKey: "saludo") as? Bool ?? false } set { prefs.set(newValue, forKey: "saludo") } }
+    @objc func mSaludo(_ s: NSMenuItem) { saludo.toggle() }
+    /// ¿Toca saludar? `dia` 1 = domingo … 7 = sábado; `inactivo` = segundos desde la última tecla o movimiento.
+    static func tocaSaludo(on: Bool, hora: Int, dia: Int, hoy: String, ultimo: String, inactivo: Double, bloqueada: Bool, ocupado: Bool) -> Bool {
+        on && !ocupado && !bloqueada && hoy != ultimo && (2...6).contains(dia) && hora >= 6 && hora < 12 && inactivo < 20
+    }
+    func revisarSaludo() {
+        guard saludo, prueba == nil, oyenteVivo else { return }           // solo en un Mac registrado como dispositivo del dueño
+        let ahora = Date(), cal = Calendar.current, f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+        let hoy = f.string(from: ahora)
+        let sesion = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let bloqueada = (sesion?["CGSSessionScreenIsLocked"] as? Bool) == true || (sesion?["kCGSSessionOnConsoleKey"] as? Bool) == false
+        let inactivo = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        guard App.tocaSaludo(on: true, hora: cal.component(.hour, from: ahora), dia: cal.component(.weekday, from: ahora), hoy: hoy, ultimo: prefs.string(forKey: "saludo.dia") ?? "", inactivo: inactivo, bloqueada: bloqueada, ocupado: conversacionViva || ordenPendiente != nil) else { return }
+        prefs.set(hoy, forKey: "saludo.dia")                               // se anota antes: pase lo que pase, una vez al día
+        escucha?.parar(); escucha = nil; escuchaPausa = Date().addingTimeInterval(15)
+        if visible && cargada { pasarOrden(""); return }
+        ordenPendiente = ""; aparecioSolo = false                          // se queda a la vista con el resumen
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !cargada { ir("/") } else { entregarPendiente() }
+        window.orderFrontRegardless()
+    }
     /// «Llamarlo por su nombre»: apagado de fábrica.
     var nombre: Bool { get { prefs.object(forKey: "nombre") as? Bool ?? false } set { prefs.set(newValue, forKey: "nombre") } }
     var vigia: Timer?
@@ -646,6 +673,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         guard vigia == nil else { return }
         let t = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.revisarPuntero() }
         RunLoop.main.add(t, forMode: .common); vigia = t
+        let sal = Timer(timeInterval: 15, repeats: true) { [weak self] _ in self?.revisarSaludo() }
+        RunLoop.main.add(sal, forMode: .common)
         let e = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.ajustarEscucha() }   // ventana cerrada o mostrada, pausa vencida…
         RunLoop.main.add(e, forMode: .common)
     }
@@ -790,6 +819,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mNombre(_:)) { i.state = nombre ? .on : .off }
         if i.action == #selector(mCarpeta(_:)) { i.state = carpetaOn(i.title) ? .on : .off; return accionesOn }
+        if i.action == #selector(mSaludo(_:)) { i.state = saludo ? .on : .off }
         if i.action == #selector(mNombreOculto(_:)) { i.state = nombreOculto ? .on : .off; return nombre }
         if i.action == #selector(mAtravesar(_:)) { i.state = atravesar ? .on : .off }
         if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }
@@ -911,7 +941,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "zona": self.zonaPrueba, "oculto": self.ocultoPrueba, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "saludo": [App.tocaSaludo(on: true, hora: 8, dia: 2, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: false), App.tocaSaludo(on: true, hora: 8, dia: 2, hoy: "a", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: false), App.tocaSaludo(on: true, hora: 8, dia: 1, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: false), App.tocaSaludo(on: true, hora: 14, dia: 3, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: false), App.tocaSaludo(on: true, hora: 8, dia: 3, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: true, ocupado: false), App.tocaSaludo(on: true, hora: 8, dia: 3, hoy: "b", ultimo: "a", inactivo: 300, bloqueada: false, ocupado: false), App.tocaSaludo(on: false, hora: 8, dia: 3, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: false), App.tocaSaludo(on: true, hora: 8, dia: 6, hoy: "b", ultimo: "a", inactivo: 3, bloqueada: false, ocupado: true)], "inactivo": CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!) < 100000, "bloqueadaAhora": ((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool) == true, "zona": self.zonaPrueba, "oculto": self.ocultoPrueba, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }
