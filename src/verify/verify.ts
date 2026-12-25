@@ -3185,6 +3185,61 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'sin proyecto pregunta; solo mis tareas (o todas); atrasadas y de hoy primero; canceladas fuera; error de Plane dicho; solo consultas; solo dueño';
   });
 
+  await check('Módulos de Plane: solo lectura, los de Javier por sus tareas, sin repetir consultas, avisos de lo nuevo y de lo que vence', async () => {
+    const { PlaneMcpService } = await import('../mcp/plane-mcp.service');
+    const { PlaneModulesService } = await import('../plane/plane-modules.service');
+    const { buildView, findModule, readModule, myTasks } = await import('../plane/modules');
+    const { onNotice } = await import('../notices/bus');
+    const PID = '8fdc0915-0a1d-4d8e-b9b6-5bb92b299af4', ME = 'yo-1';
+    Object.assign(process.env, { PLANE_MCP_URL: 'https://plane.invalid/mcp', PLANE_API_KEY: 'clave-plane', PLANE_MODULOS_PROYECTO: `https://proyectos.ejemplo.invalid/vsd/projects/${PID}/modules/`, PLANE_MODULOS_MIN: '0' });
+    const mcfg = new ConfigService(), plane = new PlaneMcpService(mcfg), prev = planeFetch, calls: string[] = [];
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: mcfg.timezone }).format(new Date()), dayPlus = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+    const mid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const MODS: any[] = [{ id: mid(1), name: '84.1 Prácticas / carta <b>de</b> presentación V. 1.1', status: 'in-progress', target_date: dayPlus(2), total_issues: 4, completed_issues: 1 }, { id: mid(2), name: '3.1 Verificación académica', status: 'completed', target_date: dayPlus(-9), total_issues: 2, completed_issues: 2 },
+      { id: mid(3), name: '7.1 Derechos de grado', status: 'backlog', target_date: dayPlus(-3), total_issues: 2, completed_issues: 0 }, { id: mid(4), name: '99 De otro equipo', status: 'planned', total_issues: 3, completed_issues: 0 }, { id: mid(5), name: '17.1 Vacío', status: 'backlog', total_issues: 0, completed_issues: 0 }];
+    const task = (n: number, name: string, state: string, who: string, o: object = {}) => ({ id: `t${n}`, sequence_id: n, name, state, priority: 'none', assignees: [who], ...o });
+    const ITEMS: Record<string, any[]> = { [mid(1)]: [task(1, 'Estructurar ADK', 's-doing', ME, { target_date: dayPlus(1) }), task(2, 'Acta', 's-done', 'otro', { completed_at: 'x' }), task(3, 'Pruebas', 's-todo', ME)], [mid(2)]: [task(4, 'Entrega', 's-done', ME, { completed_at: 'x' })], [mid(3)]: [task(5, 'Flujo TO-BE', 's-todo', ME)], [mid(4)]: [task(6, 'Ajeno', 's-todo', 'otro')] };
+    planeFetch = (b) => {
+      const { name, arguments: a } = b.params; calls.push(name === 'list_module_work_items' ? `items:${String(a.module_id).slice(-1)}` : name);
+      if (name === 'get_me') return { id: ME };
+      if (name === 'get_project') return { id: PID, name: 'ADK / Agentes', identifier: 'SERVAGENT' };
+      if (name === 'list_states') return { results: [{ id: 's-todo', group: 'unstarted' }, { id: 's-doing', group: 'started' }, { id: 's-done', group: 'completed' }] };
+      if (name === 'list_modules') return { total_count: MODS.length, results: MODS };
+      if (name === 'list_module_work_items') return { total_count: (ITEMS[a.module_id] ?? []).length, results: ITEMS[a.module_id] ?? [] };
+      return 'herramienta inesperada';
+    };
+    const sent: string[] = [], notices: any[] = [], saved: any[] = []; let tool: any; const briefSvc: any = {};
+    const off = onNotice((n) => { if (n.source === 'plane') notices.push(n); });
+    const svc = new PlaneModulesService(mcfg, { query: async (_q: string, p: any[]) => { if (p?.length === 2) saved.push(p[1]); return []; } } as any, plane, { send: async (t: string) => { sent.push(t); } } as any, undefined, { addOwnerTool: (n: string, t: any) => { if (n === 'modulos_plane') tool = t; } } as any, briefSvc);
+    await svc.onModuleInit();
+    must(svc.enabled && svc.projectId === PID && !!tool && typeof briefSvc.modulesBrief === 'function', 'los módulos se encienden con la dirección del proyecto');
+    must(/primera vez|No se pudieron/.test(String(await tool.run({}, {}))), 'antes del primer repaso no inventa una lista');
+    const first = await svc.scan();
+    must(first.modules === 5 && first.mine === 3 && !first.error && calls.filter((c) => c.startsWith('items:')).length === 4 && !calls.includes('items:5'), `primer repaso: ${JSON.stringify(first)} ${calls.join(',')}`);
+    must(!notices.some((n) => /Tarea nueva/.test(n.title)) && !sent.some((t) => /Te asignaron/.test(t)), 'lo que ya estaba al empezar no se avisa como nuevo');
+    must(notices.some((n) => /por vencer/.test(n.title) && n.untrusted) && sent.some((t) => /por vencer/.test(t) && /Derechos de grado/.test(t) && /venció el/.test(t)), `aviso de lo que vence o ya venció: ${JSON.stringify(notices)} ${sent.join(' | ')}`);
+    const list: any = await tool.run({}, {});
+    must(list.untrusted && list.panel.kind === 'modulos' && list.panel.mine === 3 && list.panel.all === 5 && list.panel.open === 2 && list.panel.late === 1 && list.panel.soon === 1 && list.panel.rows[0].name.startsWith('7.1') && list.panel.rows[0].late && list.panel.rows[1].mine === 2 && !JSON.stringify(list.panel).includes('<b>') && /<<<DATOS/.test(list.text), `lista: ${JSON.stringify(list.panel).slice(0, 300)}`);
+    must((await tool.run({ que: 'todos' }, {})).panel.rows.length === 5 && (await tool.run({ que: 'vencen' }, {})).panel.rows.length === 2 && (await tool.run({ que: 'abiertos' }, {})).panel.rows.length === 2, 'los cuatro filtros');
+    const one: any = await tool.run({ modulo: '84.1' }, {});
+    must(one.panel.detail.tasks.length === 2 && one.panel.detail.tasks[0].key === 'SERVAGENT-1' && one.panel.detail.tasks[0].open && /Tareas de Javier/.test(one.text), `un módulo por su número: ${JSON.stringify(one.panel.detail).slice(0, 200)}`);
+    must(/No hay ningún módulo/.test(String(await tool.run({ modulo: 'inexistente' }, {}))) && /Hay 2 módulos/.test((await tool.run({ modulo: '1' }, {})).text ?? '') === false, 'un módulo que no existe se dice');
+    // Segunda vuelta sin cambios: no vuelve a pedir tareas. Con una tarea nueva y otra cifra, solo ese módulo, y avisa.
+    calls.length = 0; sent.length = 0; notices.length = 0; await svc.scan();
+    must(!calls.some((c) => c.startsWith('items:')) && !sent.length, `sin cambios no se repiten consultas ni avisos: ${calls.join(',')}`);
+    MODS[3] = { ...MODS[3], total_issues: 4 }; ITEMS[mid(4)].push(task(7, 'Nueva <script>para</script> Javier', 's-todo', ME, { target_date: dayPlus(5) }));
+    calls.length = 0; await svc.scan();
+    must(calls.filter((c) => c.startsWith('items:')).join() === 'items:4' && notices.some((n) => n.title === 'Tarea nueva en un módulo' && /SERVAGENT-7/.test(n.body) && !/<script>/.test(n.body)) && sent.some((t) => /Te asignaron una tarea/.test(t) && /99 De otro equipo/.test(t)), `tarea nueva: ${calls.join(',')} ${JSON.stringify(notices)} ${sent.join('|')}`);
+    const b = await briefSvc.modulesBrief();
+    must(b.count === 2 && b.late === 1 && saved.length >= 3 && JSON.parse(saved.at(-1)).entries.length === 5, `resumen de la mañana y guardado: ${JSON.stringify(b)}`);
+    // Un módulo que no se deja leer conserva lo anterior; nada de esto escribe en Plane.
+    MODS[0] = { ...MODS[0], completed_issues: 2 }; const good = planeFetch; planeFetch = (bd, init) => (bd.params.name === 'list_module_work_items' ? (() => { throw new Error('403'); })() : good!(bd, init));
+    await svc.scan(); must(svc.status().mine === 4 && /no se pudieron leer/.test(svc.lastError), `un módulo sin permiso no borra lo sabido: ${JSON.stringify(svc.status())}`);
+    must(calls.every((c) => /^(get_me|get_project|list_states|list_modules|items:\d)$/.test(c)), `solo consultas: ${[...new Set(calls)].join(',')}`);
+    must(readModule({ id: 'x', name: 'a' }) === undefined && myTasks([{ assignees: 'yo-1' }], ME, new Map(), 'X').length === 0 && findModule([{ name: '84.1 Prácticas' } as any, { name: '84 Prácticas' } as any], '84.1').length === 1 && buildView([], today, 'mios').rows.length === 0, 'entradas raras no rompen nada');
+    off(); svc.onModuleDestroy(); planeFetch = prev; delete process.env.PLANE_MODULOS_PROYECTO; delete process.env.PLANE_MODULOS_MIN;
+    return 'un módulo es de Javier si tiene una tarea suya; las tareas de un módulo solo se vuelven a pedir si cambian sus cifras; avisa de tareas nuevas y de vencimientos una vez; todo como dato y sin escribir en Plane';
+  });
   await check('Trayecto y cargadores: solo dueño, la clave de Google no sale del servidor, ubicación del navegador o por voz', async () => {
     const { MapsService, decodePolyline, encodePolyline, shortenPolyline, haversine, validPlace } = await import('../maps/maps.service');
     const { MapsController } = await import('../maps/maps.controller');

@@ -123,7 +123,7 @@ export const ROUTINE_TOOLS: Record<string, { private?: boolean; guard?: (a: Reco
   agenda: { private: true },
   correo: { private: true, guard: only('recientes', 'buscar') }, // solo la lista: remitente y asunto, sin abrir el cuerpo
   ver_interesados: { private: true }, interesados_calificados: { private: true },
-  tesla: { private: true }, tablero_tareas: { private: true },
+  tesla: { private: true }, tablero_tareas: { private: true }, modulos_plane: { private: true },
   tareas_adk: { private: true, guard: only('ver') },
   consumo: { private: true }, estado_servicios: { private: true }, que_hiciste: { private: true },
 };

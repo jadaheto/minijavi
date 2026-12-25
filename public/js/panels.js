@@ -467,7 +467,40 @@ function papel(msg) {
   return wrap;
 }
 
-const KINDS = { finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
+/** Módulos de Plane de Javier: la lista (estado, entrega, avance, lo que le queda) o un módulo con sus tareas. */
+function modulos(msg) {
+  const wrap = el('div', 'pnl-mods');
+  const bar = (done, total) => { const t = el('div', 'pnl-track'), f = el('i'); f.style.width = `${total ? Math.round((done / total) * 100) : 0}%`; t.append(f); return t; };
+  const chip = (r) => el('span', `mkt-chg ${r.late ? 'down' : r.soon ? 'warn' : r.status === 'completed' ? 'up' : ''}`, r.late ? 'Atrasado' : String(r.label || ''));
+  if (msg.detail) {
+    const d = msg.detail, head = el('div', 'pnl-mail-head');
+    head.append(el('strong', '', String(d.name || '')), el('small', '', [d.due ? `${d.late ? 'Venció' : 'Entrega'} ${dia(d.due)}` : 'Sin fecha', `${num(d.done)} de ${num(d.total)} tareas`].join(' · ')));
+    const row = el('div', 'pnl-chips'); row.append(chip(d)); wrap.append(head, bar(d.done, d.total), row);
+    const list = el('ul', 'pnl-events');
+    for (const t of (d.tasks || []).slice(0, 12)) { const li = el('li', t.open ? 'unread' : 'dim'), text = el('div', 'pnl-ev'); text.append(el('strong', '', String(t.name || '')), el('small', '', [t.key, t.open ? 'abierta' : 'hecha', t.due ? dia(t.due) : ''].filter(Boolean).join(' · '))); li.append(el('time', '', t.open ? '•' : '✓'), text); list.append(li); }
+    wrap.append(list.children.length ? list : el('p', 'pnl-empty', 'No tienes tareas en este módulo.'));
+    if (msg.when) wrap.append(el('small', 'pnl-more', `Dato de ${msg.when}`));
+    return wrap;
+  }
+  const hero = el('div', 'pnl-progress'), top = el('div', 'pnl-row'), left = el('div', 'pnl-name'), chips = el('div', 'pnl-chips');
+  left.append(el('strong', '', `${num(msg.open)} sin terminar · ${num(msg.mine)} con tareas tuyas`), el('small', '', `de ${num(msg.all)} módulos del proyecto${msg.when ? ` · dato de ${msg.when}` : ''}`));
+  top.append(left);
+  if (msg.late) chips.append(el('span', 'mkt-chg down', `${num(msg.late)} atrasado${msg.late > 1 ? 's' : ''}`));
+  if (msg.soon) chips.append(el('span', 'mkt-chg warn', `${num(msg.soon)} vence${msg.soon > 1 ? 'n' : ''} esta semana`));
+  if (!msg.late && !msg.soon) chips.append(el('span', 'mkt-chg up', 'nada por vencer'));
+  hero.append(top, chips); wrap.append(hero);
+  const list = el('ul', 'pnl-events');
+  (msg.rows || []).slice(0, 14).forEach((r, i) => {
+    const li = el('li', r.late ? 'unread' : r.status === 'completed' || r.status === 'cancelled' ? 'dim' : ''); li.style.animationDelay = `${0.1 + i * 0.04}s`;
+    const text = el('div', 'pnl-ev'), meta = el('small', '', [r.due ? `${r.late ? 'venció' : 'entrega'} ${dia(r.due)}` : 'sin fecha', `${num(r.done)}/${num(r.total)}`, r.mine ? `te quedan ${num(r.mine)}` : ''].filter(Boolean).join(' · '));
+    const name = el('strong', '', String(r.name || '')); text.append(name, meta, bar(r.done, r.total));
+    li.append(el('time', '', String(r.n || '')), text, chip(r)); list.append(li);
+  });
+  wrap.append(list);
+  if ((msg.rows || []).length > 14) wrap.append(el('small', 'pnl-more', `+${num(msg.rows.length - 14)} más`));
+  return wrap;
+}
+const KINDS = { modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };

@@ -54,6 +54,7 @@ export interface Brief {
   hot?: { count: number; names: string[] };
   /** Tareas de agentes ADK de Plane que esperan a Javier (sin empezar o a medias). */
   adk?: { count: number; names: string[] };
+  modulos?: { count: number; late: number; names: string[] };
   /** Modo cripto: lo que encontró la escucha (nombres de tokens: texto de terceros) y el papel automático. */
   /** Billetera del bot (dinero real): saldo en SOL y en USD. */
   billetera?: { sol: number; usd?: number; off: boolean; locked: boolean; open: number; net: number };
@@ -85,6 +86,8 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
 
   /** La pone el modulo de salud al arrancar (asi este servicio no depende de el). */
   healthBrief?: () => Promise<{ line: string; sleep?: number; steps?: number } | undefined>;
+  /** Módulos de Plane de Javier atrasados o que vencen esta semana (lo pone PlaneModulesService). */
+  modulesBrief?: () => Promise<{ count: number; late: number; names: string[] } | undefined>;
 
   onApplicationBootstrap() { if (this.cfg.briefHour >= 0) { this.timer = setInterval(() => void this.tick(), 60_000); this.timer.unref(); } }
   onModuleDestroy() { clearInterval(this.timer); }
@@ -164,6 +167,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
       cripto: await this.cripto?.morning(since).catch(() => undefined),
       billetera: await this.cripto?.walletBrief().catch(() => undefined),
       salud: await this.healthBrief?.().catch(() => undefined),
+      modulos: await this.modulesBrief?.().catch(() => undefined),
       money: (money ?? []).map((m) => ({ id: m.id, name: m.name, value: m.value, unit: m.unit, change: m.change, changeLabel: m.changeLabel })),
       news: { ia: (this.news?.items ?? []).slice(0, 3).map((n) => n.title), colombia: (newsCo ?? []).slice(0, 3).map((n) => n.title) },
       workshop: wk,
@@ -171,7 +175,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
       failed: [...new Set(failed)],
       quiet: false,
     };
-    brief.quiet = !(hot && hot.count) && !brief.adk && !(agenda && agenda.total) && !brief.leads.length && !brief.calls.length && !brief.approvals && !brief.waitingOld && !(tasks && (tasks.late || tasks.today)) && !(wk && (wk.done.length || wk.failed.length));
+    brief.quiet = !(hot && hot.count) && !brief.adk && !brief.modulos && !(agenda && agenda.total) && !brief.leads.length && !brief.calls.length && !brief.approvals && !brief.waitingOld && !(tasks && (tasks.late || tasks.today)) && !(wk && (wk.done.length || wk.failed.length));
     return brief;
   }
 
@@ -198,6 +202,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.approvals) p.push(`Acciones esperando su aprobación en la bandeja: ${b.approvals}.`);
     if (b.agenda) p.push(b.agenda.total ? `Agenda de hoy: ${b.agenda.total} ${b.agenda.total === 1 ? 'evento' : 'eventos'}. ` + asData('la agenda de Google (títulos escritos por quien creó cada evento)', b.agenda.items.map((e) => `${e.time}: ${e.title}`).join('; ')) : 'Agenda de hoy: nada.');
     if (b.mail) p.push(b.mail.unread ? `Correo: ${b.mail.unread}${b.mail.unread >= 8 ? ' o más' : ''} sin leer en la bandeja principal desde ayer. ` + asData('el correo de Gmail (remitentes y asuntos escritos por terceros)', b.mail.items.map((m) => `${m.from}: ${m.subject}`).join('; ')) : 'Correo: nada sin leer desde ayer.');
+    if (b.modulos?.count) p.push(`Módulos de Plane de Javier atrasados o que vencen esta semana: ${b.modulos.count}${b.modulos.late ? ` (${b.modulos.late} ya atrasados)` : ''}. ` + asData('los módulos de Plane (nombres escritos por el equipo)', b.modulos.names.join('; ')));
     if (b.adk?.count) p.push(`Tareas de agentes ADK pendientes en Plane: ${b.adk.count}. ` + asData('las tareas de Plane (nombres escritos por quien las creó)', b.adk.names.join('; ')) + ' Al final pregúntale si quiere ejecutar alguna (herramienta tareas_adk).');
     if (b.salud) p.push(`Salud de Javier (de su iPhone y su reloj): ${b.salud.line}. Solo infórmalo en una frase; no opines de su salud ni des consejos.`);
     if (b.billetera) p.push(`Billetera del bot cripto (dinero real): ${b.billetera.sol.toFixed(4)} SOL${b.billetera.usd !== undefined ? `, unos ${b.billetera.usd} dólares` : ''}; ${b.billetera.locked ? 'BLOQUEADA por pérdida total' : b.billetera.off ? 'bot apagado' : 'bot encendido'}; ${b.billetera.open} posiciones reales abiertas; realizado ${b.billetera.net} USD.`);
@@ -225,6 +230,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.approvals) l.push(`✅ Por aprobar en la bandeja: ${b.approvals}.`);
     if (b.agenda?.total) l.push(`📅 Agenda: ${b.agenda.total} hoy${b.agenda.items[0] ? `; lo primero, ${b.agenda.items[0].time.toLowerCase()}: ${b.agenda.items[0].title}` : ''}.`);
     if (b.mail?.unread) l.push(`✉️ Correo: ${b.mail.unread}${b.mail.unread >= 8 ? '+' : ''} sin leer${b.mail.items[0] ? `; el más reciente, de ${b.mail.items[0].from}` : ''}.`);
+    if (b.modulos?.count) l.push(`📦 Módulos de Plane ${b.modulos.late ? 'atrasados o ' : ''}por vencer: ${b.modulos.count} (${b.modulos.names.slice(0, 2).join('; ')}).`);
     if (b.adk?.count) l.push(`🧩 Tareas de ADK pendientes: ${b.adk.count} (${b.adk.names.slice(0, 2).join('; ')}).`);
     if (b.salud) l.push(`🩺 Salud: ${b.salud.line}`);
     if (b.billetera) l.push(`👛 Billetera del bot: ${b.billetera.sol.toFixed(4)} SOL${b.billetera.usd !== undefined ? ` (≈ ${b.billetera.usd} USD)` : ''}${b.billetera.locked ? ' · BLOQUEADA' : b.billetera.off ? ' · apagado' : ''}${b.billetera.open ? ` · ${b.billetera.open} abiertas` : ''}`);
@@ -267,6 +273,7 @@ export class BriefService implements OnApplicationBootstrap, OnModuleDestroy {
     if (b.approvals) cards.push({ id: 'aprobaciones', icon: '✅', label: 'Por aprobar', value: b.approvals, alert: true, note: 'en la bandeja' });
     if (b.agenda) cards.push({ id: 'agenda', icon: '📅', label: 'Agenda de hoy', value: b.agenda.total, note: b.agenda.items.slice(0, 2).map((e) => `${e.time} ${e.title}`.slice(0, 40)).join(' · ') || 'Nada en la agenda' });
     if (b.mail) cards.push({ id: 'correo', icon: '✉️', label: 'Correo sin leer', value: b.mail.unread, alert: b.mail.unread > 0, note: b.mail.items.slice(0, 2).map((m) => m.from).join(' · ') || 'Nada desde ayer' });
+    if (b.modulos?.count) cards.push({ id: 'modulos', icon: '📦', label: 'Módulos por vencer', value: b.modulos.count, alert: true, note: b.modulos.names.slice(0, 2).join(' · ') });
     if (b.adk?.count) cards.push({ id: 'adk', icon: '🧩', label: 'Tareas de ADK', value: b.adk.count, alert: true, note: b.adk.names.slice(0, 2).join(' · ') });
     if (b.salud) cards.push(typeof b.salud.sleep === 'number' ? { id: 'salud', icon: '🩺', label: 'Dormiste', value: Math.round(b.salud.sleep * 10) / 10, unit: 'h', decimals: 1, note: b.salud.line } : { id: 'salud', icon: '🩺', label: 'Pasos', value: b.salud.steps ?? 0, unit: '', decimals: 0, note: b.salud.line });
     if (b.billetera) cards.push({ id: 'billetera', icon: '👛', label: 'Billetera del bot', value: b.billetera.usd ?? b.billetera.sol, unit: b.billetera.usd !== undefined ? 'USD' : 'SOL', decimals: b.billetera.usd !== undefined ? 2 : 3, alert: b.billetera.locked, note: `${b.billetera.sol.toFixed(4)} SOL · ${b.billetera.locked ? 'bloqueada por pérdida total' : b.billetera.off ? 'bot apagado' : 'bot encendido'}${b.billetera.open ? ` · ${b.billetera.open} abiertas` : ''}` });

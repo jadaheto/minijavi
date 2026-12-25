@@ -165,6 +165,9 @@ export class ConfigService {
   readonly mapsDailyCalls: number;
   /** Proyecto de Plane que abre el tablero cuando Javier no dice cual (nombre o identificador). */
   readonly planeBoardProject: string;
+  /** Proyecto de Plane cuyos módulos se revisan (su dirección o su código); vacío = apagado. Y cada cuántos minutos. */
+  readonly planeModulesProject: string;
+  readonly planeModulesMin: number;
   readonly musicDefaultQuery: string;
   readonly musicVolume: number;
   readonly musicDailySearches: number;
@@ -543,6 +546,8 @@ export class ConfigService {
     this.newsColombiaMinutes = int('NOTICIAS_COLOMBIA_MINUTOS', 60, 10);
     this.newsDomains = str('NOTICIAS_DOMINIOS', 'theguardian.com,technologyreview.com,arstechnica.com,theverge.com,techcrunch.com,xataka.com').toLowerCase().split(',').map((d) => d.trim().replace(/^www\./, '')).filter((d) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d));
     this.planeBoardProject = str('PLANE_TABLERO_PROYECTO');
+    this.planeModulesProject = process.env.PLANE_MODULOS === '0' ? '' : str('PLANE_MODULOS_PROYECTO');
+    this.planeModulesMin = Math.min(1440, int('PLANE_MODULOS_MIN', 60, 0));
     this.googleMapsKey = str('GOOGLE_MAPS_KEY') || str('GOOGLE_MAPS_EMBED_KEY');
     this.googleMapsMapId = /^[A-Za-z0-9_-]{4,64}$/.test(str('GOOGLE_MAPS_MAP_ID')) ? str('GOOGLE_MAPS_MAP_ID') : '';
     this.openChargeMapKey = str('OPENCHARGEMAP_API_KEY');

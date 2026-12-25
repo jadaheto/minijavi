@@ -407,6 +407,21 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+### Módulos de Plane
+
+Con `PLANE_MODULOS_PROYECTO` puesto (la dirección del proyecto en Plane), el avatar revisa cada hora los módulos de ese
+proyecto y sabe cuáles son tuyos: los que tienen al menos una tarea asignada a ti.
+
+- «¿Cómo van mis módulos?», «¿qué módulos vencen esta semana?», «muéstrame todos los módulos»: lista en pantalla con
+  estado, fecha de entrega, avance y cuántas tareas te quedan; primero lo atrasado y lo que vence pronto.
+- «¿Cómo va el módulo 84.1?» (o por palabras de su nombre): ese módulo con tus tareas.
+- Te avisa (Telegram, WhatsApp con la ventana abierta y la placa) cuando te asignan una tarea en un módulo y cuando un
+  módulo tuyo está a tres días de vencer o ya se pasó; cada aviso sale una vez.
+- En el resumen de la mañana salen los módulos atrasados o que vencen esta semana.
+- Sirve por voz, por el chat, por Telegram, por WhatsApp y en rutinas. Solo consulta: no cambia nada en Plane.
+- La primera lectura tarda un par de minutos (son más de cien módulos y se leen despacio). Después solo se vuelven a
+  leer los módulos cuyas cifras cambiaron; una vez al día se repasan todos.
+
 ### Llamarlo por su nombre en el navegador
 
 En un dispositivo del dueño, si el navegador puede reconocer voz **dentro del equipo** (hoy comprobado en Chrome de

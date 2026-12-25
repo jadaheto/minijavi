@@ -190,6 +190,14 @@ export function musicTile(o: { device: string; playing: boolean; title: string; 
 }
 
 /** Tarjetas para un mensaje que iba a la página ({type:'tesla'}, {type:'panel', kind}, {type:'weather'}, {type:'news'}, {type:'markets'}). Vacío = no hay cómo mostrarlo. */
+/** Módulos de Plane: cuántos le quedan y los tres primeros (o las tareas de uno). */
+function modulos(d: Data): Tile[] {
+  if (d.detail) return [tile({ title: String(d.detail.name ?? 'Módulo'), big: `${num(d.detail.done)}/${num(d.detail.total)}`, ring: Number(d.detail.pct) || 0, tone: d.detail.late ? 'bad' : d.detail.soon ? 'warn' : 'info', lines: [String(d.detail.label ?? ''), d.detail.due ? `${d.detail.late ? 'Venció' : 'Entrega'} ${d.detail.due}` : 'Sin fecha', d.detail.mine ? `Te quedan ${num(d.detail.mine)}` : ''] })];
+  const rows = Array.isArray(d.rows) ? d.rows : []; if (!rows.length) return [];
+  return [tile({ title: 'Mis módulos', big: num(d.open), unit: 'abier.', tone: d.late ? 'bad' : d.soon ? 'warn' : 'ok', lines: [d.late ? `${num(d.late)} atrasados` : 'Nada atrasado', d.soon ? `${num(d.soon)} vencen esta semana` : '', `${num(d.mine)} con tareas tuyas`] }),
+    tile({ title: 'Módulos', big: '', kind: 'list', lines: rows.slice(0, 3).map((r: Data) => `${r.name}`) })];
+}
+
 export function tilesFor(msg: unknown): Tile[] {
   const m = (msg ?? {}) as Data;
   try {
@@ -197,6 +205,7 @@ export function tilesFor(msg: unknown): Tile[] {
     if (m.type === 'weather') return weather(m);
     if (m.type === 'news') return news(m);
     if (m.type === 'markets') return markets(m);
+    if (m.type === 'panel' && m.kind === 'modulos') return modulos(m);
     if (m.type === 'panel') return m.kind === 'finance' ? finance(m) : m.kind === 'route' ? route(m) : m.kind === 'brief' ? brief(m) : m.kind === 'status' ? status(m) : m.kind === 'board' ? board(m) : m.kind === 'chargers' ? chargers(m) : m.kind === 'agenda' ? agenda(m) : m.kind === 'mail' ? mail(m) : m.kind === 'files' ? files(m) : m.kind === 'web' ? web(m) : m.kind === 'conexion' ? conexion(m) : m.kind === 'salud' ? salud(m) : m.kind === 'cripto' ? cripto(m) : [];
   } catch { /* un dato con otra forma: sin tarjeta, el avatar igual lo dice */ }
   return [];

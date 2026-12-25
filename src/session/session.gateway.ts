@@ -230,6 +230,7 @@ const FILLERS: Record<string, string | Record<string, string>> = {
   trayecto: 'Déjame calcular la ruta.',
   cargadores: 'Déjame buscar cargadores.',
   tablero_tareas: 'Déjame abrir el tablero.',
+  modulos_plane: 'Déjame mirar tus módulos.',
   estado_servicios: 'Déjame revisar los servicios.',
   consumo: 'Déjame mirar el consumo.',
   // Responden al instante: sin frase.
