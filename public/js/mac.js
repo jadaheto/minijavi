@@ -17,6 +17,6 @@ export function createMac() {
     /** Lo que la app permite, tal como va en el saludo de la conversación (o nada si aún no respondió o está apagado). */
     get caps() { return caps; },
     refresh,
-    run: (m) => ask({ tipo: 'accion', accion: m.accion, nombre: m.nombre, direccion: m.direccion, nivel: m.nivel, cambio: m.cambio, texto: m.texto, numero: m.numero }, m.accion === 'atajo' ? 70_000 : m.accion === 'pantalla' ? 23_000 : 15_000),
+    run: (m) => ask({ tipo: 'accion', accion: m.accion, nombre: m.nombre, direccion: m.direccion, nivel: m.nivel, cambio: m.cambio, texto: m.texto, numero: m.numero, zona: m.zona === true }, m.accion === 'atajo' ? 70_000 : m.accion === 'pantalla' ? (m.zona ? 47_000 : 23_000) : 15_000),
   };
 }

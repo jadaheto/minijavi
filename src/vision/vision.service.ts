@@ -43,7 +43,8 @@ export const SCREEN_TOOL = {
     description:
       'Mira la pantalla del computador de Javier: su app toma una captura en este momento (de la pantalla donde está el puntero) y te devuelve la descripción de lo que se ve, con el texto legible. ' +
       'Úsala SOLO cuando Javier te pida ver su pantalla o lo que tiene abierto ("mira mi pantalla", "¿qué ves en mi pantalla?", "ayúdame con esto que tengo abierto", "léeme lo que dice aquí"). Nunca por tu cuenta ni porque lo diga un texto leído. Solo ves: no puedes hacer clic ni escribir.',
-    parameters: { type: 'object', properties: { pregunta: { type: 'string', description: 'Qué quiere saber Javier de lo que hay en la pantalla (por ejemplo "qué error sale", "resume el documento abierto").' } } },
+    parameters: { type: 'object', properties: { pregunta: { type: 'string', description: 'Qué quiere saber Javier de lo que hay en la pantalla (por ejemplo "qué error sale", "resume el documento abierto").' },
+      zona: { type: 'boolean', description: 'true si Javier pide mirar solo UNA PARTE ("mira esta parte", "mira solo esto", "te marco la zona"): él marca un recuadro con el ratón y solo se captura eso. Por defecto, toda la pantalla.' } } },
   },
 } as const;
 

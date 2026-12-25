@@ -112,6 +112,10 @@ Además de la app del Dock de Safari hay una app nativa pequeña. Muestra la mis
 - **Cómo se pide:** «mira mi pantalla», «¿qué error me sale?», «ayúdame con esto que tengo abierto», «léeme lo que dice aquí».
 - **Qué hace:** la app toma **una** captura de la pantalla donde está el puntero (sin la propia cabeza del avatar), el
   avatar la lee y te responde. Cada vez sale la burbuja «Mirando tu pantalla…». Solo ve: no hace clic ni escribe.
+- **Solo una parte:** «mira solo esta parte», «te marco la zona». La pantalla se oscurece, arrastras un recuadro con el
+  ratón y el avatar ve **solo eso** (con más detalle, así que el texto pequeño se lee mejor). Esc, un clic sin arrastrar
+  o 40 segundos sin marcar lo cancelan y no se captura nada. Si la zona no se puede recortar, no se envía la pantalla
+  entera en su lugar.
 - **Permiso:** la primera vez macOS pide «Grabación de pantalla y audio del sistema» para Javi (Ajustes del Sistema →
   Privacidad y seguridad). Tras activarlo hay que cerrar Javi y abrirla otra vez.
 - **Privacidad:** la captura sale de tu Mac hacia el servidor y el modelo de lenguaje para poder leerla, igual que las

@@ -424,7 +424,7 @@ function onMessage(msg) {
       mini.show(msg.tiles, msg.seconds);
       break;
     case 'mac': // el servidor pide hacer algo en este Mac: lo decide y lo hace la app; aquí solo se pasa el recado
-      if (msg.accion === 'pantalla') mini.notice('Mirando tu pantalla…', 8); // que se note cada vez que se toma una captura
+      if (msg.accion === 'pantalla') mini.notice(msg.zona ? 'Marca con el ratón la parte que quieres que vea…' : 'Mirando tu pantalla…', msg.zona ? 20 : 8); // que se note cada vez que se toma una captura
       if (mac) mac.run(msg).then((r) => socket?.send({ type: 'mac_result', id: msg.id, ok: r?.ok === true, text: String(r?.text ?? '').slice(0, 9000), ...(msg.accion === 'pantalla' && typeof r?.image === 'string' ? { image: r.image } : {}) }));
       else socket?.send({ type: 'mac_result', id: msg.id, ok: false, text: 'esta página no está dentro de la app de Mac' });
       break;

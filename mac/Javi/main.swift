@@ -22,6 +22,30 @@ let TAMANOS: [NSSize] = [NSSize(width: 220, height: 280), NSSize(width: 300, hei
 let CON_MARCO: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable]
 
 /// Una ventana sin marco no recibe el teclado ni pasa al frente por defecto: esta sí.
+/// El velo para marcar una zona de la pantalla: se arrastra un recuadro; Esc o un clic sin arrastrar lo cancelan.
+final class SelectorZona: NSView {
+    var inicio: NSPoint?, actual: NSPoint?
+    var listo: ((NSRect?) -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    var recuadro: NSRect? { guard let a = inicio, let b = actual else { return nil }; return NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)) }
+    override func draw(_ r: NSRect) {
+        NSColor.black.withAlphaComponent(0.4).setFill(); bounds.fill()
+        if let s = recuadro {
+            NSColor.clear.setFill(); s.fill(using: .copy)
+            NSColor.white.setStroke(); let p = NSBezierPath(rect: s); p.lineWidth = 2; p.stroke()
+        } else {
+            let t = "Arrastra para marcar lo que Javi debe ver · Esc para cancelar" as NSString
+            let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 20, weight: .semibold), .foregroundColor: NSColor.white]
+            let m = t.size(withAttributes: a); t.draw(at: NSPoint(x: (bounds.width - m.width) / 2, y: bounds.height * 0.8), withAttributes: a)
+        }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func mouseDown(with e: NSEvent) { inicio = convert(e.locationInWindow, from: nil); actual = inicio; needsDisplay = true }
+    override func mouseDragged(with e: NSEvent) { actual = convert(e.locationInWindow, from: nil); needsDisplay = true }
+    override func mouseUp(with e: NSEvent) { actual = convert(e.locationInWindow, from: nil); let r = recuadro; listo?(r.flatMap { $0.width >= 20 && $0.height >= 20 ? $0.intersection(bounds) : nil }) }
+    override func keyDown(with e: NSEvent) { if e.keyCode == 53 { listo?(nil) } }
+}
+
 final class Ventana: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -160,7 +184,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if tipo == "capacidades" || tipo == "accion" {            // la página pasa lo que el servidor pide hacer en este Mac
             guard m.webView === web, let id = (d["id"] as? NSNumber)?.intValue else { return }
             if tipo == "capacidades" { responder(id, ["ok": accionesOn, "caps": capacidades()]); return }
-            if (d["accion"] as? String) == "pantalla" { capturar { ok, texto, img in self.responder(id, img == nil ? ["ok": ok, "text": texto] : ["ok": ok, "text": texto, "image": img!]) }; return }
+            if (d["accion"] as? String) == "pantalla" { capturar(zona: (d["zona"] as? Bool) == true) { ok, texto, img in self.responder(id, img == nil ? ["ok": ok, "text": texto] : ["ok": ok, "text": texto, "image": img!]) }; return }
             accion(d) { ok, texto in self.responder(id, ["ok": ok, "text": texto]) }
             return
         }
@@ -385,11 +409,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     @objc func mAcciones(_ s: NSMenuItem) { accionesOn.toggle(); avisarCapacidades() }
     @objc func mPantalla(_ s: NSMenuItem) { pantallaOn.toggle(); avisarCapacidades() }
 
+    // ---------- elegir una zona de la pantalla ----------
+    var selector: NSWindow?
+    /// Oscurece esa pantalla y deja marcar un recuadro. Entrega el recuadro en puntos de la pantalla (origen arriba a la izquierda) o nil.
+    func elegirZona(_ pantalla: NSScreen, _ listo: @escaping (NSRect?) -> Void) {
+        selector?.orderOut(nil)
+        let w = Ventana(contentRect: pantalla.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.isOpaque = false; w.backgroundColor = .clear; w.level = .screenSaver; w.hasShadow = false; w.isReleasedWhenClosed = false
+        let v = SelectorZona(frame: NSRect(origin: .zero, size: pantalla.frame.size))
+        var hecho = false
+        let cerrar: (NSRect?) -> Void = { [weak self] r in
+            if hecho { return }; hecho = true
+            w.orderOut(nil); self?.selector = nil
+            let z = r.map { NSRect(x: $0.minX, y: pantalla.frame.height - $0.maxY, width: $0.width, height: $0.height) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { listo(z) }   // que el velo ya no esté en pantalla al capturar
+        }
+        v.listo = cerrar; w.contentView = v; selector = w
+        w.makeKeyAndOrderFront(nil); w.makeFirstResponder(v); NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { cerrar(nil) }
+    }
+
     // ---------- «mira mi pantalla» ----------
     // UNA captura, solo cuando la página lo pide (y la página solo lo pide cuando Javier se lo dice al avatar): la pantalla
     // donde está el puntero, sin las ventanas de esta app, reducida y en JPEG. No se guarda en disco.
     var pantallaOn: Bool { get { prefs.object(forKey: "pantalla") as? Bool ?? true } set { prefs.set(newValue, forKey: "pantalla") } }
-    func capturar(_ listo: @escaping (Bool, String, String?) -> Void) {
+    func capturar(zona: Bool = false, _ listo: @escaping (Bool, String, String?) -> Void) {
         let fin: (Bool, String, String?) -> Void = { a, b, c in DispatchQueue.main.async { listo(a, b, c) } }
         guard accionesOn, pantallaOn else { fin(false, "ver la pantalla está apagado en este Mac (icono de las gafas → «Permitir ver mi pantalla»)", nil); return }
         guard #available(macOS 14.0, *) else { fin(false, "esta versión de macOS no permite la captura", nil); return }
@@ -400,14 +444,57 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         let punto = NSEvent.mouseLocation
         let pantalla = NSScreen.screens.first(where: { NSMouseInRect(punto, $0.frame, false) }) ?? NSScreen.main
         let numero = (pantalla?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        // Solo una parte: Javier marca un recuadro sobre esa pantalla; si lo cancela (Esc, un clic sin arrastrar, 40 s) no se captura nada.
+        if zona, let p = pantalla {
+            elegirZona(p) { r in
+                guard let r = r else { fin(false, "Javier no marcó ninguna zona (canceló o pasó el tiempo)", nil); return }
+                let w = max(1, p.frame.width), h = max(1, p.frame.height)
+                self.tomar(numero, NSRect(x: r.minX / w, y: r.minY / h, width: r.width / w, height: r.height / h), fin)
+            }
+            return
+        }
+        tomar(numero, nil, fin)
+    }
+    /// La parte de la imagen que cubre `f` (fracciones de 0 a 1, origen arriba a la izquierda). Se recorta aquí, con cuentas
+    /// propias, en vez de pedirle la zona al sistema: así se puede probar sin el permiso de pantalla.
+    /// Autoprueba del recorte con una imagen dibujada aquí: arriba a la izquierda rojo, arriba a la derecha verde, abajo azul.
+    static func pruebaRecorte() -> String {
+        let cs = CGColorSpaceCreateDeviceRGB(), info = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let c = CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: info) else { return "sin lienzo" }
+        c.setFillColor(red: 0, green: 0, blue: 1, alpha: 1); c.fill(CGRect(x: 0, y: 0, width: 200, height: 50))        // el lienzo cuenta desde abajo
+        c.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); c.fill(CGRect(x: 0, y: 50, width: 100, height: 50))
+        c.setFillColor(red: 0, green: 1, blue: 0, alpha: 1); c.fill(CGRect(x: 100, y: 50, width: 100, height: 50))
+        guard let img = c.makeImage() else { return "sin imagen" }
+        func color(_ f: CGRect) -> String {
+            guard let r = recortar(img, f), let p = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: cs, bitmapInfo: info), let d = { p.draw(r, in: CGRect(x: 0, y: 0, width: 1, height: 1)); return p.data }() else { return "nada" }
+            let b = d.bindMemory(to: UInt8.self, capacity: 4)
+            return "\(r.width)x\(r.height):" + (b[0] > 200 ? "rojo" : b[1] > 200 ? "verde" : b[2] > 200 ? "azul" : "otro")
+        }
+        return [color(CGRect(x: 0, y: 0, width: 0.5, height: 0.5)), color(CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)), color(CGRect(x: 0, y: 0.5, width: 1, height: 0.5)), color(CGRect(x: 0.9, y: 0.9, width: 0.01, height: 0.01))].joined(separator: ",")
+    }
+    static func recortar(_ img: CGImage, _ f: CGRect) -> CGImage? {
+        let w = CGFloat(img.width), h = CGFloat(img.height)
+        let r = CGRect(x: f.minX * w, y: f.minY * h, width: f.width * w, height: f.height * h).integral.intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard r.width >= 4, r.height >= 4 else { return nil }
+        return img.cropping(to: r)
+    }
+    /// `zona`: la parte de esa pantalla que Javier marcó, en fracciones (origen arriba a la izquierda); nil = la pantalla entera.
+    @available(macOS 14.0, *)
+    func tomar(_ numero: UInt32?, _ zona: NSRect?, _ fin: @escaping (Bool, String, String?) -> Void) {
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { contenido, error in
             guard let c = contenido, let d = c.displays.first(where: { $0.displayID == numero }) ?? c.displays.first else { fin(false, "no se pudo leer la pantalla (\(error?.localizedDescription ?? "sin detalle"))", nil); return }
             let propias = c.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
             let filtro = SCContentFilter(display: d, excludingApplications: propias, exceptingWindows: [])
             let cfg = SCStreamConfiguration()
-            let ancho = min(1600, d.width * 2); cfg.width = ancho; cfg.height = max(1, ancho * d.height / max(1, d.width)); cfg.showsCursor = false
+            cfg.showsCursor = false
+            // Con zona, la pantalla se captura a más detalle (hasta el doble) para que el recorte quede de hasta 1.600 de ancho.
+            let k = zona.map { min(2.0, 1600 / max(1, Double($0.width) * Double(d.width))) } ?? min(2.0, 1600 / max(1, Double(d.width)))
+            let ancho = max(1, Int(Double(d.width) * k)); cfg.width = ancho; cfg.height = max(1, ancho * d.height / max(1, d.width))
             SCScreenshotManager.captureImage(contentFilter: filtro, configuration: cfg) { imagen, e in
-                guard let img = imagen else { fin(false, "no se pudo tomar la captura (\(e?.localizedDescription ?? "sin detalle"))", nil); return }
+                guard let entera = imagen else { fin(false, "no se pudo tomar la captura (\(e?.localizedDescription ?? "sin detalle"))", nil); return }
+                // Si pidió solo una zona y no se puede recortar, no se manda nada: nunca la pantalla entera en su lugar.
+                var img = entera
+                if let z = zona { guard let c = App.recortar(entera, z) else { fin(false, "no se pudo recortar la zona marcada", nil); return }; img = c }
                 let rep = NSBitmapImageRep(cgImage: img)
                 for calidad in [0.6, 0.4, 0.25, 0.12] {
                     if let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: calidad]), jpg.count <= 850_000 { fin(true, "captura de \(img.width)×\(img.height)", jpg.base64EncodedString()); return }
@@ -513,6 +600,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         } else if !quiere, let o = escucha { o.parar(); escucha = nil }
     }
     var ocultoPrueba = ""
+    var zonaPrueba = ""
     func llamar(_ orden: String) {
         llamados += 1
         escucha?.parar(); escucha = nil; escuchaPausa = Date().addingTimeInterval(6)   // margen para que la página abra la conversación
@@ -776,6 +864,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.evaluateJavaScript("(() => { const ev = (t, x, y) => document.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0, screenX: x, screenY: y })); ev('pointerdown', 500, 500); ev('pointermove', 510, 505); ev('pointermove', 530, 520); ev('pointerup', 530, 520); })()")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             let o = self.window.frame.origin; self.arrastre = "\(Int(o.x - antes.x)),\(Int(o.y - antes.y))"
+            if ProcessInfo.processInfo.environment["JAVI_PRUEBA_ZONA"] != nil, let p = NSScreen.main {
+                // El velo aparece, se «marca» un recuadro como lo haría el ratón y debe llegar en puntos de la pantalla; luego uno cancelado.
+                self.elegirZona(p) { r in
+                    self.zonaPrueba = r.map { "x=\(Int($0.minX)) y=\(Int($0.minY)) \(Int($0.width))×\(Int($0.height)) de \(Int(p.frame.width))×\(Int(p.frame.height))" } ?? "cancelada"
+                    self.elegirZona(p) { r2 in
+                        self.zonaPrueba += " · chica=\(r2 == nil ? "cancelada" : "aceptada") · velo=\(self.selector == nil ? "quitado" : "sigue")"
+                        // Si este Mac ya dio el permiso de pantalla, se toma de verdad la zona (solo se anota su tamaño; la imagen se descarta).
+                        self.zonaPrueba += " · recorte=\(App.pruebaRecorte())"
+                        guard #available(macOS 14.0, *), CGPreflightScreenCaptureAccess(), let z = r else { self.zonaPrueba += " · captura=sin permiso en esta copia"; self.autoprueba2(carpeta); return }
+                        let num = (p.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+                        self.tomar(num, NSRect(x: z.minX / p.frame.width, y: z.minY / p.frame.height, width: z.width / p.frame.width, height: z.height / p.frame.height)) { ok, texto, img in DispatchQueue.main.async { self.zonaPrueba += " · captura=\(ok ? texto : "falló: " + texto) (\((img?.count ?? 0) * 3 / 4 / 1024) KB)"; self.autoprueba2(carpeta) } }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if let v = self.selector?.contentView as? SelectorZona { v.inicio = NSPoint(x: 10, y: 10); v.actual = NSPoint(x: 18, y: 15); v.listo?(v.recuadro.flatMap { $0.width >= 20 && $0.height >= 20 ? $0 : nil }) } }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if let v = self.selector?.contentView as? SelectorZona { v.inicio = NSPoint(x: 100, y: 200); v.actual = NSPoint(x: 500, y: 450); v.display(); v.listo?(v.recuadro) } }
+                return
+            }
             if ProcessInfo.processInfo.environment["JAVI_PRUEBA_OCULTO"] != nil {
                 // Como si lo llamaran con el avatar oculto: se guarda, «oye» una orden y debe aparecer con la página cargada.
                 _ = self.windowShouldClose(self.window)
@@ -806,7 +911,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
     func autoprueba2(_ carpeta: String) {
         let js = "JSON.stringify({url: location.href, titulo: document.title, compacto: document.body.classList.contains('compact'), flotante: document.documentElement.classList.contains('flotante'), fondo: getComputedStyle(document.body).backgroundImage.slice(0, 24) + ' ' + getComputedStyle(document.body).backgroundColor, lienzo: document.getElementById('stage').clientHeight, marca: window.__javiMac === true, ancho: innerWidth, alto: innerHeight, puntero: matchMedia('(pointer: fine)').matches, medios: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), avisos: 'Notification' in window, audio: (() => { try { const c = new (window.AudioContext || window.webkitAudioContext)(); const e = c.state; c.close(); return e; } catch (x) { return 'error'; } })(), gate: getComputedStyle(document.getElementById('gate')).display, ua: navigator.userAgent.slice(-24)})"
         web.evaluateJavaScript(js) { r, e in
-            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "oculto": self.ocultoPrueba, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
+            let estado: [String: Any] = ["pagina": (r as? String) ?? "error: \(String(describing: e))", "modo": self.modo.rawValue, "sinMarco": self.window.styleMask == .borderless, "opaca": self.window.isOpaque, "sombra": self.window.hasShadow, "arrastre": self.arrastre, "zona": self.zonaPrueba, "oculto": self.ocultoPrueba, "llamado": self.llamadoPrueba, "oidoTramas": self.oido?.tramas ?? -1, "oido": [Oido.orden("Oye Javi, ábreme las noticias de Colombia") ?? "nil", Oido.orden("Xavi qué hora es") ?? "nil", Oido.orden("pásame el informe de ventas") ?? "nil", Oido.orden("Javi") ?? "nil"], "zonas": self.zonas.count, "zonaCentro": self.enZona(self.window.frame.width / 2, self.window.frame.height * 0.45), "zonaEsquina": self.enZona(3, 3), "tarjeta": self.tarjetaPrueba, "ultimoAviso": self.ultimoAviso, "nivel": self.window.level.rawValue, "marco": NSStringFromRect(self.window.frame), "todosLosEscritorios": self.window.collectionBehavior.contains(.canJoinAllSpaces), "tecla": self.teclaLista, "barra": self.estado?.button != nil, "permisoPedido": self.ultimoPermiso, "permisoMicDelMac": "\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)", "errorDeCarga": self.ultimoError, "microfono": self.micPrueba, "avisosRecibidos": self.sinVer, "avisosLlegados": self.llegados, "activa": NSApp.isActive, "oyenteVivo": self.oyenteVivo, "insignia": NSApp.dockTile.badgeLabel ?? "", "inicioSesion": "\(SMAppService.mainApp.status.rawValue)"]
             try? JSONSerialization.data(withJSONObject: estado, options: [.prettyPrinted]).write(to: URL(fileURLWithPath: carpeta + "/estado.json"))
             self.web.takeSnapshot(with: nil) { img, _ in
                 if let t = img?.tiffRepresentation, let b = NSBitmapImageRep(data: t)?.representation(using: .png, properties: [:]) { try? b.write(to: URL(fileURLWithPath: carpeta + "/ventana.png")) }
