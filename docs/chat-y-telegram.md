@@ -407,6 +407,19 @@ y tu uso es aparte, pero ninguna página dice cómo trata Meta ese caso. Es una 
 
 ## App de Mac
 
+### Llamarlo por su nombre en el navegador
+
+En un dispositivo del dueño, si el navegador puede reconocer voz **dentro del equipo** (hoy comprobado en Chrome de
+escritorio), en la cabecera del chat aparece «Llamarme por mi nombre». Encendido:
+
+- Mientras espera, el navegador reconoce el nombre por sí solo: no sale audio y no gasta escucha.
+- «Javi, ábreme las noticias de Colombia» entra como texto y el avatar responde; el micrófono queda 8 segundos para seguir
+  y luego la conversación se cierra sola. Lo que quedó en pantalla (las noticias, un panel) se queda.
+- Queda recordado en ese navegador, pero tras recargar la página hace falta un toque en cualquier parte (el navegador lo
+  exige para el micrófono y el sonido).
+- Nunca se usa el servicio de voz en línea del navegador. Si el navegador no reconoce en el equipo, el botón no aparece.
+  Se comprueba en `https://yo.minijavi.com/oido.html`.
+
 En la app nativa se le puede llamar por su nombre («Javi, …»): el nombre lo oye el Mac por sí solo, sin gastar escucha, y la orden entra como texto (icono de las gafas → «Llamarlo por su nombre»; apagado de fábrica).
 
 Dentro de la app nativa también puedes pedirle «mira mi pantalla»: toma una captura en ese momento y te ayuda con lo que ve.

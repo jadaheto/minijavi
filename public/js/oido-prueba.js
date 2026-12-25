@@ -3,13 +3,8 @@
 const $ = (id) => document.getElementById(id);
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const LANGS = ['es-MX', 'es-US', 'es-ES', 'es-CO'];
-const NAMES = new Set(['javi', 'jabi', 'javy', 'yavi', 'xavi', 'havi', 'javier', 'jabier', 'xavier']);
-const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-/** Lo que viene después del nombre, o null si la frase no lo trae. */
-export const orden = (frase) => {
-  const w = String(frase ?? '').split(/[^\p{L}\p{N}]+/u).filter(Boolean), i = w.findIndex((x) => NAMES.has(fold(x)));
-  return i < 0 ? null : w.slice(i + 1).join(' ');
-};
+import { orden } from './nombre.js';
+export { orden };
 
 const res = { sr: !!SR, local: {}, wasm: typeof WebAssembly === 'object', worklet: typeof AudioWorkletNode === 'function', mic: !!navigator.mediaDevices?.getUserMedia, ok: { local: 0, nube: 0 }, err: { local: '', nube: '' }, lang: { local: '', nube: '' } };
 const SHORT = { available: 'a', downloading: 'g', downloadable: 'd', unavailable: 'u', 'sin-funcion': 'x', error: 'e' };

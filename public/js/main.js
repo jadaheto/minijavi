@@ -20,6 +20,7 @@ import { createChat } from './chat.js';
 import { createCompact } from './compacto.js';
 import { createMac } from './mac.js';
 import { createMini } from './mini.js';
+import { createWebEar } from './oido-web.js';
 import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
@@ -218,7 +219,10 @@ let gate = null, lastTalk = 0;
 // App de Mac: la conversación se cierra sola a los MAC_QUIET_MS sin que Javier le hable
 // (para no gastar escucha con el micrófono abierto). Las voces de fondo no reinician la cuenta: solo una frase aceptada.
 // Con «llamarlo por su nombre» (el nombre lo oye el Mac por sí solo, sin enviar audio) la conversación dura lo justo: 8 s.
-const MAC_SHORT = !!window.__javiMac, MAC_QUIET_MS = window.__javiNombre ? 8000 : 20000;
+// Lo mismo vale en el navegador con «Llamarme por mi nombre» encendido (el nombre lo reconoce el propio navegador).
+let keepHold = false; // el cierre corto ya ocurrió: los cierres que le siguen (el del socket) tampoco quitan lo que hay en pantalla
+let ear = null; // oído del navegador (solo dispositivos del dueño, solo si el navegador reconoce en el equipo)
+const shortMode = () => !!window.__javiMac || !!ear?.on, quietMs = () => (window.__javiNombre || ear?.on ? 8000 : 20000);
 const tellApp = (m) => { try { window.webkit?.messageHandlers?.javi?.postMessage(m); } catch { /* fuera de la app */ } };
 let macQuiet = 0;
 const ecoMode = (now) => !!gate && (suspended || ((!!work || music.active || car) && state === 'listening' && now - lastTalk > 20000));
@@ -333,7 +337,7 @@ function onMessage(msg) {
       if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now(); macQuiet = lastTalk;
-      tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
+      keepHold = false; ear?.pause(); tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
       if (car && msg.owner && !msg.byName) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
@@ -444,19 +448,25 @@ function onMessage(msg) {
 }
 
 /** Fin de la conversacion: vuelve al modo espera (o a la tarjeta inicial si aun no hay microfono). */
-function shutdown(message) {
+function shutdown(message, keepPanels = false) {
   // App de Mac sin «escuchar siempre mi nombre»: al cerrarse la conversación no queda oyendo ni se reabre sola con la voz.
   // Se suelta el micrófono (se apaga el punto naranja de macOS); para volver hay que llamarlo con la tecla o tocarlo.
-  if (window.__javiMac && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
+  if (shortMode() && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
+  ear?.resume(); // el navegador vuelve a oír el nombre
   tellApp({ tipo: 'conversacion', viva: false }); // la app vuelve a oír el nombre por su cuenta
   live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
-  setWork(null); workStrip.hide(); music.stop(); tesla.hide(); news.hide(); markets.hide(); dataPanel.hide(); stopSpeech(); hideCard(); hideGallery(); setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); backdrop.show(null); }
+  // Cierre corto tras un llamado por nombre: lo que quedó en pantalla (noticias, un panel) se queda para leerlo.
+  setWork(null); workStrip.hide(); music.stop(); stopSpeech();
+  const keep = keepPanels || keepHold;
+  if (!keep) { tesla.hide(); news.hide(); markets.hide(); dataPanel.hide(); hideCard(); hideGallery(); }
+  setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); if (!keep) backdrop.show(null); }
   setSub('sub-user', ''); setSub('sub-avatar', '');
   $('mic').hidden = true; $('owner').hidden = true; $('demo').hidden = true; $('gate').hidden = false;
-  $('gate').classList.toggle('standby', armed);
-  $('gate-text').textContent = dormant ? 'Estoy suspendido. Toca la pantalla para despertarme.' : armed ? (message || STANDBY_TEXT) : DEMO_PAGE || NEGOCIO ? 'Toca para hablar con el asistente. El navegador te pedirá permiso para usar el micrófono.' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
+  const called = !dormant && (!!ear?.on || !!window.__javiNombre); // esperando que lo llamen por su nombre
+  $('gate').classList.toggle('standby', armed || called);
+  $('gate-text').textContent = dormant ? 'Estoy suspendido. Toca la pantalla para despertarme.' : called && !armed ? 'Di «Javi…» y lo que necesitas' : armed ? (message || STANDBY_TEXT) : DEMO_PAGE || NEGOCIO ? 'Toca para hablar con el asistente. El navegador te pedirá permiso para usar el micrófono.' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
   $('gate-error').textContent = armed ? '' : (message || '');
   if (armed && message && !dormant) setTimeout(() => { if (!live && !connecting && !dormant) $('gate-text').textContent = STANDBY_TEXT; }, 6000);
 }
@@ -533,7 +543,27 @@ function deskNotices() {
   desk.start();
   if (desk.askable) chat.action('Activar avisos', async (btn) => { const p = await desk.request(); btn.remove(); chat.note(p === 'granted' ? 'Listo: con la ventana atrás, los avisos te llegan como notificación del Mac.' : 'Los avisos quedaron sin permiso. Se cambia en Ajustes del Sistema → Notificaciones.'); });
 }
-if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); } }).catch(() => undefined);
+// «Llamarme por mi nombre» en el navegador (solo dispositivos del dueño; en la app de Mac lo hace la propia app): el
+// navegador reconoce «Javi…» dentro del equipo, sin gastar escucha, y la orden entra como texto. Se recuerda en este
+// navegador; tras recargar hace falta un toque en la página (el navegador lo exige para el micrófono y el sonido).
+async function webEar() {
+  if (window.__javiMac || !window.isSecureContext) return;
+  const e = createWebEar({ onCall: (orden) => { void window.__javiLlamado(orden); }, onChange: (on, why) => { paint(); if (!on && why) chat.note(why === 'not-allowed' ? 'Sin permiso de micrófono no puedo oír mi nombre.' : 'Este navegador dejó de reconocer en el equipo: el llamado por nombre quedó apagado.'); } });
+  if (!(await e.check())) return; // este navegador no reconoce español en el equipo: no se ofrece (nunca se usa su servicio en línea)
+  const saved = () => { try { return localStorage.getItem('oido') === '1'; } catch { return false; } };
+  const save = (v) => { try { if (v) localStorage.setItem('oido', '1'); else localStorage.removeItem('oido'); } catch { /* sin almacenamiento */ } };
+  let btn;
+  function paint() {
+    if (btn) { btn.textContent = e.on ? 'Por nombre: sí' : 'Llamarme por mi nombre'; btn.setAttribute('aria-pressed', String(e.on)); }
+    if (live || connecting || dormant || armed) return; // el letrero de espera solo cambia con la conversación cerrada
+    $('gate').classList.toggle('standby', e.on);
+    $('gate-text').textContent = e.on ? 'Di «Javi…» y lo que necesitas' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
+  }
+  ear = e;
+  btn = chat.action('Llamarme por mi nombre', () => { if (e.on) { e.stop(); save(false); } else { e.start(); save(true); if (live) e.pause(); chat.note('Listo: di «Javi…» y lo que necesitas. El nombre lo reconoce este navegador, sin gastar escucha.'); } });
+  if (saved()) addEventListener('pointerdown', () => { if (!e.on) { e.start(); if (live) e.pause(); } }, { once: true, capture: true });
+}
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); } }).catch(() => undefined);
 
 function startSession() {
   if (live || connecting) return;
@@ -609,7 +639,7 @@ if (DEMO_PAGE) {
 // Barra de la videollamada. Colgar cierra la conversacion y exige un toque para volver (no reabre con la voz).
 let micMuted = false;
 const call = createCall($('call'), $('self'), {
-  hang() { armed = false; closeReason = ''; socket?.close(); shutdown(''); },
+  hang() { armed = false; closeReason = ''; keepHold = false; socket?.close(); shutdown(''); },
   look() { socket?.send({ type: 'look_now' }); },
   mute(on) { micMuted = on; $('mic').classList.toggle('muted', on); $('mic').lastChild.textContent = on ? 'Micrófono en silencio' : 'Micrófono activo'; },
 });
@@ -620,9 +650,9 @@ function onMicChunk(buffer) {
   if (live) {
     const now = performance.now();
     if (state === 'speaking' || state === 'thinking') lastTalk = now;
-    if (MAC_SHORT) {
+    if (shortMode()) {
       if (state !== 'listening' || suspended || work || music.active || !mini.quiet) macQuiet = now; // hablando, pensando, con encargo, música o una tarjeta en pantalla: no se cierra
-      else if (now - macQuiet > MAC_QUIET_MS) { armed = false; closeReason = ''; socket?.close(); shutdown(''); return; }
+      else if (now - macQuiet > quietMs()) { armed = false; closeReason = ''; keepHold = true; socket?.close(); shutdown('', true); return; }
     }
     let out = 0;
     if (!gate) { socket.sendAudio(buffer); out = 1; } else for (const b of gate.push(buffer, ecoMode(now))) { socket.sendAudio(b); out++; }
