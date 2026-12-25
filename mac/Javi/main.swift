@@ -105,7 +105,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             } else if let vol = ProcessInfo.processInfo.environment["JAVI_PRUEBA_ACCIONES"] {
                 // Le habla a la app como lo haría la página: qué permite, y que niega lo que no está en su lista. No abre nada.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                    self.web.callAsyncJavaScript("const app = webkit.messageHandlers.javi; let n = 900; const ask = (m) => new Promise((r) => { const id = ++n, prev = window.__javiMacReply; window.__javiMacReply = (i, x) => { if (i === id) r(x); else if (prev) prev(i, x); }; app.postMessage({ ...m, id }); setTimeout(() => r({ sinRespuesta: true }), 9000); }); const o = {}; o.caps = await ask({ tipo: 'capacidades' }); o.calculadora = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'calculadora' }); o.notas = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'Notas' }); o.noExiste = await ask({ tipo: 'accion', accion: 'abrir_app', nombre: 'Aplicacion Que No Existe' }); o.http = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'http://example.com' }); o.archivo = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'file:///etc/passwd' }); o.atajoNoPermitido = await ask({ tipo: 'accion', accion: 'atajo', nombre: 'Atajo que nadie permitió' }); o.volumenIgual = await ask({ tipo: 'accion', accion: 'volumen', nivel: Number(vol) }); o.cambioRaro = await ask({ tipo: 'accion', accion: 'volumen', cambio: 'explotar' }); o.cerrar = await ask({ tipo: 'accion', accion: 'cerrar_app', nombre: 'Safari' }); const pp = await ask({ tipo: 'accion', accion: 'portapapeles_leer' }); o.portapapeles = { ok: pp.ok, largo: pp.ok ? String(pp.text || '').length : 0, motivo: pp.ok ? '' : pp.text }; o.pantalla = await ask({ tipo: 'accion', accion: 'pantalla' }).then((r) => ({ ok: r.ok, text: r.text, kb: r.image ? Math.round(r.image.length * 0.75 / 1024) : 0 })); o.ponerVacio = await ask({ tipo: 'accion', accion: 'portapapeles_poner', texto: '' }); o.puente = typeof window.__javiMacCaps; return JSON.stringify(o);", arguments: ["vol": vol], in: nil, in: .page) { r in
+                    self.web.callAsyncJavaScript("const app = webkit.messageHandlers.javi; let n = 900; const ask = (m) => new Promise((r) => { const id = ++n, prev = window.__javiMacReply; window.__javiMacReply = (i, x) => { if (i === id) r(x); else if (prev) prev(i, x); }; app.postMessage({ ...m, id }); setTimeout(() => r({ sinRespuesta: true }), 9000); }); const o = {}; o.caps = await ask({ tipo: 'capacidades' }); o.calculadora = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'calculadora' }); o.notas = await ask({ tipo: 'accion', accion: 'buscar_app', nombre: 'Notas' }); o.noExiste = await ask({ tipo: 'accion', accion: 'abrir_app', nombre: 'Aplicacion Que No Existe' }); o.http = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'http://example.com' }); o.archivo = await ask({ tipo: 'accion', accion: 'abrir_pagina', direccion: 'file:///etc/passwd' }); o.atajoNoPermitido = await ask({ tipo: 'accion', accion: 'atajo', nombre: 'Atajo que nadie permitió' }); o.volumenIgual = await ask({ tipo: 'accion', accion: 'volumen', nivel: Number(vol) }); o.cambioRaro = await ask({ tipo: 'accion', accion: 'volumen', cambio: 'explotar' }); o.cerrar = await ask({ tipo: 'accion', accion: 'cerrar_app', nombre: 'Safari' }); const ba = await ask({ tipo: 'accion', accion: 'buscar_archivo', texto: 'pdf' }); o.archivos = { ok: ba.ok, cuantos: ba.ok ? JSON.parse(ba.text || '[]').length : 0, campos: ba.ok && JSON.parse(ba.text || '[]')[0] ? Object.keys(JSON.parse(ba.text)[0]).join(',') : '', rutas: (ba.text || '').includes('Users'), motivo: ba.ok ? '' : ba.text }; o.abrirMalo = await ask({ tipo: 'accion', accion: 'abrir_archivo', numero: 99 }); o.buscarVacio = await ask({ tipo: 'accion', accion: 'buscar_archivo', texto: '..' }); const pp = await ask({ tipo: 'accion', accion: 'portapapeles_leer' }); o.portapapeles = { ok: pp.ok, largo: pp.ok ? String(pp.text || '').length : 0, motivo: pp.ok ? '' : pp.text }; o.pantalla = await ask({ tipo: 'accion', accion: 'pantalla' }).then((r) => ({ ok: r.ok, text: r.text, kb: r.image ? Math.round(r.image.length * 0.75 / 1024) : 0 })); o.ponerVacio = await ask({ tipo: 'accion', accion: 'portapapeles_poner', texto: '' }); o.puente = typeof window.__javiMacCaps; return JSON.stringify(o);", arguments: ["vol": vol], in: nil, in: .page) { r in
                         if case .success(let v) = r { self.micPrueba = String(describing: v) } else { self.micPrueba = "error al evaluar: \(r)" }
                     }
                 }
@@ -231,13 +231,44 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         web.evaluateJavaScript("window.__javiMacCaps && window.__javiMacCaps(\(accionesOn ? t : "null"))")
     }
     /// Ejecuta un programa del sistema con argumentos fijos (sin shell) y un tope de tiempo. Devuelve el código y lo que escribió.
-    func correr(_ ruta: String, _ args: [String], segundos: Double) -> (Int32, String) {
+    func correr(_ ruta: String, _ args: [String], segundos: Double, tope limite: Int = 8000) -> (Int32, String) {
         let p = Process(), salida = Pipe(); p.executableURL = URL(fileURLWithPath: ruta); p.arguments = args; p.standardOutput = salida; p.standardError = salida
         do { try p.run() } catch { return (-1, "no se pudo iniciar") }
         let tope = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + segundos, execute: tope)
         let datos = salida.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); tope.cancel()
-        return (p.terminationStatus, String(data: datos.prefix(8000), encoding: .utf8) ?? "")
+        return (p.terminationStatus, String(decoding: datos.prefix(limite), as: UTF8.self))
+    }
+    // ---------- buscar y abrir archivos ----------
+    // Solo por nombre, solo en las carpetas que Javier marcó (de fábrica Documentos, Descargas y Escritorio). A la página
+    // y al servidor van el nombre, la carpeta relativa y la fecha; la ruta completa se queda aquí. No se lee el contenido.
+    var archivos: [URL] = []
+    var archivosAt = Date.distantPast
+    static let carpetasBase: [(String, FileManager.SearchPathDirectory)] = [("Documentos", .documentDirectory), ("Descargas", .downloadsDirectory), ("Escritorio", .desktopDirectory)]
+    func carpetaOn(_ nombre: String) -> Bool { (prefs.dictionary(forKey: "archivos.carpetas") as? [String: Bool])?[nombre] ?? true }
+    func carpetasBusqueda() -> [(String, URL)] {
+        App.carpetasBase.compactMap { par in carpetaOn(par.0) ? FileManager.default.urls(for: par.1, in: .userDomainMask).first.map { (par.0, $0) } : nil }
+    }
+    func permitida(_ u: URL) -> Bool { let p = u.standardizedFileURL.path; return carpetasBusqueda().contains { p.hasPrefix($0.1.standardizedFileURL.path + "/") } }
+    /// Hasta 8 archivos cuyo nombre trae todas las palabras, los más recientes primero. Usa el buscador del Mac (mdfind).
+    func buscarArchivos(_ palabras: [String], _ carpetas: [(String, URL)]) -> [(URL, Date, String)] {
+        let consulta = palabras.map { "kMDItemFSName == \"*\($0)*\"cd" }.joined(separator: " && ")   // las palabras son solo letras y números
+        var todos: [(URL, Date, String)] = []
+        for (nombre, base) in carpetas {
+            let (c, salida) = correr("/usr/bin/mdfind", ["-onlyin", base.path, consulta], segundos: 6, tope: 200_000)
+            guard c == 0 else { continue }
+            for linea in salida.split(separator: "\n").prefix(400) {
+                let u = URL(fileURLWithPath: String(linea)), rel = String(u.deletingLastPathComponent().path.dropFirst(base.path.count))
+                if u.lastPathComponent.hasPrefix(".") || rel.contains("/.") || rel.contains("/node_modules") || rel.contains(".app/") || rel.contains(".photoslibrary") { continue }
+                guard let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .isDirectoryKey]), v.isDirectory != true, let fecha = v.contentModificationDate else { continue }
+                todos.append((u, fecha, nombre + rel))
+            }
+        }
+        return Array(todos.sorted { $0.1 > $1.1 }.prefix(8))
+    }
+    @objc func mCarpeta(_ s: NSMenuItem) {
+        var d = (prefs.dictionary(forKey: "archivos.carpetas") as? [String: Bool]) ?? [:]
+        d[s.title] = !carpetaOn(s.title); prefs.set(d, forKey: "archivos.carpetas")
     }
     func todosLosAtajos() -> [String] {
         let (c, t) = correr("/usr/bin/shortcuts", ["list"], segundos: 5)
@@ -289,6 +320,27 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
             }
         case "bloquear":
             DispatchQueue.global().async { let (c, _) = self.correr("/usr/bin/pmset", ["displaysleepnow"], segundos: 8); listo(c == 0, c == 0 ? "apagué la pantalla (queda bloqueada si tu Mac pide la clave al volver)" : "no se pudo apagar la pantalla") }
+        case "buscar_archivo":                                     // por nombre, solo en las carpetas que Javier permitió
+            let palabras = ((d["texto"] as? String) ?? "").split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 2 }.prefix(5)
+            guard !palabras.isEmpty else { listo(false, "faltan palabras del nombre"); return }
+            let carpetas = carpetasBusqueda()
+            guard !carpetas.isEmpty else { listo(false, "no hay carpetas permitidas para buscar (icono de las gafas → «Carpetas donde puede buscar archivos»)"); return }
+            DispatchQueue.global().async {
+                let hallados = self.buscarArchivos(Array(palabras), carpetas)
+                DispatchQueue.main.async {
+                    self.archivos = hallados.map { $0.0 }; self.archivosAt = Date()
+                    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+                    let lista = hallados.map { ["nombre": String($0.0.lastPathComponent.prefix(120)), "carpeta": String($0.2.prefix(80)), "fecha": f.string(from: $0.1)] }
+                    let j = (try? JSONSerialization.data(withJSONObject: lista)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+                    listo(true, j)
+                }
+            }
+        case "abrir_archivo":                                      // solo uno de la última lista (10 minutos)
+            let n = (d["numero"] as? NSNumber)?.intValue ?? 0
+            guard Date().timeIntervalSince(archivosAt) < 600, n >= 1, n <= archivos.count else { listo(false, "ese número no está en la última búsqueda (o ya pasó mucho tiempo): hay que buscar otra vez"); return }
+            let u = archivos[n - 1]
+            guard FileManager.default.fileExists(atPath: u.path), self.permitida(u) else { listo(false, "ese archivo ya no está ahí"); return }
+            listo(NSWorkspace.shared.open(u), "abrí \(u.lastPathComponent.prefix(80))")
         case "portapapeles_leer":                                  // solo texto, y solo cuando Javier lo pide
             guard let t = NSPasteboard.general.string(forType: .string), !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { listo(false, "el portapapeles no tiene texto"); return }
             listo(true, String(t.prefix(8000)))
@@ -394,6 +446,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         m.addItem(item("Permitir acciones en este Mac", #selector(mAcciones(_:))))
         m.addItem(item("Permitir ver mi pantalla cuando lo pido", #selector(mPantalla(_:))))
         m.addItem(item("Probar si me oyes decir «Javi»…", #selector(mOido)))
+        let ci = NSMenuItem(title: "Carpetas donde puede buscar archivos", action: nil, keyEquivalent: ""), cm = NSMenu()
+        for par in App.carpetasBase { cm.addItem(item(par.0, #selector(mCarpeta(_:)))) }
+        ci.submenu = cm; m.addItem(ci)
         let ai = NSMenuItem(title: "Atajos que puede usar el avatar", action: nil, keyEquivalent: ""); menuAtajos.delegate = self; ai.submenu = menuAtajos; m.addItem(ai)
         m.addItem(.separator())
         m.addItem(item("Llamarlo por su nombre («Javi…»)", #selector(mNombre(_:)))); m.addItem(item("Oírme también con el avatar oculto", #selector(mNombreOculto(_:))))
@@ -646,6 +701,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelega
         if i.action == #selector(mEncima(_:)) { i.state = encima ? .on : .off }
         if i.action == #selector(mEscuchar(_:)) { i.state = escuchar ? .on : .off }
         if i.action == #selector(mNombre(_:)) { i.state = nombre ? .on : .off }
+        if i.action == #selector(mCarpeta(_:)) { i.state = carpetaOn(i.title) ? .on : .off; return accionesOn }
         if i.action == #selector(mNombreOculto(_:)) { i.state = nombreOculto ? .on : .off; return nombre }
         if i.action == #selector(mAtravesar(_:)) { i.state = atravesar ? .on : .off }
         if i.action == #selector(mAcciones(_:)) { i.state = accionesOn ? .on : .off }

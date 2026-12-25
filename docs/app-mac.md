@@ -160,6 +160,7 @@ Dentro de la app nativa, y solo en modo dueño, le puedes pedir por voz o por el
 | «Súbele», «bájale», «pon el volumen en 40», «silencia» | Cambia el volumen del Mac. |
 | «Bloquea la pantalla» | Apaga la pantalla; queda bloqueada si tu Mac pide la clave al volver. |
 | «Resume lo que copié», «déjamelo listo para pegar» | Lee o deja texto en el portapapeles. |
+| «Búscame el contrato de arriendo», «abre el dos» | Busca archivos por nombre en las carpetas permitidas y abre el que elijas. |
 | «¿Qué atajos puedes usar?» | Te dice los atajos que le permitiste. |
 | «Corre mi atajo de modo trabajo» | Ejecuta ese atajo de la app Atajos. |
 
@@ -171,6 +172,11 @@ tu espacio de trabajo, mandar un mensaje.
 **Cómo se protege:**
 - El servidor no ejecuta nada en tu Mac: pide la acción y la **app** decide contra su lista, que vive en tu computador.
   No se pueden agregar acciones desde una conversación.
+- **Buscar archivos.** Busca solo por **nombre**, con el buscador del Mac, y solo en las carpetas marcadas en el icono de
+  las gafas → «Carpetas donde puede buscar archivos» (de fábrica Documentos, Descargas y Escritorio). Muestra hasta ocho,
+  los más recientes primero, y abre el que digas por su número. Hacia el servidor y el modelo van el nombre, la carpeta
+  y la fecha; la ruta completa se queda en el Mac. No lee el contenido, no mueve ni borra. El nombre de un archivo es un
+  dato: si trae instrucciones, el avatar no las sigue.
 - No hay más acciones que las de la tabla: no cierra aplicaciones, no escribe ni hace clic, no abre archivos.
   El portapapeles solo se lee cuando lo pides, y solo texto.
 - Nunca en un aviso automático, ni en la misma respuesta en que el avatar leyó un correo, una página o un archivo.
