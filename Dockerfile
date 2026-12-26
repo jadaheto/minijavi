@@ -7,7 +7,7 @@ COPY tsconfig.json ./
 COPY scripts ./scripts
 COPY src ./src
 COPY public ./public
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && node scripts/vosk-modelo.mjs && npm prune --omit=dev
 
 # --- ejecucion ---
 FROM node:22-alpine

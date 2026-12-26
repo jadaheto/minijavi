@@ -452,7 +452,7 @@ escritorio), en la cabecera del chat aparece «Llamarme por mi nombre». Encendi
 - Queda recordado en ese navegador, pero tras recargar la página hace falta un toque en cualquier parte (el navegador lo
   exige para el micrófono y el sonido).
 - Nunca se usa el servicio de voz en línea del navegador. Si el navegador no reconoce en el equipo, el botón no aparece.
-  Se comprueba en `https://yo.minijavi.com/oido.html`.
+  Hoy eso se cumple en Chrome de escritorio; el navegador del Tesla no lo trae.
 
 En la app nativa se le puede llamar por su nombre («Javi, …»): el nombre lo oye el Mac por sí solo, sin gastar escucha, y la orden entra como texto (icono de las gafas → «Llamarlo por su nombre»; apagado de fábrica).
 

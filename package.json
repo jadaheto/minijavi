@@ -5,6 +5,7 @@
   "description": "Avatar 3D parlante: NestJS + Three.js + Deepgram + DeepSeek + ElevenLabs",
   "scripts": {
     "vendor": "node scripts/copy-vendor.mjs",
+    "vosk": "node scripts/vosk-modelo.mjs",
     "build": "tsc -p tsconfig.json && node scripts/copy-vendor.mjs",
     "start": "node dist/main.js",
     "dev": "npm run build && node dist/main.js",
@@ -55,6 +56,7 @@
     "gsap": "^3.15.1",
     "lightweight-charts": "^5.4.0",
     "three": "^0.187.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vosk-browser": "^0.0.8"
   }
 }

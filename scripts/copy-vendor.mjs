@@ -27,4 +27,7 @@ for (const [pkg, f] of fonts) { mkdirSync(join(root, 'public', 'vendor', 'fonts'
 // enlace a tradingview.com en la página: los pone el panel (logo `attributionLogo` y la línea de crédito).
 mkdirSync(join(root, 'public', 'vendor', 'lightweight-charts'), { recursive: true });
 for (const f of ['dist/lightweight-charts.standalone.production.mjs', 'LICENSE']) cpSync(join(root, 'node_modules', 'lightweight-charts', f), join(root, 'public', 'vendor', 'lightweight-charts', f.replace('dist/', '')));
+// Vosk en el navegador (Apache-2.0): reconocimiento de voz dentro de la página, para la prueba del oído en el carro.
+mkdirSync(join(root, 'public', 'vendor', 'vosk'), { recursive: true });
+cpSync(join(root, 'node_modules', 'vosk-browser', 'dist', 'vosk.js'), join(root, 'public', 'vendor', 'vosk', 'vosk.js'));
 console.log(`vendor: ${files.length} archivos de three, ${gsap.length} de gsap y ${fonts.length} tipografías copiados`);

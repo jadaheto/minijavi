@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Prueba del oído en el carro · Javi</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 20px; background: #101418; color: #e8edf2; font: 18px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 24px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 24px 0 8px; color: #9fb0c0; font-weight: 600; }
+  p { margin: 6px 0; } .muted { color: #9fb0c0; font-size: 15px; }
+  .fila { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+  button { font: inherit; font-weight: 600; padding: 14px 20px; min-height: 52px; border-radius: 12px; border: 0; background: #3987e5; color: #fff; }
+  button.sec { background: #263038; color: #e8edf2; } button:disabled { opacity: .45; }
+  #oigo, #llamado { min-height: 1.5em; padding: 12px 14px; border-radius: 12px; background: #182028; margin: 8px 0; overflow-wrap: anywhere; }
+  #llamado { font-weight: 700; }
+  #codigo { font: 700 22px/1.4 ui-monospace, Menlo, Consolas, monospace; padding: 16px; border-radius: 12px; background: #0a0d11; border: 1px solid #3987e5; overflow-wrap: anywhere; }
+  #ua { font-size: 13px; color: #7d8d9c; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prueba del oído en el carro</h1>
+  <p class="muted">Prueba un reconocimiento de voz que corre dentro de esta página (Vosk, 40 MB que se descargan una vez). Lo que oye no sale del navegador y no se guarda.</p>
+  <div class="fila">
+    <button id="b-todo" type="button">Cargar y probar</button>
+    <button id="b-corto" type="button" class="sec">Probar solo con el nombre</button>
+    <button id="b-parar" type="button" class="sec" disabled>Parar</button>
+  </div>
+  <p id="estado" class="muted" role="status">Toca «Cargar y probar», acepta el micrófono y di varias veces «Javi, ¿qué hora es?». Déjalo un par de minutos, si puedes con el carro andando.</p>
+  <div id="oigo" aria-live="polite"></div>
+  <div id="llamado" aria-live="polite"></div>
+  <h2>Código para Claude</h2>
+  <p class="muted">Tómale una foto después de probar.</p>
+  <div id="codigo"></div>
+  <p id="ua"></p>
+</main>
+<script src="vendor/vosk/vosk.js"></script>
+<script type="module" src="js/oido-vosk.js"></script>
+</body>
+</html>
