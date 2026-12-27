@@ -21,6 +21,7 @@ import { createCompact } from './compacto.js';
 import { createMac } from './mac.js';
 import { createMini } from './mini.js';
 import { createWebEar } from './oido-web.js';
+import { createCarEar } from './oido-carro.js';
 import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
@@ -222,9 +223,13 @@ let gate = null, lastTalk = 0;
 // Lo mismo vale en el navegador con «Llamarme por mi nombre» encendido (el nombre lo reconoce el propio navegador).
 // Se resuelve cuando ya se sabe si este es un dispositivo del dueño (la app puede llamar a la página apenas carga).
 const ownerKnown = (() => { let done = () => undefined; const wait = new Promise((r) => { done = r; }); return { wait, done: () => done() }; })();
+let carOwner = false; // modo carro en un dispositivo del dueño
+let wasCalled = false; // esta conversación se abrió porque lo llamaron por su nombre (oído del carro)
 let keepHold = false; // el cierre corto ya ocurrió: los cierres que le siguen (el del socket) tampoco quitan lo que hay en pantalla
 let ear = null; // oído del navegador (solo dispositivos del dueño, solo si el navegador reconoce en el equipo)
-const shortMode = () => !!window.__javiMac || !!ear?.on, quietMs = () => (window.__javiNombre || ear?.on ? 8000 : 20000);
+// Modo carro: el oído que reconoce el nombre dentro de la página (Vosk), para navegadores sin reconocimiento propio.
+let carEar = null, carEarTried = false, calledNow = false;
+const shortMode = () => !!window.__javiMac || !!ear?.on || !!carEar?.on, quietMs = () => (window.__javiNombre || ear?.on || carEar?.on ? 8000 : 20000);
 const tellApp = (m) => { try { window.webkit?.messageHandlers?.javi?.postMessage(m); } catch { /* fuera de la app */ } };
 let macQuiet = 0;
 const ecoMode = (now) => !!gate && (suspended || ((!!work || music.active || car) && state === 'listening' && now - lastTalk > 20000));
@@ -339,7 +344,7 @@ function onMessage(msg) {
       if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
       live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now(); macQuiet = lastTalk;
-      keepHold = false; ear?.pause(); tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
+      keepHold = false; ear?.pause(); carEar?.pause(); tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
       if (car && msg.owner && !msg.byName) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
@@ -454,8 +459,10 @@ function onMessage(msg) {
 function shutdown(message, keepPanels = false) {
   // App de Mac sin «escuchar siempre mi nombre»: al cerrarse la conversación no queda oyendo ni se reabre sola con la voz.
   // Se suelta el micrófono (se apaga el punto naranja de macOS); para volver hay que llamarlo con la tecla o tocarlo.
-  if (shortMode() && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
-  ear?.resume(); // el navegador vuelve a oír el nombre
+  // En el carro el micrófono sigue abierto, pero solo hacia el oído de la página: no hay conversación ni sale audio.
+  if (carEar?.on && !dormant) armed = false;
+  else if (shortMode() && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
+  ear?.resume(); carEar?.resume(); // el navegador vuelve a oír el nombre
   tellApp({ tipo: 'conversacion', viva: false }); // la app vuelve a oír el nombre por su cuenta
   live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
@@ -467,7 +474,7 @@ function shutdown(message, keepPanels = false) {
   setState(dormant ? 'away' : 'idle'); if (!dormant) { setActivity(null); if (!keep) backdrop.show(null); }
   setSub('sub-user', ''); setSub('sub-avatar', '');
   $('mic').hidden = true; $('owner').hidden = true; $('demo').hidden = true; $('gate').hidden = false;
-  const called = !dormant && (!!ear?.on || !!window.__javiNombre); // esperando que lo llamen por su nombre
+  const called = !dormant && (!!ear?.on || !!carEar?.on || !!window.__javiNombre); // esperando que lo llamen por su nombre
   $('gate').classList.toggle('standby', armed || called);
   $('gate-text').textContent = dormant ? 'Estoy suspendido. Toca la pantalla para despertarme.' : called && !armed ? 'Di «Javi…» y lo que necesitas' : armed ? (message || STANDBY_TEXT) : DEMO_PAGE || NEGOCIO ? 'Toca para hablar con el asistente. El navegador te pedirá permiso para usar el micrófono.' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
   $('gate-error').textContent = armed ? '' : (message || '');
@@ -595,13 +602,16 @@ async function webEar() {
   if (saved()) addEventListener('pointerdown', () => { if (!e.on) { e.start(); if (live) e.pause(); } }, { once: true, capture: true });
 }
 if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); watchFocus(); } }).catch(() => undefined).finally(() => ownerKnown.done());
+// En modo carro no hay chat a la vista, pero sí hace falta saber si es un dispositivo del dueño: solo entonces la orden que
+// oyó el oído del carro entra como texto.
+else if (CAR) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { carOwner = r.ok; }).catch(() => undefined).finally(() => ownerKnown.done());
 else ownerKnown.done();
 
 function startSession() {
   if (live || connecting) return;
   connecting = true; closeReason = '';
   socket?.close();
-  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}), ...(window.__javiMac ? { mini: true } : {}) });
+  socket = connect($('code').value, visitorId(), { onMessage, onClose: ({ wasReady }) => shutdown(closeReason || (wasReady ? '' : 'No pude conectar. Intenta de nuevo.')) }, { ...(DEMO_PAGE ? { demoPage: DEMO_PAGE } : CAR ? { car: true, ...(wasCalled ? { called: true } : {}) } : {}), ...(diag ? { diag: true } : {}), ...(mac?.caps ? { mac: mac.caps } : {}), ...(window.__javiMac ? { mini: true } : {}) });
   void mac?.refresh(); // para la próxima conversación, por si cambiaron los atajos permitidos
 }
 
@@ -692,6 +702,7 @@ function onMicChunk(buffer) {
     return;
   }
   diag?.chunk(buffer, false);
+  if (carEar?.on && !connecting && !dormant) { carEar.feed(buffer); return; } // en el carro, esperando el nombre: el audio se queda en la página
   if (!armed || dormant) return; // suspendido sin sesion: no se oye nada; solo despierta con un toque
   prebuffer.push(buffer); if (prebuffer.length > 50) prebuffer.shift(); // ~2 s
   if (connecting || performance.now() < retryAt) { loud = 0; return; }
@@ -708,10 +719,11 @@ function onMicChunk(buffer) {
 // queda abierto unos segundos para seguir. Sin modo dueño solo se abre la conversación.
 window.__javiLlamado = async (orden) => {
   await Promise.race([ownerKnown.wait, new Promise((r) => setTimeout(r, 3000))]); // recién cargada, aún no se sabe si es un dispositivo del dueño
-  const t = String(orden ?? '').replace(/\s+/g, ' ').trim().slice(0, 300), typed = !!t && chat.shown;
+  const t = String(orden ?? '').replace(/\s+/g, ' ').trim().slice(0, 300), typed = !!t && (chat.shown || carOwner);
   if (live) { if (typed) socket?.send({ type: 'text', text: t, files: [] }); return 'viva'; }
   if (connecting) return 'abriendo';
   if (typed) { pendingText = t; pendingFiles = []; }
+  calledNow = true; // lo llamaron por su nombre: la conversación se abre ya (y en el carro, con la ventana para seguir)
   await begin();
   return typed ? 'enviado' : 'abierta';
 };
@@ -724,7 +736,16 @@ async function begin() {
     await audioCtx.resume();
     serverPlayer ??= new SpeechPlayer(audioCtx); player ??= serverPlayer; serverPlayer.setMuted(voiceMuted);
     if (!mic) { mic = await startMic(audioCtx, onMicChunk); diag?.mic(audioCtx.sampleRate, mic.settings); }
-    armed = true; retryAt = 0; dormant = false;
+    // Modo carro: tras el primer toque se prepara el oído de la página. Si queda listo, no se abre conversación: se espera
+    // a que digan «Javi…». Si no carga (sin red, navegador sin soporte), el modo carro sigue como siempre.
+    const fromCall = calledNow; calledNow = false;
+    if (CAR && !fromCall && !carEar?.on && !carEarTried) {
+      carEarTried = true; $('gate-text').textContent = 'Preparando el oído del carro…';
+      const e = createCarEar({ onCall: (orden) => { void window.__javiLlamado(orden); } });
+      if (await e.load()) carEar = e;
+    }
+    if (CAR && !fromCall && carEar?.on) { dormant = false; shutdown(''); return; } // queda esperando el nombre, sin conversación
+    armed = !carEar?.on; retryAt = 0; dormant = false; wasCalled = fromCall;
     startSession();
   } catch (e) {
     armed = false;

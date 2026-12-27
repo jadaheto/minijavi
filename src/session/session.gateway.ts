@@ -645,6 +645,9 @@ export class SessionGateway implements OnGatewayConnection {
         if (this.active >= this.cfg.maxSessions) { this.send(client, { type: 'error', reason: 'ocupado' }); client.close(4429, 'ocupado'); return; }
         if (!s.owner && this.memory.valid(msg.visitor)) s.visitor = msg.visitor;
         if (msg.car === true && !internal) s.car = true; // modo carro: lo pide la pagina con ?carro=1
+        // El oído del carro ya oyó «Javi» en la página y por eso abrió la conversación: la ventana para seguir sin repetir
+        // el nombre empieza abierta (si no, tocaría decir «Javi» dos veces). Solo abre esa ventana una vez.
+        if (s.car && msg.called === true && !internal) s.lastTurnEnd = Date.now();
         // App de Mac, «escuchar siempre mi nombre»: solo el dueño dentro de su app. Usa la compuerta del modo carro.
         if (msg.nombre === true && msg.mini === true && !internal && s.owner && !s.gadget && !this.biz?.on) { s.car = true; s.byName = true; }
         // App de Mac del dueño: acciones en su computador. Solo dueño, con pantalla y fuera del modo negocio; la app decide qué se puede.

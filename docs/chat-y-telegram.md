@@ -441,6 +441,21 @@ la transcripción; no van en el respaldo diario. `REUNIONES=0` lo apaga.
 - En el Mac, si tienes permitido un atajo de No molestar o Concentración, el avatar lo ejecuta antes de arrancar el reloj.
 - Sirve por voz, por el chat, por Telegram y por WhatsApp. Las sesiones no van en el respaldo diario.
 
+### Modo carro: «Javi…» sin gastar escucha
+
+Con `https://yo.minijavi.com/?carro=1` (pensado para el navegador del Tesla), tras el primer toque la página prepara un
+reconocimiento de voz que corre **dentro del navegador** (Vosk; descarga 40 MB la primera vez y los guarda).
+
+- Mientras espera no hay conversación abierta ni sale audio: el micrófono solo alimenta ese reconocimiento. El letrero
+  dice «Di «Javi…» y lo que necesitas».
+- «Javi, ¿cuánta batería tengo?»: en tu dispositivo de dueño la orden entra como texto y el avatar responde. Quedan
+  8 segundos para seguir sin repetir el nombre; luego la conversación se cierra y vuelve a esperar.
+- Si después de «Javi» entendió menos de dos palabras, no ejecuta nada: abre la conversación y te escucha normal.
+- Si el reconocimiento no carga (sin red al abrir, navegador sin soporte), el modo carro funciona como antes: con el
+  servicio de escucha y la compuerta del micrófono.
+- Con música sonando puede oír la letra; si una canción dice algo parecido a «Javi», se abrirá una conversación.
+- La página de prueba sigue en `https://yo.minijavi.com/oido-vosk.html`.
+
 ### Llamarlo por su nombre en el navegador
 
 En un dispositivo del dueño, si el navegador puede reconocer voz **dentro del equipo** (hoy comprobado en Chrome de
