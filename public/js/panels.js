@@ -455,7 +455,7 @@ function papel(msg) {
   }
   if (!(msg.open || []).length) wrap.append(el('p', 'cr-empty', 'No hay posiciones abiertas.'));
   if ((msg.closed || []).length) {
-    const ul = el('ul', 'pp-closed'); const WHY = { perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };
+    const ul = el('ul', 'pp-closed'); const WHY = { parada: 'cierra todo', perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };
     for (const c of msg.closed) { const li = el('li', c.pnl ? (c.pnl.pnl > 0 ? 'ok' : c.pnl.pnl < 0 ? 'bad' : '') : ''); li.append(el('span', '', `#${c.id} ${c.name}${c.reason ? ` · ${WHY[c.reason] || c.reason}` : c.auto ? '' : ' · cerrada por ti'}${c.real !== undefined ? ` · real ${usdSigned(c.real)}` : ''}`), el('b', '', c.pnl ? `${c.pnl.pct > 0 ? '+' : ''}${num(c.pnl.pct, 1)} %` : '—')); ul.append(li); }
     wrap.append(el('h4', 'pp-sub', 'Cerradas'), ul);
   }
@@ -519,6 +519,8 @@ function trabajo(msg) {
 // ---- Fusible cripto: los límites que rigen, lo que cambia mañana y las últimas decisiones (PASS / BLOCK) ----
 function fusible(msg) {
   const wrap = el('div', 'pnl-fuse');
+  if (msg.stop?.kill) wrap.append(el('p', 'fz-bad', 'KILL activo: no se abre nada. Solo tú lo quitas, borrando el archivo KILL en el servidor.'));
+  else if (msg.stop?.paused) wrap.append(el('p', 'fz-warn', 'Cripto en pausa: no hay posiciones nuevas; las salidas siguen. Se quita con «sigue cripto».'));
   if (!msg.ok) { wrap.append(el('p', 'fz-bad', `Sin límites válidos: ${msg.error || 'no se pudieron leer'}. Hoy no se abre ninguna posición nueva; las salidas siguen funcionando.`)); }
   else {
     const top = el('div', 'fz-top'); const big = el('section', 'fz-big'); big.append(el('small', '', 'Cada posición nueva, como máximo'), el('b', '', `${num(msg.ticketUsd, 2)} USD`)); top.append(big);

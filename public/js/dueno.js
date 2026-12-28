@@ -996,9 +996,10 @@ async function loadCripto(keep) {
     const LBL = { bank_usd: 'Banco', ticket_pct: 'Ticket (% del banco por posición)', max_abiertas: 'Máximo de posiciones abiertas', stop_diario_pct: 'Pérdida máxima del día (% del banco)', stop_semanal_pct: 'Pérdida máxima de 7 días (% del banco)', perdidas_seguidas: 'Pérdidas seguidas (24 h de pausa y 10 a media talla)', tope_costos_pct: 'Costo máximo de entrar y salir', tope_pool_pct: 'Máximo de la liquidez del pool', horario: 'Horario', zona: 'Zona horaria' };
     const unit = (k, v) => (k === 'bank_usd' ? `${v} USD` : /_pct$/.test(k) ? `${v} %` : String(v));
     const st = FZ.state || {}, eff = (st.effective || {})[FZ.strategy], file = (st.file || {})[FZ.strategy] || {};
-    $('cr-fuse-note').textContent = !st.ok || !eff
+    const halt = FZ.stop?.kill ? 'KILL ACTIVO: no se abre nada. Para quitarlo, borra el archivo KILL en la carpeta cripto del servidor. ' : FZ.stop?.paused ? 'EN PAUSA: no hay posiciones nuevas; las salidas siguen. Se quita diciendo «sigue cripto» en la página del avatar. ' : '';
+    $('cr-fuse-note').textContent = halt + (!st.ok || !eff
       ? `SIN LÍMITES VÁLIDOS: ${st.error || 'la estrategia no tiene límites vigentes hoy'}. No se abre ninguna posición nueva; las salidas siguen funcionando.`
-      : `El fusible es código: corre después del comité y decide si se abre una posición y de qué tamaño. Techos fijos: un token ${FZ.ceil.tokenPct} % del banco, todo lo abierto ${FZ.ceil.totalPct} %. Endurecer: por voz o chat, aplica ya. Aflojar: solo editando limits.json en el servidor, y cuenta desde mañana.`;
+      : `El fusible es código: corre después del comité y decide si se abre una posición y de qué tamaño. Techos fijos: un token ${FZ.ceil.tokenPct} % del banco, todo lo abierto ${FZ.ceil.totalPct} %. Endurecer: por voz o chat, aplica ya. Aflojar: solo editando limits.json en el servidor, y cuenta desde mañana.`);
     const ul = $('cr-fuse-limits'); ul.replaceChildren();
     if (eff) for (const k of Object.keys(LBL)) {
       const li = document.createElement('li'), row = document.createElement('div'), a = document.createElement('span'), b = document.createElement('strong');

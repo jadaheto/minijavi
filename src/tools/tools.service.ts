@@ -182,6 +182,7 @@ export function needsYes(ctx: ToolContext, kind: string, title: string, what: st
   return '';
 }
 
+export interface OrderResult { text: string; panel?: Record<string, unknown> }
 @Injectable()
 export class ToolsService {
   private readonly tools: Record<string, Tool>;
@@ -1841,6 +1842,16 @@ export class ToolsService {
    * en sesiones del dueño: en una sesion publica el modelo ni siquiera sabe que existen.
    */
   /** Para módulos que se encienden aparte (modo cripto): agregan su herramienta del dueño al arrancar. */
+  /** Órdenes fijas del dueño: el CÓDIGO reconoce la frase y actúa antes de que la vea un modelo. `match` es síncrono y barato. */
+  private readonly ownerOrders: { match: (text: string) => string | null; run: (order: string, ctx: { local: boolean }) => Promise<OrderResult> }[] = [];
+  addOwnerOrder(match: (text: string) => string | null, run: (order: string, ctx: { local: boolean }) => Promise<OrderResult>) { this.ownerOrders.push({ match, run }); }
+  /** ¿Esta frase es una orden fija? (no ejecuta nada) */
+  isOwnerOrder(text: string): boolean { return this.ownerOrders.some((o) => o.match(text) !== null); }
+  /** Ejecuta la orden fija, si lo es. `local` = la página en modo dueño (no Telegram ni WhatsApp). */
+  async ownerOrder(text: string, ctx: { local: boolean }): Promise<OrderResult | null> {
+    for (const o of this.ownerOrders) { const k = o.match(text); if (k !== null) return o.run(k, ctx); }
+    return null;
+  }
   addOwnerTool(name: string, tool: Tool) { if (this.tools[name] || this.ownerTools[name]) throw new Error(`la herramienta ${name} ya existe`); this.ownerTools[name] = tool; }
   async definitions(owner: boolean): Promise<unknown[]> {
     const pub = Object.entries(this.tools).map(([name, t]) => ({ type: 'function', function: { name, description: t.description, parameters: t.parameters } }));

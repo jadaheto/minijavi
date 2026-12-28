@@ -1631,6 +1631,81 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'cada BLOCK y los techos fijos; 4 pérdidas → 24 h y 10 a media talla; aflojar cuenta desde mañana y endurecer ya; límites rotos bloquean lo nuevo y no las salidas; cada decisión en fuse_log; herramienta, panel y sección del dueño';
   });
 
+  await check('Modo cripto, palabras de parada: «pausa cripto», «sigue cripto», «cierra todo» y «kill» las ejecuta el código antes que cualquier modelo; lo que aumenta riesgo solo en la página', async () => {
+    const { stopWord, RAISES_RISK } = await import('../cripto/stop-words');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { Jupiter } = await import('../cripto/jupiter.client');
+    // 1) Solo la frase entera es la orden.
+    const yes: [string, string][] = [['Pausa cripto.', 'pausa'], ['Javi, pausa la cripto por favor', 'pausa'], ['sigue cripto', 'sigue'], ['Reanuda cripto ya', 'sigue'], ['¡Cierra todo!', 'cierra'], ['Javi, cierra todo ya', 'cierra'], ['kill', 'kill'], ['KILL cripto', 'kill']];
+    for (const [t, w] of yes) must(stopWord(t) === w, `«${t}» es ${w}: ${stopWord(t)}`);
+    for (const t of ['pausa', 'sigue', 'para', 'cierra', 'cierra todo el taller', 'cierra la ventana', 'no cierres todo', 'pausa cripto y dime el clima', 'cuéntame si conviene darle kill a esa posición hoy mismo', 'sigue leyendo', '']) must(stopWord(t) === null, `«${t}» no es una orden de parada`);
+    must(RAISES_RISK.has('sigue') && !RAISES_RISK.has('pausa') && !RAISES_RISK.has('cierra') && !RAISES_RISK.has('kill'), 'solo «sigue» aumenta el riesgo');
+    // 2) En el servicio.
+    const db = noJev.db, biz = 'cripto-parada', usage = { add: () => {} } as any, sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const data = fuseDir({ max_abiertas: 5 }), kill = join(data, 'cripto', 'KILL');
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: data, tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: false, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 }, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota', criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [] } as any, {} as any, P.actions, P.approvals);
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, tools, undefined, db, alerts);
+    const net = { price: '2', down: '' };
+    svc.gecko = new Gecko(1000, (async (url: string) => (net.down && url.includes(net.down) ? new Response('', { status: 500 }) : new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolP', base_token_price_usd: net.price, reserve_in_usd: '50000' } }] })))) as any);
+    svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    svc.jupiter = new Jupiter('', (async () => new Response('', { status: 500 })) as any);
+    svc.onModuleInit(); clearInterval(svc.timer); clearInterval(svc.listenTimer);
+    const A = (mint: string) => ({ mint, row: null, verdict: { light: 'verde' }, evidence: { gecko: { name: `T${mint.slice(0, 2)}`, symbol: 'T', priceUsd: 2, liquidityUsd: 50000 } } });
+    const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', 'So11111111111111111111111111111111111111112'];
+    const rows = async () => db.query<any>('SELECT id, mint, status, exit_reason, price_out, origin FROM cripto_paper WHERE business = $1 ORDER BY id', [biz]);
+    const lastFuse = async () => (await db.query<any>('SELECT verdict, code FROM fuse_log WHERE business = $1 ORDER BY id DESC LIMIT 1', [biz]))[0];
+    must(tools.isOwnerOrder('pausa cripto') && !tools.isOwnerOrder('¿cómo va el papel?') && (await tools.ownerOrder('¿cómo va el papel?', { local: true })) === null, 'una frase normal no es una orden fija');
+    must(/Abrí en PAPEL/.test(await svc.openAuto(A(M[0]))) && /Abrí en PAPEL/.test(await svc.openAuto(A(M[1]))), 'dos abiertas para empezar');
+    const man = await svc.paperCreate(M[2], 60, 'panel'); must((await svc.paperDecide(man.id, true)).ok, 'y una pedida por Javier');
+    // «pausa cripto»: nada nuevo; las salidas siguen.
+    const p1 = await tools.ownerOrder('Javi, pausa cripto', { local: false });
+    must(/en pausa/.test(p1!.text) && (await svc.stopState()).paused && /el fusible lo bloqueó/.test(await svc.openAuto(A(M[3]))) && (await lastFuse()).code === 'pausa', `la pausa vale desde cualquier canal y bloquea lo nuevo: ${p1!.text}`);
+    const req = await svc.paperCreate(M[3], 50, 'panel'), dec = await svc.paperDecide(req.id, true);
+    must(!dec.ok && /pausa/.test(dec.error) && (await lastFuse()).code === 'pausa', 'tampoco se abre una pedida por Javier');
+    const first = (await rows())[0]; net.price = '2.4';
+    await svc.closeAuto({ id: first.id, mint: M[0], name: 'T', usd: 100, price_in: 2 }, 2.4, 'ganancia');
+    must((await rows())[0].status === 'cerrada' && (await rows())[0].exit_reason === 'ganancia', 'en pausa las salidas automáticas siguen');
+    // «sigue cripto»: solo en la página.
+    const s1 = await tools.ownerOrder('sigue cripto', { local: false });
+    must(/solo se pide en la página/.test(s1!.text) && (await svc.stopState()).paused, `por Telegram o WhatsApp no se quita la pausa: ${s1!.text}`);
+    const s2 = await tools.ownerOrder('sigue cripto', { local: true });
+    must(/quité la pausa/.test(s2!.text) && !(await svc.stopState()).paused && /no estaba en pausa/.test((await tools.ownerOrder('sigue cripto', { local: true }))!.text), 'en la página sí');
+    // «cierra todo»: cada posición (también la de Javier), luego pausa. Sin precio, queda en la bandeja de cierre.
+    net.down = M[1]; net.price = '1.5';
+    const c1 = await tools.ownerOrder('cierra todo', { local: false }); let all = await rows();
+    const mine = all.find((r: any) => r.id === man.id), stuck = all.find((r: any) => r.mint === M[1]);
+    must(/cerré 1 posición/.test(c1!.text) && /1 no se pudo cerrar/.test(c1!.text) && /quedó en pausa/.test(c1!.text) && mine.status === 'cerrada' && mine.exit_reason === 'parada' && Number(mine.price_out) === 1.5 && stuck.status === 'cierre_pendiente' && (await svc.stopState()).paused && (c1!.panel as any)?.kind === 'papel', `cierra todo: ${c1!.text} ${JSON.stringify(all)}`);
+    must(sent.some((t) => /🛑 Cripto: «cierra todo»/.test(t)), 'y queda el aviso');
+    net.down = ''; const c2 = await tools.ownerOrder('cierra todo', { local: true }); all = await rows();
+    must(/cerré 1 posición/.test(c2!.text) && !all.some((r: any) => ['abierta', 'cierre_pendiente'].includes(r.status)), 'al volver el precio, «cierra todo» termina lo que faltaba');
+    must(/no había posiciones abiertas/.test((await tools.ownerOrder('cierra todo', { local: true }))!.text), 'sin posiciones lo dice');
+    // «kill»: archivo KILL + cierra todo. Nada lo quita desde el avatar.
+    await tools.ownerOrder('sigue cripto', { local: true }); must(/Abrí en PAPEL/.test(await svc.openAuto(A(M[3]))), 'una abierta más');
+    const k1 = await tools.ownerOrder('kill', { local: false }); all = await rows();
+    must(existsSync(kill) && (statSync(kill).mode & 0o077) === 0 && /KILL activo/.test(k1!.text) && /cerré 1 posición/.test(k1!.text) && !all.some((r: any) => r.status === 'abierta') && svc.killed, `kill deja el archivo y cierra todo: ${k1!.text}`);
+    const s3 = await tools.ownerOrder('sigue cripto', { local: true });
+    must(/KILL está activo/.test(s3!.text) && existsSync(kill) && /el fusible lo bloqueó/.test(await svc.openAuto(A(M[0]))) && (await lastFuse()).code === 'kill', `con KILL ni en la página se reanuda, y el fusible bloquea: ${s3!.text}`);
+    // Una salida pasa con KILL activo.
+    await db.query("INSERT INTO cripto_paper (business, at, mint, name, usd, status, via, price_in, at_in, origin) VALUES ($1, $2, $3, 'Vieja', 100, 'abierta', 'escucha', 2, $4, 'auto')", [biz, new Date().toISOString(), M[2], new Date().toISOString()]);
+    const old = (await rows()).find((r: any) => r.status === 'abierta');
+    await svc.closeAuto({ id: old.id, mint: M[2], name: 'Vieja', usd: 100, price_in: 2 }, 1.2, 'perdida');
+    must((await rows()).find((r: any) => r.id === old.id).status === 'cerrada', 'con KILL activo una salida se cierra igual');
+    const view = await svc.limitsView(3), pan = await svc.fusePanel();
+    must(view.stop.kill && view.stop.paused && pan.stop.kill, 'el panel dice que KILL está activo');
+    // 3) Nada en el código borra KILL ni deja reanudar desde Telegram.
+    const dirSrc = join(__dirname, '..', '..', 'src'), all2 = ['cripto/cripto.service.ts', 'cripto/stop-words.ts', 'tools/tools.service.ts', 'session/session.gateway.ts', 'telegram/telegram-chat.service.ts', 'owner/owner.controller.ts'].map((f) => readFileSync(join(dirSrc, f), 'utf8'));
+    must(!all2.some((t) => /(rmSync|unlinkSync|unlink|rm)\([^)]*(killFile|'KILL')/.test(t)) && !/@(Post|Put|Patch|Delete)\('cripto\/(kill|pausa|parada)/.test(all2[5]), 'ningún código ni ruta borra KILL o quita la pausa');
+    const gw = all2[3], tgs = all2[4];
+    const at = gw.indexOf('this.tools.isOwnerOrder?.(userText)');
+    must(at > 0 && at < gw.indexOf('// Respuesta adelantada: sirve solo') && /if \(!auto && s\.owner && this\.tools\.isOwnerOrder\?\.\(userText\)\)/.test(gw) && /this\.tools\.ownerOrder\(userText, \{ local: !s\.gadget \}\)/.test(gw), 'en la sesión la orden va antes del modelo, solo para el dueño y nunca en avisos automáticos');
+    must(/this\.tools\.ownerOrder\(text, \{ local: false \}\)/.test(tgs) && !/local: true/.test(tgs) && /if \(this\.tools\.isOwnerOrder\?\.\(heard\)\)/.test(tgs), 'por Telegram y WhatsApp nunca es «local», tampoco en una nota de voz');
+    rmSync(data, { recursive: true, force: true });
+    return 'solo la frase entera es la orden; pausa y cierres desde cualquier canal; «sigue» solo en la página y nunca con KILL; «cierra todo» cierra también las de Javier; KILL lo crea el servidor y nada lo borra; las salidas pasan en pausa y con KILL';
+  });
+
   await check('Firmante (X3b): la llave vive cifrada solo en el firmante, los topes los aplica él y el avatar no puede tener la llave', async () => {
     const { Firmante, handler } = await import('../firmante/main');
     const R = await import('../firmante/rules');

@@ -274,6 +274,12 @@ export class TelegramChatService implements OnModuleInit {
     this.log.log(`chat de ${this.chan.label} en modo dueño: activo`);
   }
   private async purge() { await this.db.query(`DELETE FROM ${this.chan.table} WHERE at < $1`, [new Date(this.now().getTime() - this.cfg.telegramChatDays * 86_400_000).toISOString()]); }
+  private async fixedOrder(text: string) {
+    await this.store('user', text.slice(0, 200));
+    let out = 'No pude ejecutar esa orden. Revísalo en el panel.';
+    try { out = (await this.tools.ownerOrder(text, { local: false }))?.text ?? out; } catch (e) { this.log.warn(`orden fija: ${(e as Error).message}`); }
+    await this.store('assistant', out); await this.tg.say(out);
+  }
   private async store(role: 'user' | 'assistant', content: string, trace: TgTrace[] = []) {
     await this.db.query(`INSERT INTO ${this.chan.table} (at, role, content, tools) VALUES ($1, $2, $3, $4)`, [this.now().toISOString(), role, content.slice(0, 6000), trace.length ? JSON.stringify(trace.slice(0, 6)) : '']).catch((e) => this.log.warn(`no se guardó un mensaje del hilo (${(e as Error).message})`));
   }
@@ -316,6 +322,9 @@ export class TelegramChatService implements OnModuleInit {
     // Lo que quedó en la cola de Telegram mientras el servidor estaba apagado no se contesta horas después.
     if (this.now().getTime() - m.at.getTime() > 10 * 60_000) { this.log.warn(`mensaje de ${this.chan.label} viejo: ignorado`); return; }
     this.usage.add('telegram_mensajes');
+    // Órdenes fijas (palabras de parada de cripto): primero se actúa, luego se responde; no pasan por el modelo. Por este
+    // canal no vale lo que aumenta el riesgo (lo decide quien ejecuta la orden con `local: false`).
+    if (m.text && this.tools.isOwnerOrder?.(m.text)) { await this.fixedOrder(m.text); return; }
     const cmd = /^\/([a-z_]+)(@\w+)?\s*$/i.exec(m.text.trim())?.[1]?.toLowerCase();
     if (cmd === 'nuevo' || cmd === 'new') { await this.reset(); await this.tg.send('Listo, empezamos de cero.'); return; }
     if (cmd === 'start' || cmd === 'ayuda' || cmd === 'help') { await this.tg.send(this.chan.id === 'telegram' ? HELP : this.relabel(HELP).replace(/\/(?=[a-z])/g, '')); return; }
@@ -376,7 +385,8 @@ export class TelegramChatService implements OnModuleInit {
         void this.tg.action('typing');
         const heard = await this.transcribe(await this.tg.download(m.voice.fileId, 4 * 1024 * 1024));
         if (!heard) { await this.tg.send('No alcancé a entender la nota de voz. ¿Me la repites o me lo escribes?'); return; }
-        this.usage.add('telegram_voz'); this.push(await this.withQuote({ text: heard, voice: true }, m.replyTo)); return;
+        this.usage.add('telegram_voz'); if (this.tools.isOwnerOrder?.(heard)) { await this.fixedOrder(heard); return; } // «cierra todo» dicho en una nota de voz
+        this.push(await this.withQuote({ text: heard, voice: true }, m.replyTo)); return;
       }
       if (m.photo?.length) {
         if (!this.vision?.enabled) { await this.tg.send('Por aquí no puedo ver fotos en este momento.'); return; }

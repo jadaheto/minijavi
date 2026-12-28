@@ -62,8 +62,8 @@ export function tokenFilter(s: TokenSnapshot | null, r: ListenRules): string {
   return '';
 }
 
-export type ExitReason = '' | 'perdida' | 'ganancia' | 'tiempo' | 'desaparecio';
-export const EXIT_TEXT: Record<Exclude<ExitReason, ''>, string> = { perdida: 'tocó el límite de pérdida', ganancia: 'llegó a la ganancia objetivo', tiempo: 'se cumplió el tiempo máximo', desaparecio: 'el pool desapareció de GeckoTerminal' };
+export type ExitReason = '' | 'perdida' | 'ganancia' | 'tiempo' | 'desaparecio' | 'parada';
+export const EXIT_TEXT: Record<Exclude<ExitReason, ''>, string> = { parada: 'la cerraste con «cierra todo»', perdida: 'tocó el límite de pérdida', ganancia: 'llegó a la ganancia objetivo', tiempo: 'se cumplió el tiempo máximo', desaparecio: 'el pool desapareció de GeckoTerminal' };
 
 /** ¿Se cierra sola la posición automática? Precio ausente no cierra (salvo que el pool lleve dos revisiones sin aparecer: eso lo decide quien llama). */
 export function exitFor(priceIn: number, priceNow: number | undefined, openedAt: string, r: PaperRules, now = Date.now()): ExitReason {

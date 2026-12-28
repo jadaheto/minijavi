@@ -736,6 +736,7 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .fz-rows li span { flex: 1; min-width: 0; color: #c9d3e2; } .fz-rows li b { font-variant-numeric: tabular-nums; } .fz-rows li em { font-style: normal; font-size: .76rem; color: #f2c14e; white-space: nowrap; }
 .fz-log li { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,.03); font-size: .88rem; } .fz-log li span { overflow-wrap: anywhere; color: #c9d3e2; }
 .fz-log li.ok b { color: var(--ok); } .fz-log li.bad b { color: var(--bad); }
+.fz-warn { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(242,193,78,.14); color: #ffe6a8; font-weight: 600; }
 .fz-bad { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,107,107,.14); color: #ffd0d0; font-weight: 600; }
 @media (max-aspect-ratio: 4/5) { .pnl[data-kind="fusible"] { width: min(640px, 96vw); max-height: 70vh; } }
 /* Posiciones en papel: resumen, una gráfica por posición abierta y las cerradas */

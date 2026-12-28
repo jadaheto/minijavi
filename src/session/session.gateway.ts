@@ -1335,6 +1335,20 @@ export class SessionGateway implements OnGatewayConnection {
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
     if (!auto && s.owner && !s.gadget && (!s.car || s.byName) && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
     if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: (extra.shown ?? userText).slice(0, 4000) });
+    // Órdenes fijas del dueño (palabras de parada de cripto): primero se actúa, luego se habla. No pasan por el modelo.
+    if (!auto && s.owner && this.tools.isOwnerOrder?.(userText)) {
+      s.spec?.ctrl.abort(); s.spec = undefined;
+      this.send(client, { type: 'user_final', text: extra.shown ?? userText });
+      this.send(client, { type: 'speech_start', id: turn.id, sampleRate: TTS_SAMPLE_RATE });
+      let done: { text: string; panel?: Record<string, unknown> } | null = null;
+      try { done = await this.tools.ownerOrder(userText, { local: !s.gadget }); } catch (e) { this.log.warn(`sesion #${s.n}: orden fija (${(e as Error).message})`); }
+      const text = done?.text ?? 'No pude ejecutar esa orden. Revísalo en el panel.';
+      if (done?.panel && !s.gadget) this.send(client, { type: 'panel', ...done.panel });
+      this.log.log(`sesion #${s.n}: orden fija del dueño`);
+      this.say(client, s, turn, text);
+      await this.finish(client, s, turn, 'orden');
+      return;
+    }
     // Respuesta adelantada: sirve solo si se pidio con el mismo texto que quedo como definitivo.
     const spec = s.spec && norm(s.spec.text) === norm(userText) && s.spec.lang === lang && !s.spec.err ? s.spec : undefined;
     if (!spec) s.spec?.ctrl.abort();

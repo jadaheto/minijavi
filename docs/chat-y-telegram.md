@@ -449,6 +449,12 @@ la transcripción; no van en el respaldo diario. `REUNIONES=0` lo apaga.
 - Subir un límite no se puede pedir por ningún canal: se edita `limits.json` a mano en el servidor y cuenta desde el día
   siguiente. Detalle en `docs/cripto.md`.
 
+### Palabras de parada de cripto
+
+«pausa cripto», «cierra todo» y «kill» funcionan por voz, chat, Telegram y WhatsApp (también en una nota de voz), y las
+ejecuta el servidor sin pasar por el modelo. «sigue cripto» solo vale en la página en modo dueño. Detalle en
+`docs/cripto.md`.
+
 ### Modo carro: «Javi…» sin gastar escucha
 
 Con `https://yo.minijavi.com/?carro=1` (pensado para el navegador del Tesla), tras el primer toque la página prepara un

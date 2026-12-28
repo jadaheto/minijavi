@@ -260,3 +260,23 @@ archivo se crea solo la primera vez; si después desaparece, no se vuelve a crea
 
 Una posición en papel que pides tú pasa por el mismo fusible al aprobarla. Nunca queda más grande que el ticket, y si va
 contra lo que dijo el comité queda anotado («contra el comité») en `fuse_log`.
+
+## Palabras de parada (2026-12-28)
+
+Las reconoce el **código**, antes de que la frase llegue a ningún modelo: primero actúa y luego responde. Solo cuentan
+si la frase entera es la orden (se puede decir «Javi, …» o «por favor»).
+
+| Dices | Qué hace | Dónde vale |
+|---|---|---|
+| «pausa cripto» | No se abre ninguna posición nueva. Las salidas siguen. | Voz, chat, Telegram, WhatsApp |
+| «sigue cripto» | Quita la pausa. | **Solo en la página, en modo dueño** |
+| «cierra todo» | Cierra cada posición abierta en papel (también las tuyas) al precio del momento y deja la pausa. | Voz, chat, Telegram, WhatsApp |
+| «kill» | Deja el archivo `KILL`, hace «cierra todo» y no se abre nada más. | Voz, chat, Telegram, WhatsApp |
+
+- **KILL solo lo quitas tú**, borrando el archivo `KILL` de la carpeta `cripto` del servidor (`/app/data/cripto/KILL`).
+  Ningún código ni botón lo borra, y con KILL activo «sigue cripto» no funciona ni en la página.
+- Si al cerrar no hay precio de un token, esa posición queda en la bandeja de cierre y el avatar lo dice; repetir
+  «cierra todo» la termina cuando vuelva el precio.
+- En pausa o con KILL la escucha tampoco analiza tokens nuevos (no gasta).
+- «pausa» y «sigue» a secas siguen siendo lo de siempre (suspender al avatar, continuar una lectura).
+- Mientras el avatar está hablando, una orden de dos palabras dicha encima puede no oírse: escríbela o espera a que termine.

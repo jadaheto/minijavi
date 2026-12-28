@@ -24,6 +24,9 @@ import { cleanMint } from './solana';
 import { AlertsService } from '../ops/alerts.service';
 import { NoticeInput, emitNotice } from '../notices/bus';
 import { emitPaperPanel } from './paper-bus';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { StopWord, stopWord } from './stop-words';
 import { CEIL, fuse, FuseResult, FuseTrade, LIMIT_KEYS, LimitKey } from './fuse';
 import { DEFAULT_STRATEGY, LimitsState, LimitsStore } from './limits.store';
 import { Jupiter } from './jupiter.client';
@@ -73,6 +76,51 @@ export class CriptoService implements OnModuleInit {
   /** La primera vez deja limits.json con los valores de partida; después nunca lo vuelve a crear. */
   private ready() { return (this.limitsReady ??= this.limits.init().catch((e) => this.log.warn(`fusible: ${(e as Error).message}`))); }
 
+  // ---- Palabras de parada: pausa, cierra todo y KILL. Primero se actúa, luego se habla. ----
+  /** El archivo KILL lo crea el servidor al oír «kill». NADA en este código lo borra: solo Javier, a mano en el servidor. */
+  get killFile() { return join(this.cfg.dataDir || 'data', 'cripto', 'KILL'); }
+  get killed() { try { return existsSync(this.killFile); } catch { return true; } }
+  private async stopPaused(): Promise<boolean> { if (!this.db) return false; try { return (await this.db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [`cripto_pausa:${this.cfg.businessId}`]))[0]?.value === '1'; } catch { return true; } }
+  private async setStop(on: boolean) { await this.db?.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [`cripto_pausa:${this.cfg.businessId}`, on ? '1' : '0']); }
+  async stopState() { return { paused: await this.stopPaused(), kill: this.killed }; }
+  /** «Cierra todo»: cada posición abierta (también las de Javier y las que esperaban en la bandeja de cierre) se cierra ya, al precio público. No consulta el fusible ni los límites. */
+  async closeAll(): Promise<{ closed: number; failed: number; net: number }> {
+    if (!this.db) return { closed: 0, failed: 0, net: 0 };
+    const rows = await this.db.query<{ id: number; mint: string; usd: number; price_in: number | null }>("SELECT id, mint, usd, price_in FROM cripto_paper WHERE business = $1 AND status IN ('abierta', 'cierre_pendiente') ORDER BY id", [this.cfg.businessId]);
+    let closed = 0, failed = 0, net = 0;
+    for (const p of rows) {
+      let price: number | undefined; try { price = (await this.gecko.snapshot(p.mint))?.priceUsd; } catch { /* abajo */ }
+      if (!price) { failed++; await this.db.query("UPDATE cripto_paper SET status = 'cierre_pendiente' WHERE id = $1 AND status = 'abierta'", [p.id]).catch(() => undefined); continue; }
+      const now = new Date().toISOString();
+      const r = await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3, exit_reason = 'parada' WHERE id = $4 AND status IN ('abierta', 'cierre_pendiente') RETURNING id", [price, now, now, p.id]);
+      if (!r.length) continue;
+      closed++; this.misses.delete(p.id); net += paperPnl(Number(p.usd), p.price_in, price)?.pnl ?? 0;
+      await this.quoteOut(p.id).catch(() => undefined);
+    }
+    return { closed, failed, net: Math.round(net * 100) / 100 };
+  }
+  /** Una palabra de parada. `local` = la página en modo dueño; por Telegram o WhatsApp no vale lo que aumenta el riesgo. */
+  async stopOrder(word: StopWord, ctx: { local: boolean }): Promise<{ text: string; panel?: Record<string, unknown> }> {
+    const panel = async () => (await this.paperPanel().catch(() => undefined)) as unknown as Record<string, unknown> | undefined;
+    if (word === 'sigue') {
+      if (!ctx.local) return { text: 'Eso no lo hago por aquí: quitar la pausa de cripto solo se pide en la página, en modo dueño. La pausa sigue puesta.' };
+      if (this.killed) return { text: 'No puedo: KILL está activo. Solo tú lo quitas, borrando el archivo KILL en el servidor. No hay posiciones nuevas.' };
+      if (!(await this.stopPaused())) return { text: 'Cripto no estaba en pausa.' };
+      await this.setStop(false); this.usage?.add('cripto_parada');
+      return { text: 'Listo, quité la pausa de cripto: vuelven las posiciones nuevas en papel, con los límites del fusible.' };
+    }
+    if (word === 'pausa') { await this.setStop(true); this.usage?.add('cripto_parada'); return { text: 'Cripto en pausa: no se abre ninguna posición nueva. Las salidas siguen funcionando.' }; }
+    // «cierra todo» y «kill»: primero la pausa (y el archivo), luego los cierres.
+    let killNote = '';
+    if (word === 'kill') { try { mkdirSync(join(this.cfg.dataDir || 'data', 'cripto'), { recursive: true }); if (!existsSync(this.killFile)) writeFileSync(this.killFile, `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch (e) { killNote = ` Ojo: no pude dejar el archivo KILL (${(e as Error).message.slice(0, 60)}); queda la pausa.`; } }
+    await this.setStop(true); this.usage?.add('cripto_parada');
+    const r = await this.closeAll();
+    const what = r.closed ? `cerré ${r.closed} ${r.closed === 1 ? 'posición' : 'posiciones'} en papel (${r.net >= 0 ? 'más' : 'menos'} ${String(Math.abs(r.net)).replace('.', ',')} dólares en total)` : 'no había posiciones abiertas';
+    const miss = r.failed ? ` ${r.failed} no se ${r.failed === 1 ? 'pudo' : 'pudieron'} cerrar porque no hubo precio: ${r.failed === 1 ? 'quedó' : 'quedaron'} en la bandeja de cierre.` : '';
+    void this.alerts?.send(`🛑 Cripto: ${word === 'kill' ? 'KILL' : '«cierra todo»'}. ${what}.${miss}${killNote}`);
+    return { text: word === 'kill' ? `KILL activo: ${what} y no se abre nada más.${miss}${killNote} Solo tú lo quitas, borrando el archivo KILL en el servidor.` : `Hecho: ${what} y cripto quedó en pausa.${miss}`, panel: await panel() };
+  }
+
   // ---- Fusible de límites: lo único que decide si se abre una posición nueva y de qué tamaño ----
   /** Operaciones en papel que cuentan para el fusible (abiertas y cerradas recientes). */
   private async fuseTrades(): Promise<FuseTrade[]> {
@@ -98,7 +146,7 @@ export class CriptoService implements OnModuleInit {
       await this.ready(); const st = await this.limits.load(now);
       if (!st.ok && st.error && this.fuseAlerted !== st.error) { this.fuseAlerted = st.error; void this.alerts?.send(`🧯 Fusible cripto: ${st.error}. No se abre ninguna posición nueva hasta que se arregle. Las salidas siguen funcionando.`); }
       if (st.ok) this.fuseAlerted = '';
-      const base = { strategy: DEFAULT_STRATEGY, mint: q.mint, light, manual: q.manual, requestedUsd: q.requestedUsd, liquidityUsd: q.liquidityUsd, trades: await this.fuseTrades(), limits: st.effective[DEFAULT_STRATEGY], now };
+      const base = { strategy: DEFAULT_STRATEGY, mint: q.mint, light, manual: q.manual, requestedUsd: q.requestedUsd, liquidityUsd: q.liquidityUsd, trades: await this.fuseTrades(), limits: st.effective[DEFAULT_STRATEGY], now, kill: this.killed, paused: await this.stopPaused() };
       res = fuse(base);
       if (res.verdict === 'PASS') { const cost = await this.roundTripCost(q.mint, res.size_usd); if (cost !== undefined) res = fuse({ ...base, costPct: cost }); }
     } catch (e) { res = { verdict: 'BLOCK', code: 'error', reason: `el fusible no pudo reunir sus datos (${(e as Error).message.slice(0, 80)})`, size_usd: 0, numbers: {} }; }
@@ -116,23 +164,24 @@ export class CriptoService implements OnModuleInit {
     const rows = L ? [...LIMIT_KEYS, 'horario' as const].map((k) => ({ key: k, label: LIMIT_LABEL[k], value: fmtLimit(k, L[k]), tomorrow: F && F[k] !== L[k] ? fmtLimit(k, F[k]) : '' })) : [];
     return {
       kind: 'fusible', title: 'Límites del fusible', ok: v.state.ok && !!L, error: v.state.ok ? (L ? '' : 'la estrategia no tiene límites vigentes hoy') : v.state.error ?? '',
-      ticketUsd: L ? Math.round(L.bank_usd * Math.min(L.ticket_pct, CEIL.tokenPct)) / 100 : 0, zone: L?.zona ?? '', rows, ceil: v.ceil,
+      ticketUsd: L ? Math.round(L.bank_usd * Math.min(L.ticket_pct, CEIL.tokenPct)) / 100 : 0, zone: L?.zona ?? '', rows, ceil: v.ceil, stop: v.stop,
       log: v.log.map((r) => ({ at: String(r.at), name: String(r.name || `${String(r.mint).slice(0, 6)}…`), verdict: String(r.verdict), reason: String(r.reason), size: Number(r.size_usd) || 0, manual: r.origin === 'manual' })),
     };
   }
   private fuseText(p: Awaited<ReturnType<CriptoService['fusePanel']>>): string {
-    if (!p.ok) return `El fusible NO tiene límites válidos (${p.error}): hoy no se abre ninguna posición nueva. Las salidas siguen funcionando.`;
+    const stop = p.stop.kill ? 'KILL está ACTIVO: no se abre nada hasta que Javier borre el archivo KILL en el servidor. ' : p.stop.paused ? 'Cripto está EN PAUSA: no hay posiciones nuevas (se quita con «sigue cripto» en la página). ' : '';
+    if (!p.ok) return `${stop}El fusible NO tiene límites válidos (${p.error}): hoy no se abre ninguna posición nueva. Las salidas siguen funcionando.`;
     const blocks = p.log.filter((x) => x.verdict === 'BLOCK').length;
-    return [`Límites que rigen hoy: ${p.rows.map((r) => `${r.label} ${r.value}${r.tomorrow ? ` (mañana ${r.tomorrow})` : ''}`).join('; ')}.`,
+    return [`${stop}Límites que rigen hoy: ${p.rows.map((r) => `${r.label} ${r.value}${r.tomorrow ? ` (mañana ${r.tomorrow})` : ''}`).join('; ')}.`,
       `Cada posición nueva: ${p.ticketUsd} USD como máximo. Techos fijos en el código: un token ${p.ceil.tokenPct} % del banco, todo lo abierto ${p.ceil.totalPct} %.`,
       p.log.length ? `Últimas ${p.log.length} decisiones: ${p.log.length - blocks} pasaron y ${blocks} se bloquearon${blocks ? ` (la más reciente: ${p.log.find((x) => x.verdict === 'BLOCK')!.reason})` : ''}.` : 'El fusible aún no ha decidido nada.'].join('\n');
   }
   private async fuseLink(logId: number | undefined, paperId: number) { if (logId) await this.db?.query('UPDATE fuse_log SET paper_id = $1 WHERE id = $2', [paperId, logId]).catch(() => undefined); }
   /** Para el panel y la voz: lo que rige, lo que cambia mañana, los techos fijos y las últimas decisiones. */
-  async limitsView(n = 20): Promise<{ state: LimitsState; ceil: typeof CEIL; strategy: string; log: Record<string, unknown>[] }> {
+  async limitsView(n = 20): Promise<{ state: LimitsState; ceil: typeof CEIL; strategy: string; stop: { paused: boolean; kill: boolean }; log: Record<string, unknown>[] }> {
     await this.ready(); const state = await this.limits.load();
     const log = (await this.db?.query<Record<string, unknown>>('SELECT id, at, mint, name, origin, verdict, code, reason, size_usd, numbers, paper_id FROM fuse_log WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(200, n)])) ?? [];
-    return { state, ceil: CEIL, strategy: DEFAULT_STRATEGY, log: log.map((r) => { let numbers: unknown = {}; try { numbers = JSON.parse(String(r.numbers)); } catch { /* vacío */ } return { ...r, numbers }; }) };
+    return { state, ceil: CEIL, strategy: DEFAULT_STRATEGY, stop: await this.stopState(), log: log.map((r) => { let numbers: unknown = {}; try { numbers = JSON.parse(String(r.numbers)); } catch { /* vacío */ } return { ...r, numbers }; }) };
   }
 
   private timer?: NodeJS.Timeout;
@@ -206,6 +255,7 @@ export class CriptoService implements OnModuleInit {
         return { text: asData('Escucha cripto', this.listenText(st)), untrusted: true };
       },
     });
+    this.tools.addOwnerOrder?.((text) => stopWord(text), (word, ctx) => this.stopOrder(word as StopWord, ctx));
     this.tools.addOwnerTool('cripto_limites', {
       description:
         'Modo cripto: los LÍMITES del fusible, el código que decide si se abre una posición nueva y de qué tamaño (después del comité; ningún modelo cambia una talla). ' +
@@ -481,7 +531,7 @@ export class CriptoService implements OnModuleInit {
       // lleva la rápida (fastWatch, Jupiter). Sin la rápida, la lenta corre en cada vuelta como antes.
       const fast = this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes;
       if (!fast || now - this.lastSlowWatch >= 5 * 60_000 - 1000) { this.lastSlowWatch = now; await this.watchOpen(now); }
-      if (this.cfg.criptoListen && !(await this.paused())) await this.listen(now);
+      if (this.cfg.criptoListen && !this.killed && !(await this.stopPaused()) && !(await this.paused())) await this.listen(now); // en pausa o con KILL no se gasta en análisis nuevos
       this.lastError = '';
     } catch (e) { this.lastError = (e as Error).message.slice(0, 200); this.log.warn(`escucha: ${this.lastError}`); }
     finally { this.ticking = false; this.lastRound = new Date(now).toISOString(); }
