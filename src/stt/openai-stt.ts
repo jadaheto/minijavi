@@ -47,6 +47,9 @@ export function sessionUpdate(o: Pick<OpenAiSttOptions, 'model' | 'silenceMs' | 
 }
 
 /** Abre la escucha con OpenAI con la MISMA interfaz que la de Deepgram. Si la conexión se cae sola, se vuelve a abrir (hasta 5 veces). */
+/** ¿El fallo es de la cuenta (sin saldo, clave rechazada) y no de una frase? */
+export const accountError = (message: string, code = '') => /no credits|credits remaining|insufficient_quota|exceeded your current quota|billing|invalid_api_key|incorrect api key|account (is )?(deactivated|suspended)/i.test(`${message} ${code}`);
+
 export function openOpenAiStt(h: SttHandlers, o: OpenAiSttOptions): SttStream {
   const WS = o.ws ?? WebSocket, up = new Upsampler();
   let ws: WebSocket, ready = false, closed = false, reopens = 0, lastOpen = 0;
@@ -69,7 +72,11 @@ export function openOpenAiStt(h: SttHandlers, o: OpenAiSttOptions): SttStream {
         partial.delete(String(m.item_id ?? ''));
         const text = String(m.transcript ?? '').trim();
         if (text) h.onTranscript(text, true, true); // el servidor ya decidió que la persona terminó: tramo definitivo y fin de frase a la vez
-      } else if (t.endsWith('input_audio_transcription.failed')) { partial.delete(String(m.item_id ?? '')); o.log?.(`OpenAI no pudo transcribir un tramo: ${String(m.error?.message ?? '').slice(0, 160)}`); }
+      } else if (t.endsWith('input_audio_transcription.failed')) { partial.delete(String(m.item_id ?? '')); const why = String(m.error?.message ?? ''), code = String(m.error?.code ?? m.error?.type ?? '');
+        o.log?.(`OpenAI no pudo transcribir un tramo: ${why.slice(0, 160)}`);
+        // Sin saldo o con la clave rechazada, ningún tramo va a salir: no es un fallo de una frase. Se corta para que la sesión lo diga y avise, en vez de quedar sorda en silencio.
+        if (accountError(why, code)) end(/credit|quota|billing/i.test(`${why} ${code}`) ? 'la cuenta de OpenAI no tiene saldo' : 'OpenAI rechazó la clave', 402);
+      }
       else if (t === 'error') {
         const msg = String(m.error?.message ?? 'error').slice(0, 200); o.log?.(`OpenAI (escucha): ${msg}`);
         if (!ready) end(`configuración rechazada: ${msg}`, 400); // sin sesión no hay escucha: no es un corte pasajero

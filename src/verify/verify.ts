@@ -1382,6 +1382,10 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
 
   await check('Escucha de respaldo con OpenAI: entra sola cuando Deepgram rechaza, con la misma interfaz, y cubre las notas de voz', async () => {
     const O = await import('../stt/openai-stt');
+    // Sin saldo en OpenAI ningún tramo sale: no puede quedar sorda en silencio (pasó en producción el 2026-12-28).
+    must(O.accountError('You have no credits remaining. Add credits to continue using the API') && O.accountError('', 'insufficient_quota') && O.accountError('Incorrect API key provided') && !O.accountError('Audio too short') && !O.accountError('Could not decode audio', 'invalid_audio'), 'distingue un fallo de la cuenta de un fallo de una frase');
+    const osrc = readFileSync(join(__dirname, '..', '..', 'src', 'stt', 'openai-stt.ts'), 'utf8');
+    must(/if \(accountError\(why, code\)\) end\([^;]+, 402\);/.test(osrc), 'un tramo que falla por la cuenta corta la escucha con código, para que la sesión avise y lo diga');
     const { transcribeAudio } = await import('../stt/prerecorded');
     const { DeepgramService } = await import('../stt/deepgram.service');
     const { EventEmitter } = await import('node:events');
