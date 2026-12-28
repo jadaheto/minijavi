@@ -136,6 +136,10 @@ const SCHEMA = [
   // panel (bandeja) y al aprobar se anota el precio público de ese momento.
   `CREATE TABLE IF NOT EXISTS cripto_paper (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, mint TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL DEFAULT '',
      usd {{REAL}} NOT NULL, status TEXT NOT NULL, via TEXT NOT NULL DEFAULT '', analysis_id INTEGER, price_in {{REAL}}, at_in TEXT NOT NULL DEFAULT '', price_out {{REAL}}, at_out TEXT NOT NULL DEFAULT '', decided_at TEXT NOT NULL DEFAULT '')`,
+  // Fusible (2026-12-28): cada PASS y cada BLOCK con todos sus números. Va en el respaldo.
+  `CREATE TABLE IF NOT EXISTS fuse_log (id {{ID}}, business TEXT NOT NULL, at TEXT NOT NULL, strategy TEXT NOT NULL, mint TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT '',
+     verdict TEXT NOT NULL, code TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', size_usd {{REAL}} NOT NULL DEFAULT 0, numbers TEXT NOT NULL DEFAULT '{}', paper_id INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS fuse_log_at ON fuse_log (business, at)`,
   // Escucha (X1): tokens ya mirados, para no volver a filtrarlos ni analizarlos en 7 días. Fuera del respaldo.
   `CREATE TABLE IF NOT EXISTS cripto_seen (id {{ID}}, business TEXT NOT NULL, mint TEXT NOT NULL, at TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', analysis_id INTEGER)`,
   `CREATE INDEX IF NOT EXISTS cripto_seen_mint ON cripto_seen (business, mint)`,

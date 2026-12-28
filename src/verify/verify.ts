@@ -12,11 +12,19 @@ import { dirname, join, resolve } from 'node:path';
  */
 const live = process.argv.includes('--vivo');
 const results: { name: string; state: 'ok' | 'FALLA' | 'omitida'; note: string }[] = [];
+const ONLY = process.env.VERIFICAR_SOLO ? new RegExp(process.env.VERIFICAR_SOLO, 'i') : undefined; // para repetir rápido unas pocas mientras se trabaja
 async function check(name: string, fn: () => Promise<string | void>) {
+  if (ONLY && !ONLY.test(name)) return;
   try { results.push({ name, state: 'ok', note: (await fn()) ?? '' }); }
   catch (e) { const m = (e as Error).message; results.push(m.startsWith('OMITIDA:') ? { name, state: 'omitida', note: m.slice(8).trim() } : { name, state: 'FALLA', note: m }); }
 }
 const must = (cond: unknown, msg: string) => { if (!cond) throw new Error(msg); };
+/** Carpeta de datos con límites del fusible amplios, para las pruebas de papel que no tratan del fusible (banco 1.000, ticket 100). */
+const fuseDir = (over: Record<string, unknown> = {}) => {
+  const d = mkdtempSync(join(tmpdir(), 'fz-')); mkdirSync(join(d, 'cripto'));
+  writeFileSync(join(d, 'cripto', 'limits.json'), JSON.stringify({ base: { bank_usd: 1000, ticket_pct: 10, max_abiertas: 50, stop_diario_pct: 100, stop_semanal_pct: 100, perdidas_seguidas: 50, tope_costos_pct: 100, tope_pool_pct: 100, horario: '00:00-23:59', zona: 'America/Bogota', ...over } }));
+  return d;
+};
 const skip = (why: string): never => { throw new Error('OMITIDA: ' + why); };
 
 async function main() {
@@ -1154,7 +1162,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(paperPnl(100, 2, 3)?.pnl === 50 && paperPnl(100, 2, 1)?.pct === -50 && paperPnl(100, null, 1) === null, 'ganancia en papel');
     // Servicio con la base de verdad y GeckoTerminal simulado.
     const db = noJev.db; let price = 2, known = true, calls = 0;
-    const cfg: any = { cripto: true, businessId: 'papel-prueba', deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 30, deepseekApiKey: '', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    const cfg: any = { cripto: true, businessId: 'papel-prueba', deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 30, deepseekApiKey: '', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: fuseDir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
     let tool: any; const tools: any = { addOwnerTool: (n: string, t: any) => { if (n === 'cripto_papel') tool = t; } };
     const svc = new CriptoService(cfg, undefined, undefined, { add: () => {} } as any, tools, undefined, db);
     (svc as any).gecko = new Gecko(1000, (async (url: string) => { calls++; if (!known) return new Response('{}', { status: 404 });
@@ -1206,7 +1214,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const votes = ['{"semaforo":"rojo","confianza":0.9,"motivos":["autoridad de congelar activa"]}', '{"semaforo":"rojo","confianza":0.8,"motivos":["concentración"]}'];
     const deepseek: any = { json: async () => ({ text: votes[0], tokens: 1 }) };
     const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: votes[1] }; } };
-    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 0, dataDir: fuseDir(), tallerUser: '', tallerNice: 0, tallerHooks: false };
     const svc = new CriptoService(cfg, deepseek, capable, usage, tools, undefined, db);
     (svc as any).gecko = new Gecko(1000, geckoFake); (svc as any).gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
     svc.onModuleInit(); clearInterval((svc as any).timer);
@@ -1279,7 +1287,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const deepseek: any = { json: async () => ({ text: vote, tokens: 1 }) };
     const capable: any = { enabled: true, label: 'gpt', chat: async function* () { yield { type: 'text', delta: vote }; } };
     const sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
-    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: fuseDir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
       criptoQuotes: true, jupiterKey: '', criptoListen: true, criptoListenMin: 5, criptoListenPerDay: 2, criptoListenRules: rules, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota' };
     const svc: any = new CriptoService(cfg, deepseek, capable, usage, tools, undefined, db, alerts);
     svc.gecko = new Gecko(1000, fake); svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
@@ -1310,7 +1318,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       state.price = 0.65; await svc.watchOpen();
       const closed = (await db.query<any>('SELECT status, exit_reason, price_out FROM cripto_paper WHERE business = $1', [biz]))[0];
       const qrow = (await db.query<any>('SELECT q_tokens, q_in_usd, q_in_impact, q_out_usd FROM cripto_paper WHERE business = $1', [biz]))[0];
-      must(qrow.q_tokens === '1000' && Number(qrow.q_in_usd) === 98 && Number(qrow.q_in_impact) === -2 && Number(qrow.q_out_usd) === 64 && jup.length === 2 && jup.every((u) => u.startsWith('https://api.jup.ag/swap/v2/order?') && !u.includes('taker')), `cotización real al abrir y al cerrar: ${JSON.stringify(qrow)}`);
+      must(qrow.q_tokens === '1000' && Number(qrow.q_in_usd) === 98 && Number(qrow.q_in_impact) === -2 && Number(qrow.q_out_usd) === 64 && jup.length === 4 /* dos del fusible (costo de entrar y salir) + abrir + cerrar */ && jup.every((u) => u.startsWith('https://api.jup.ag/swap/v2/order?') && !u.includes('taker')), `cotización real al abrir y al cerrar: ${JSON.stringify(qrow)}`);
       must(sent.some((t) => /habrían llegado 64\.00 USD/.test(t)), 'el aviso de cierre dice lo que habría llegado de verdad');
       must(closed.status === 'cerrada' && closed.exit_reason === 'perdida' && Number(closed.price_out) === 0.65 && sent.some((t) => /Cerré en papel/.test(t) && /perdió 35 USD/.test(t)), `se cierra sola por el límite de pérdida: ${JSON.stringify(closed)}`);
       const stats = await svc.autoStats();
@@ -1448,7 +1456,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const db = noJev.db, biz = 'cripto-veloz', usage = { add: () => {} } as any;
     const pr = { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 };
     const sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
-    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: tmpdir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: fuseDir(), tallerUser: '', tallerNice: 0, tallerHooks: false,
       criptoQuotes: true, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: pr, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota',
       criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
     const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, undefined, undefined, db, alerts);
@@ -1498,6 +1506,129 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const src = readFileSync(join(__dirname, '..', '..', 'src', 'config', 'config.service.ts'), 'utf8'), fsrc = readFileSync(join(__dirname, '..', '..', 'src', 'firmante', 'main.ts'), 'utf8');
     must(/'CRIPTO_ESCUCHA_MIN', 1, 1\)/.test(src) && /'CRIPTO_VIGILAR_S', 15, 0\)/.test(src) && /Promise\.all\(\[this\.solUsd\(\), this\.solBalance\(\)\]\)/.test(fsrc) && /Promise\.all\(\[this\.tokenBalance\(mint\), this\.solUsd\(\)/.test(fsrc), 'escucha cada minuto, vigilancia cada 15 s y el firmante consulta en paralelo');
     return 'salidas con la cotización en vivo de Jupiter (pérdida, ganancia, tiempo; no toca las de Javier; sin cupo no empieza; nunca dos a la vez); el comité corta con un rojo fuerte o dos votos iguales, espera un poco al tercero si van dos verdes, guarda el voto tardío y avisa si era un rojo fuerte; escucha cada minuto; firmante en paralelo';
+  });
+
+  await check('Modo cripto, fusible: código puro que decide si se abre y de qué tamaño, techos fijos, endurecer al instante y aflojar desde mañana, registro de cada decisión', async () => {
+    const F = await import('../cripto/fuse');
+    const { LimitsStore, defaultLimits } = await import('../cripto/limits.store');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const { Jupiter } = await import('../cripto/jupiter.client');
+    // 1) El fusible es código puro: ni red, ni modelo, ni disco.
+    const fsrc = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'fuse.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    must(!/\bimport\b|\brequire\(|fetch\(|readFile|process\.env|Date\.now\(\)|new Date\(\)/.test(fsrc), 'fuse.ts no importa nada, no lee archivos ni el reloj, no llama a la red');
+    const L = defaultLimits('America/Bogota'), T0 = new Date('2026-12-28T17:00:00Z'); // lunes, 12:00 en Bogotá
+    const base = { strategy: 'base', mint: 'M1', light: 'verde' as const, liquidityUsd: 50000, trades: [] as any[], limits: L, now: T0 };
+    const ok = F.fuse(base);
+    must(ok.verdict === 'PASS' && ok.size_usd === 100 && ok.numbers.banco_usd === 1000 && ok.numbers.tope_pool_usd === 500 && ok.numbers.cupo_total_usd === 300, `con verde y todo en orden pasa con el ticket (10 % de 1.000): ${JSON.stringify(ok)}`);
+    const code = (over: any) => F.fuse({ ...base, ...over }).code;
+    const closed = (pnl: number, hoursAgo: number, mint = 'X') => ({ mint, usd: 100, at_in: new Date(T0.getTime() - (hoursAgo + 1) * 3600_000).toISOString(), at_out: new Date(T0.getTime() - hoursAgo * 3600_000).toISOString(), pnl, open: false });
+    const open = (mint: string, usd = 100) => ({ mint, usd, at_in: new Date(T0.getTime() - 3600_000).toISOString(), open: true });
+    // 2) Cada BLOCK.
+    must(code({ kill: true }) === 'kill' && code({ paused: true }) === 'pausa' && code({ limits: undefined }) === 'sin_limites', 'KILL, pausa y límites ilegibles bloquean');
+    must(code({ light: 'amarillo' }) === 'comite' && code({ light: 'rojo' }) === 'comite' && code({ light: '' }) === 'comite', 'sin verde del comité y de Jev no hay posición');
+    must(code({ limits: { ...L, horario: '08:00-11:00' } }) === 'horario' && code({ limits: { ...L, horario: '22:00-06:00' } }) === 'horario' && code({ limits: { ...L, horario: '22:00-13:00' } }) === 'ok', 'fuera de horario bloquea (también en ventanas que cruzan la medianoche)');
+    must(code({ trades: [open('M1')] }) === 'repetido' && code({ trades: [open('A'), open('B')] }) === 'abiertas', 'un token repetido o el máximo de abiertas bloquean');
+    must(code({ trades: [closed(-60, 2), closed(-40, 1)] }) === 'stop_diario' && code({ trades: [closed(-99, 2)] }) === 'ok', 'la pérdida del día llega al 10 % del banco: bloquea');
+    must(code({ trades: [closed(-90, 30), closed(-80, 80), closed(-60, 120), closed(30, 100)] }) === 'stop_semanal' && code({ trades: [closed(-250, 8 * 24)] }) === 'ok', 'la pérdida de 7 días llega al 20 %: bloquea (lo de hace más de 7 días ya no cuenta)');
+    must(code({ liquidityUsd: null }) === 'sin_liquidez' && code({ liquidityUsd: 50 }) === 'pool' && code({ costPct: 8.1 }) === 'costos' && code({ costPct: 8 }) === 'ok', 'sin liquidez conocida, pool diminuto o costos sobre el tope bloquean');
+    must(F.fuse({ ...base, liquidityUsd: 4000 }).size_usd === 40, 'el tope del pool (1 % de la liquidez) recorta la talla');
+    // 3) Techos fijos: ningún archivo los sube.
+    const loose = { ...L, ticket_pct: 60, max_abiertas: 20 };
+    must(F.fuse({ ...base, limits: loose, liquidityUsd: 1e9 }).size_usd === 150, 'un token nunca pasa del 15 % del banco aunque el archivo diga 60 %');
+    must(F.fuse({ ...base, limits: loose, liquidityUsd: 1e9, trades: [open('A', 150), open('B', 100)] }).size_usd === 50 && code({ limits: loose, liquidityUsd: 1e9, trades: [open('A', 150), open('B', 150)] }) === 'techo_total', 'todo lo abierto nunca pasa del 30 % del banco');
+    must(F.CEIL.tokenPct === 15 && F.CEIL.totalPct === 30 && Object.isFrozen(F.CEIL) === false && /export const CEIL = \{ tokenPct: 15, totalPct: 30 \} as const;/.test(fsrc), 'los techos son constantes del código');
+    // 4) Cuatro pérdidas seguidas: 24 h sin tickets, luego 10 a media talla, y vuelve.
+    const four = [closed(-5, 30), closed(-5, 20), closed(-5, 10), closed(-5, 2)];
+    const r4 = F.fuse({ ...base, trades: four });
+    must(r4.code === 'racha' && typeof r4.numbers.pausa_hasta === 'string' && code({ trades: [closed(-5, 30), closed(-5, 20), closed(8, 10), closed(-5, 2), closed(-5, 1)] }) === 'ok', `4 pérdidas seguidas bloquean 24 h; una ganancia en medio corta la racha: ${JSON.stringify(r4)}`);
+    const later = new Date(T0.getTime() + 23 * 3600_000), back = F.fuse({ ...base, trades: four, now: later });
+    must(back.verdict === 'PASS' && back.size_usd === 50 && back.numbers.tickets_media_talla === 10, `pasadas las 24 h vuelve a media talla: ${JSON.stringify(back)}`);
+    const after = (n: number) => Array.from({ length: n }, (_, i) => ({ mint: `H${i}`, usd: 50, at_in: new Date(T0.getTime() + (22.1 + i * 0.01) * 3600_000).toISOString(), at_out: new Date(T0.getTime() + (22.2 + i * 0.01) * 3600_000).toISOString(), pnl: 1, open: false }));
+    must(F.fuse({ ...base, trades: [...four, ...after(9)], now: later }).size_usd === 50 && F.fuse({ ...base, trades: [...four, ...after(10)], now: later }).size_usd === 100, 'tras 10 tickets a media talla vuelve la talla completa');
+    // 5) Si Javier la pide contra el comité, queda marcado; y nunca más grande que el ticket.
+    const man = F.fuse({ ...base, light: 'rojo', manual: true, requestedUsd: 40 }), big = F.fuse({ ...base, manual: true, requestedUsd: 5000 });
+    must(man.verdict === 'PASS' && man.size_usd === 40 && man.numbers.contra_comite === 1 && big.size_usd === 100 && big.numbers.contra_comite === undefined, 'una posición pedida por Javier pasa por los mismos límites y queda anotada si va contra el comité');
+    // 6) Los archivos: falta un número → sin límites; aflojar cuenta desde mañana; endurecer aplica ya.
+    must(F.parseLimits({ ...L, ticket_pct: undefined }) === undefined && F.parseLimits({ ...L, ticket_pct: '10' }) === undefined && F.parseLimits({ ...L, horario: '8-18' }) === undefined && F.parseLimits({ ...L, zona: 'Marte/Olimpo' }) === undefined && F.parseLimits({ ...L, max_abiertas: 1.5 }) === undefined && F.parseLimitsFile('{mal') === undefined && F.parseLimitsFile('{}') === undefined && !!F.parseLimitsFile(JSON.stringify({ base: L })), 'un archivo con un número de menos, mal escrito o vacío no da límites');
+    const dir = mkdtempSync(join(tmpdir(), 'fz-store-')); let memo = '';
+    const store = new LimitsStore(dir, 'America/Bogota', { get: async () => memo, set: async (d) => { memo = d; } });
+    const file = join(dir, 'cripto', 'limits.json'), today = join(dir, 'cripto', 'limits.today.json'), put = (o: any) => writeFileSync(file, JSON.stringify({ base: { ...L, ...o } }));
+    await store.init(); must(existsSync(file) && (statSync(file).mode & 0o077) === 0, 'la primera vez deja limits.json con los valores de partida, sin permisos para otros');
+    const d1 = new Date('2026-12-28T15:00:00Z'), d1b = new Date('2026-12-29T03:00:00Z'), d2 = new Date('2026-12-29T06:00:00Z'); // 10:00 y 22:00 del 28, y 01:00 del 29 en Bogotá
+    const s1 = await store.load(d1); must(s1.ok && s1.day === '2026-12-28' && s1.effective.base.ticket_pct === 10 && existsSync(today) && memo === '2026-12-28', `carga y deja la copia del día: ${JSON.stringify(s1)}`);
+    put({ ticket_pct: 14, max_abiertas: 5 });
+    const s2 = await store.load(d1b); must(s2.effective.base.ticket_pct === 10 && s2.effective.base.max_abiertas === 2 && s2.file.base.ticket_pct === 14 && s2.pending.some((x) => /ticket_pct: hoy 10 → mañana 14/.test(x)), `un límite aflojado hoy no rige hoy: ${JSON.stringify(s2.pending)}`);
+    const s3 = await store.load(d2); must(s3.day === '2026-12-29' && s3.effective.base.ticket_pct === 14 && s3.effective.base.max_abiertas === 5 && !s3.pending.length, 'desde las 00:00 del día siguiente sí rige');
+    const t1 = await store.tighten('base', 'ticket_pct', 5, d2); must(t1.ok && (await store.load(d2)).effective.base.ticket_pct === 5 && JSON.parse(readFileSync(file, 'utf8')).base.ticket_pct === 5, 'endurecer aplica al instante y queda en el archivo');
+    put({ ticket_pct: 14, max_abiertas: 5 }); // deshacerlo a mano el mismo día
+    must((await store.load(d2)).effective.base.ticket_pct === 5 && (await store.load(new Date('2026-12-30T06:00:00Z'))).effective.base.ticket_pct === 14, 'endurecer y deshacerlo el mismo día: sigue el estricto hasta la medianoche');
+    const d3 = new Date('2026-12-30T07:00:00Z'), no = await store.tighten('base', 'ticket_pct', 15, d3), no2 = await store.tighten('base', 'max_abiertas', 9, d3), same = await store.tighten('base', 'ticket_pct', 14, d3), bad = await store.tighten('base', 'ticket_pct', -1, d3), h = await store.tighten('base', 'horario', '09:00-17:00', d3), hNo = await store.tighten('base', 'horario', '08:00-18:00', d3);
+    must(!no.ok && /aflojar/.test((no as any).error) && !no2.ok && !same.ok && !bad.ok && h.ok && !hNo.ok && (await store.load(d3)).effective.base.horario === '09:00-17:00', 'por esta vía nunca se afloja: ni un número ni el horario');
+    writeFileSync(file, '{ "base": { "bank_usd": 1000 } }'); const broke = await store.load(d3); must(!broke.ok && /falta un número|mal escrito/.test(broke.error ?? '') && !Object.keys(broke.effective).length, 'limits.json sin un número: no hay límites');
+    put({}); rmSync(today); const gone = await store.load(d3); must(!gone.ok && /limits\.today\.json/.test(gone.error ?? ''), 'borrar la copia del día no sirve para aflojar: sin límites hasta mañana');
+    must((await store.load(new Date('2026-12-31T07:00:00Z'))).ok, 'al día siguiente se rehace sola');
+    writeFileSync(today, 'basura'); must(!(await store.load(new Date('2026-12-31T08:00:00Z'))).ok, 'la copia del día dañada: sin límites');
+    rmSync(file); const fresh = new LimitsStore(dir, 'America/Bogota', { get: async () => memo, set: async () => {} }); await fresh.init(); must(!existsSync(file), 'si limits.json desaparece después, NO se vuelve a crear solo');
+    // 7) En el servicio: va después del comité, cada decisión queda en fuse_log, y las salidas no lo consultan.
+    const db = noJev.db, biz = 'cripto-fusible', usage = { add: () => {} } as any, sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const data = fuseDir({ max_abiertas: 2, tope_costos_pct: 8 }), lim = join(data, 'cripto', 'limits.json');
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: data, tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: true, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 }, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota', criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [] } as any, {} as any, P.actions, P.approvals);
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, tools, undefined, db, alerts);
+    svc.gecko = new Gecko(1000, (async () => new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolF', base_token_price_usd: '2', reserve_in_usd: '50000' } }] }))) as any);
+    svc.onModuleInit(); clearInterval(svc.timer); clearInterval(svc.listenTimer);
+    const jq = { back: 99 }; // lo que devolvería vender lo comprado con 100 USD
+    svc.jupiter = new Jupiter('', (async (url: string) => { const q = new URL(url).searchParams, buy = q.get('inputMint') === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+      return new Response(JSON.stringify(buy ? { inAmount: q.get('amount'), outAmount: '1000', inUsdValue: 100, outUsdValue: 99.5, priceImpact: -0.1, transaction: null } : { inAmount: q.get('amount'), outAmount: String(jq.back * 1e6), outUsdValue: jq.back, priceImpact: -0.1, transaction: null })); }) as any);
+    const A = (mint: string, light: string) => ({ mint, row: null, verdict: { light }, evidence: { gecko: { name: `T${mint.slice(0, 2)}`, symbol: 'T', priceUsd: 2, liquidityUsd: 50000 } } });
+    const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', 'So11111111111111111111111111111111111111112'];
+    const logs = async () => db.query<any>('SELECT mint, origin, verdict, code, size_usd, numbers, paper_id FROM fuse_log WHERE business = $1 ORDER BY id', [biz]);
+    const o1 = await svc.openAuto(A(M[0], 'verde')); let lg = await logs();
+    must(/Abrí en PAPEL 100 USD/.test(o1) && lg.length === 1 && lg[0].verdict === 'PASS' && lg[0].size_usd === 100 && lg[0].paper_id && JSON.parse(lg[0].numbers).costos_pct === 1 && JSON.parse(lg[0].numbers).tope_pool_usd === 50000 && JSON.parse(lg[0].numbers).cupo_total_usd === 300, `con verde abre con la talla del fusible y deja la fila con sus números: ${o1} ${JSON.stringify(lg)}`);
+    jq.back = 80; const o2 = await svc.openAuto(A(M[1], 'verde')); lg = await logs();
+    must(/el fusible lo bloqueó/.test(o2) && /20 %/.test(o2) && lg[1].verdict === 'BLOCK' && lg[1].code === 'costos' && !lg[1].paper_id, `costos sobre el tope: no abre y queda el BLOCK: ${o2}`);
+    jq.back = 99; await svc.openAuto(A(M[1], 'verde')); const o3 = await svc.openAuto(A(M[2], 'verde')); lg = await logs();
+    must(/el fusible lo bloqueó/.test(o3) && lg[3].code === 'abiertas' && (await db.query<any>("SELECT id FROM cripto_paper WHERE business = $1 AND status = 'abierta'", [biz])).length === 2, `con el máximo de abiertas no abre otra: ${o3}`);
+    must(!sent.length, 'un BLOCK normal no dispara alertas');
+    // Límites rotos: bloquea lo nuevo, avisa UNA vez, y las salidas siguen.
+    const good = readFileSync(lim, 'utf8'); writeFileSync(lim, '{ roto');
+    const o4 = await svc.openAuto(A(M[3], 'verde')), o5 = await svc.openAuto(A(M[3], 'verde')); lg = await logs();
+    must(/el fusible lo bloqueó/.test(o4) && lg[4].code === 'sin_limites' && lg[5].code === 'sin_limites' && sent.length === 1 && /Fusible cripto/.test(sent[0]) && /salidas siguen/.test(sent[0]) && /el fusible lo bloqueó/.test(o5), `limits.json roto: BLOCK a lo nuevo y una sola alerta: ${JSON.stringify(sent)}`);
+    const openRows = await db.query<any>("SELECT id FROM cripto_paper WHERE business = $1 AND status = 'abierta' ORDER BY id", [biz]);
+    must((await svc.paperClose(openRows[0].id, 'panel')).ok && (await svc.paperDecide(openRows[0].id, true)).ok && (await db.query<any>('SELECT status FROM cripto_paper WHERE id = $1', [openRows[0].id]))[0].status === 'cerrada', 'con los límites rotos una salida pedida por Javier se cierra igual');
+    const before = (await logs()).length; await svc.closeAuto({ id: openRows[1].id, mint: M[1], name: 'T', usd: 100, price_in: 2 }, 1.2, 'perdida');
+    must((await db.query<any>('SELECT status, exit_reason FROM cripto_paper WHERE id = $1', [openRows[1].id]))[0].status === 'cerrada' && (await logs()).length === before, 'y una salida automática también: las salidas no pasan por el fusible ni dejan fila');
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'cripto.service.ts'), 'utf8');
+    const body = (name: string) => { const i = src.indexOf(name); must(i >= 0, `no existe ${name}`); let d = 0, j = src.indexOf('{\n', i); const st = j; /* la llave que abre el cuerpo: la firma puede traer llaves en su tipo */ for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}' && --d === 0) break; } return src.slice(st, j); };
+    for (const fn of ['async watchOpen(', 'async fastWatch(', 'private async closeAuto(', 'async paperClose(', 'private async quoteOut(']) must(!/fuseGate|this\.limits|limits\.load|fuse\(/.test(body(fn)), `${fn} no consulta el fusible ni los límites`);
+    must(/const f = await this\.fuseGate\(\{ mint: a\.mint/.test(body('async openAuto(')) && /if \(row\.status === 'pendiente'\) \{[\s\S]{0,400}fuseGate\(/.test(body('async paperDecide(')) && /if \(light === 'verde' && this\.cfg\.criptoPaperAuto\) opened = await this\.openAuto\(a\);/.test(src), 'el fusible corre después del comité, en las dos formas de abrir');
+    // Javier contra el comité: pasa por los mismos límites y queda marcado.
+    writeFileSync(lim, good); rmSync(join(data, 'cripto', 'limits.today.json'), { force: true }); await db.query('DELETE FROM meta WHERE key = $1', [`cripto_limits_dia:${biz}`]);
+    await db.query("INSERT INTO cripto_analyses (business, at, mint, name, light, decided_by) VALUES ($1, $2, $3, 'Rojo', 'rojo', 'piso')", [biz, new Date().toISOString(), M[3]]);
+    const req = await svc.paperCreate(M[3], 500, 'panel'), dec = await svc.paperDecide(req.id, true); lg = await logs(); const lastLog = lg[lg.length - 1];
+    must(dec.ok && lastLog.origin === 'manual' && lastLog.verdict === 'PASS' && JSON.parse(lastLog.numbers).contra_comite === 1 && (await db.query<any>('SELECT usd FROM cripto_paper WHERE id = $1', [req.id]))[0].usd === 100, `pidió 500 contra un rojo: se abre con el ticket (100) y queda «contra el comité»: ${JSON.stringify(lastLog)}`);
+    // 8) La herramienta: ver muestra el panel; endurecer aplica; aflojar no existe; nunca desde un aviso ni tras leer terceros.
+    const def: any = (await tools.definitions(true)).find((d: any) => d.function.name === 'cripto_limites');
+    must(def && !(await tools.definitions(false)).some((d: any) => d.function.name === 'cripto_limites') && JSON.stringify(def.function.parameters.properties.accion.enum) === '["ver","endurecer"]', `la herramienta es solo del dueño y solo sabe ver y endurecer: ${JSON.stringify(def?.function?.parameters?.properties?.accion)} ${(await tools.definitions(false)).some((d: any) => d.function.name === 'cripto_limites')}`);
+    const run = async (args: any, ctx: any = {}) => tools.run('cripto_limites', JSON.stringify(args), true, { origin: '', ...ctx });
+    const seen: any = await run({ accion: 'ver' });
+    must(seen.panel?.kind === 'fusible' && seen.panel.ok && seen.panel.ticketUsd === 100 && seen.panel.rows.length === 9 && seen.panel.log.length && seen.untrusted && /<<<DATOS/.test(seen.text), `ver deja el panel en pantalla: ${JSON.stringify(seen.panel).slice(0, 200)}`);
+    const tg: any = await run({ accion: 'endurecer', campo: 'ticket_pct', valor: '5 %' });
+    must(/pasó de 10 a 5/.test(tg.text) && tg.panel.ticketUsd === 50 && JSON.parse(readFileSync(lim, 'utf8')).base.ticket_pct === 5, `«baja el ticket a 5 %» aplica al instante: ${tg.text}`);
+    const up: any = await run({ accion: 'endurecer', campo: 'ticket_pct', valor: '12' }), auto: any = await run({ accion: 'endurecer', campo: 'ticket_pct', valor: '2' }, { auto: true }), taint: any = await run({ accion: 'endurecer', campo: 'ticket_pct', valor: '2' }, { tainted: true });
+    const txt = (x: any) => (typeof x === 'string' ? x : x.text);
+    must(/NO se cambió/.test(txt(up)) && /aflojar/.test(txt(up)) && /NO se cambió/.test(txt(auto)) && /NO se cambió/.test(txt(taint)) && JSON.parse(readFileSync(lim, 'utf8')).base.ticket_pct === 5, 'subir un límite no se puede por voz, y nada cambia desde un aviso automático ni tras leer texto de terceros');
+    const tgs = readFileSync(join(__dirname, '..', '..', 'src', 'telegram', 'telegram-chat.service.ts'), 'utf8'), oc = readFileSync(join(__dirname, '..', '..', 'src', 'owner', 'owner.controller.ts'), 'utf8');
+    must(/cripto_limites: \{\}/.test(tgs) && /@Get\('cripto\/limites'\)\s+async criptoLimits\(@Req\(\) req: Request\) \{ this\.require\(req\);/.test(oc) && !/@(Post|Put|Patch|Delete)\('cripto\/limites/.test(oc), 'endurecer también vale por Telegram; el panel del dueño solo lee los límites (no hay ruta para cambiarlos)');
+    must((await import('../ops/ops.service')).BACKUP_TABLES.includes('fuse_log'), 'fuse_log va en el respaldo');
+    // 9) Pantalla: panel «fusible» en la página y sección en el panel del dueño.
+    const pjs = readFileSync('public/js/panels.js', 'utf8'), mjs = readFileSync('public/js/main.js', 'utf8'), dh = readFileSync('public/dueno.html', 'utf8'), dj = readFileSync('public/js/dueno.js', 'utf8');
+    const fz = pjs.slice(pjs.indexOf('function fusible(msg)'), pjs.indexOf('const KINDS ='));
+    must(/const KINDS = \{ fusible,/.test(pjs) && !/innerHTML/.test(fz) && /fusible: 'mercado'/.test(mjs) && /id="cr-fuse-limits"/.test(dh) && /id="cr-fuse-log"/.test(dh) && /json\('cripto\/limites'\)/.test(dj), 'el panel del fusible existe en la página y en el panel del dueño');
+    rmSync(dir, { recursive: true, force: true }); rmSync(data, { recursive: true, force: true });
+    return 'cada BLOCK y los techos fijos; 4 pérdidas → 24 h y 10 a media talla; aflojar cuenta desde mañana y endurecer ya; límites rotos bloquean lo nuevo y no las salidas; cada decisión en fuse_log; herramienta, panel y sección del dueño';
   });
 
   await check('Firmante (X3b): la llave vive cifrada solo en el firmante, los topes los aplica él y el avatar no puede tener la llave', async () => {

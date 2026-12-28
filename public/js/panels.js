@@ -516,7 +516,29 @@ function trabajo(msg) {
   if (list.children.length) wrap.append(list);
   return wrap;
 }
-const KINDS = { trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
+// ---- Fusible cripto: los límites que rigen, lo que cambia mañana y las últimas decisiones (PASS / BLOCK) ----
+function fusible(msg) {
+  const wrap = el('div', 'pnl-fuse');
+  if (!msg.ok) { wrap.append(el('p', 'fz-bad', `Sin límites válidos: ${msg.error || 'no se pudieron leer'}. Hoy no se abre ninguna posición nueva; las salidas siguen funcionando.`)); }
+  else {
+    const top = el('div', 'fz-top'); const big = el('section', 'fz-big'); big.append(el('small', '', 'Cada posición nueva, como máximo'), el('b', '', `${num(msg.ticketUsd, 2)} USD`)); top.append(big);
+    const ceil = el('section', 'fz-big'); ceil.append(el('small', '', 'Techos fijos en el código'), el('b', '', `${msg.ceil?.tokenPct ?? 15} % · ${msg.ceil?.totalPct ?? 30} %`), el('small', '', 'un token · todo lo abierto')); top.append(ceil);
+    wrap.append(top);
+    const ul = el('ul', 'fz-rows');
+    for (const [i, r] of (msg.rows || []).entries()) { const li = el('li'); li.style.animationDelay = `${i * 0.05}s`; li.append(el('span', '', r.label), el('b', '', r.value)); if (r.tomorrow) li.append(el('em', '', `mañana ${r.tomorrow}`)); ul.append(li); }
+    wrap.append(ul);
+  }
+  if ((msg.log || []).length) {
+    wrap.append(el('h4', 'pp-sub', 'Últimas decisiones'));
+    const ul = el('ul', 'fz-log');
+    for (const d of msg.log) { const li = el('li', d.verdict === 'PASS' ? 'ok' : 'bad'); li.append(el('b', '', d.verdict === 'PASS' ? 'Pasa' : 'Bloqueada'), el('span', '', `${d.name}${d.manual ? ' · tuya' : ''} · ${d.verdict === 'PASS' ? `${num(d.size, 2)} USD` : d.reason}`)); ul.append(li); }
+    wrap.append(ul);
+  }
+  wrap.append(el('p', 'cr-note', 'El fusible es código: corre después del comité y ningún modelo cambia una talla. Endurecer aplica ya; aflojar solo editando limits.json, y cuenta desde mañana. Todo en papel.'));
+  return wrap;
+}
+
+const KINDS = { fusible, trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -530,7 +552,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, msg.kind === 'papel' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion', 'salud'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'papel' || msg.kind === 'fusible' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion', 'salud'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },

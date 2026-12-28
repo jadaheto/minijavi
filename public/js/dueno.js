@@ -990,6 +990,31 @@ async function loadCripto(keep) {
   $('cr-paper').replaceChildren(...(rest.length ? rest.map((x) => prow(x, x.status === 'abierta' && x.origin !== 'auto' ? [b('Pedir cierre', () => decide(x.id, 'cerrar'))] : [])) : [el('li', { className: 'muted', textContent: 'Sin posiciones en papel. Pídelas aquí o al avatar («anota en papel 100 dólares en este token…»); quedan en la bandeja hasta que las apruebes.' })]));
   const form = $('cr-paper-form');
   form.onsubmit = async (e) => { e.preventDefault(); $('cr-msg').textContent = 'Un momento…'; const r = await api('cripto/papel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mint: $('cr-paper-mint').value.trim(), usd: Number($('cr-paper-usd').value) }) }); const x = await r.json().catch(() => ({})); if (r.ok) form.reset(); await loadCripto(true); $('cr-msg').textContent = r.ok ? `Quedó en la bandeja como #${x.id}.` : (x.message || `No se pudo (${r.status}).`); };
+  // Fusible: límites que rigen (solo lectura) y sus últimas decisiones.
+  const FZ = await json('cripto/limites').catch(() => null);
+  if (FZ) {
+    const LBL = { bank_usd: 'Banco', ticket_pct: 'Ticket (% del banco por posición)', max_abiertas: 'Máximo de posiciones abiertas', stop_diario_pct: 'Pérdida máxima del día (% del banco)', stop_semanal_pct: 'Pérdida máxima de 7 días (% del banco)', perdidas_seguidas: 'Pérdidas seguidas (24 h de pausa y 10 a media talla)', tope_costos_pct: 'Costo máximo de entrar y salir', tope_pool_pct: 'Máximo de la liquidez del pool', horario: 'Horario', zona: 'Zona horaria' };
+    const unit = (k, v) => (k === 'bank_usd' ? `${v} USD` : /_pct$/.test(k) ? `${v} %` : String(v));
+    const st = FZ.state || {}, eff = (st.effective || {})[FZ.strategy], file = (st.file || {})[FZ.strategy] || {};
+    $('cr-fuse-note').textContent = !st.ok || !eff
+      ? `SIN LÍMITES VÁLIDOS: ${st.error || 'la estrategia no tiene límites vigentes hoy'}. No se abre ninguna posición nueva; las salidas siguen funcionando.`
+      : `El fusible es código: corre después del comité y decide si se abre una posición y de qué tamaño. Techos fijos: un token ${FZ.ceil.tokenPct} % del banco, todo lo abierto ${FZ.ceil.totalPct} %. Endurecer: por voz o chat, aplica ya. Aflojar: solo editando limits.json en el servidor, y cuenta desde mañana.`;
+    const ul = $('cr-fuse-limits'); ul.replaceChildren();
+    if (eff) for (const k of Object.keys(LBL)) {
+      const li = document.createElement('li'), row = document.createElement('div'), a = document.createElement('span'), b = document.createElement('strong');
+      a.textContent = `${LBL[k]}: `; b.textContent = unit(k, eff[k]); row.append(a, b);
+      if (file[k] !== undefined && file[k] !== eff[k]) { const m = document.createElement('small'); m.className = 'muted'; m.textContent = ` · desde mañana: ${unit(k, file[k])}`; row.append(m); }
+      li.append(row); ul.append(li);
+    }
+    const lg = $('cr-fuse-log'); lg.replaceChildren(); $('cr-fuse-log-title').hidden = !(FZ.log || []).length;
+    for (const d of FZ.log || []) {
+      const li = document.createElement('li'), chip = document.createElement('span'), t = document.createElement('span'), nums = document.createElement('details'), sm = document.createElement('summary'), pre = document.createElement('small');
+      chip.className = `chip ${d.verdict === 'PASS' ? 'ok' : 'bad'}`; chip.textContent = d.verdict === 'PASS' ? 'Pasa' : 'Bloqueada';
+      t.textContent = ` ${new Date(d.at).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })} · ${d.name || String(d.mint).slice(0, 6) + '…'}${d.origin === 'manual' ? ' · tuya' : ''} · ${d.verdict === 'PASS' ? `${d.size_usd} USD` : d.reason}`;
+      sm.textContent = 'Números'; pre.className = 'muted'; pre.textContent = Object.entries(d.numbers || {}).map(([k, v]) => `${k}: ${v}`).join(' · '); nums.append(sm, pre);
+      li.append(chip, t, nums); lg.append(li);
+    }
+  }
   // Escucha (X1) y papel automático (X2).
   const L = await json('cripto/escucha').catch(() => null);
   if (L) {

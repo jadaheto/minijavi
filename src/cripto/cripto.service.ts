@@ -24,6 +24,8 @@ import { cleanMint } from './solana';
 import { AlertsService } from '../ops/alerts.service';
 import { NoticeInput, emitNotice } from '../notices/bus';
 import { emitPaperPanel } from './paper-bus';
+import { CEIL, fuse, FuseResult, FuseTrade, LIMIT_KEYS, LimitKey } from './fuse';
+import { DEFAULT_STRATEGY, LimitsState, LimitsStore } from './limits.store';
 import { Jupiter } from './jupiter.client';
 import { FirmanteClient } from './firmante.client';
 import * as QRCode from 'qrcode';
@@ -37,6 +39,9 @@ export interface Analysis { id: string; mint: string; at: string; seconds: numbe
  * Si CRIPTO_ENABLED está encendido y hay variables con nombre de llave, el servidor no arranca (guard.ts).
  * Fase 2: el comité (`analyze`). Fase 3: la decisión con reglas (decide.ts), Jev y la bitácora (tabla cripto_analyses).
  */
+export const LIMIT_LABEL: Record<LimitKey | 'horario', string> = { bank_usd: 'banco', ticket_pct: 'ticket', max_abiertas: 'máximo de abiertas', stop_diario_pct: 'pérdida máxima del día', stop_semanal_pct: 'pérdida máxima de 7 días', perdidas_seguidas: 'pérdidas seguidas', tope_costos_pct: 'costo máximo de entrar y salir', tope_pool_pct: 'máximo del pool', horario: 'horario' };
+const fmtLimit = (k: LimitKey | 'horario', v: number | string) => (k === 'horario' ? String(v) : k === 'bank_usd' ? `${v} USD` : k === 'max_abiertas' || k === 'perdidas_seguidas' ? String(v) : `${v} %`);
+
 @Injectable()
 export class CriptoService implements OnModuleInit {
   private readonly log = new Logger('Cripto');
@@ -59,13 +64,81 @@ export class CriptoService implements OnModuleInit {
     this.gecko = new Gecko(cfg.geckoMinute);
     this.jupiter = new Jupiter(cfg.jupiterKey);
     this.firmante = new FirmanteClient(cfg.firmanteUrl, cfg.firmanteToken);
+    const meta = async (key: string) => (await this.db?.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [key]))?.[0]?.value ?? '';
+    this.limits = new LimitsStore(cfg.dataDir, cfg.timezone, { get: () => meta(`cripto_limits_dia:${cfg.businessId}`), set: async (day) => { await this.db?.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [`cripto_limits_dia:${cfg.businessId}`, day]); } });
     if (cfg.cripto) this.log.log(`modo cripto encendido; gateway ${this.gateway.configured ? `con ${Object.keys(cfg.deskGatewayTokens).join(', ')}` : 'SIN configurar (solo GeckoTerminal)'}; comité: ${this.voters().map((v) => v.label).join(', ') || 'ninguno'}`);
   }
   get enabled() { return this.cfg.cripto; }
+  readonly limits: LimitsStore; private fuseAlerted = ''; private limitsReady?: Promise<void>;
+  /** La primera vez deja limits.json con los valores de partida; después nunca lo vuelve a crear. */
+  private ready() { return (this.limitsReady ??= this.limits.init().catch((e) => this.log.warn(`fusible: ${(e as Error).message}`))); }
+
+  // ---- Fusible de límites: lo único que decide si se abre una posición nueva y de qué tamaño ----
+  /** Operaciones en papel que cuentan para el fusible (abiertas y cerradas recientes). */
+  private async fuseTrades(): Promise<FuseTrade[]> {
+    if (!this.db) return [];
+    const rows = await this.db.query<{ mint: string; usd: number; status: string; price_in: number | null; price_out: number | null; at_in: string; at_out: string; q_out_usd: number | null }>(
+      "SELECT mint, usd, status, price_in, price_out, at_in, at_out, q_out_usd FROM cripto_paper WHERE business = $1 AND status IN ('abierta', 'cierre_pendiente', 'cerrada') ORDER BY id DESC LIMIT 300", [this.cfg.businessId]);
+    return rows.filter((r) => r.at_in).map((r) => {
+      const open = r.status !== 'cerrada', usd = Number(r.usd);
+      const pnl = open ? undefined : r.q_out_usd !== null && r.q_out_usd !== undefined ? Number(r.q_out_usd) - usd : r.price_in && r.price_out !== null ? usd * (Number(r.price_out) / Number(r.price_in)) - usd : undefined;
+      return { mint: r.mint, usd, at_in: r.at_in, at_out: r.at_out || undefined, pnl, open };
+    });
+  }
+  /** Cuánto costaría entrar y salir ahora mismo, en % del monto (cotización de Jupiter). Sin dato si no responde. */
+  private async roundTripCost(mint: string, usd: number): Promise<number | undefined> {
+    if (!this.cfg.criptoQuotes) return undefined;
+    try { const b = await this.jupiter.buy(mint, usd); const sell = await this.jupiter.sell(mint, b.outAmount); return Math.round(((usd - sell.usd) / usd) * 10000) / 100; } catch { return undefined; }
+  }
+  /** Corre el fusible y deja su fila en fuse_log. Nunca lanza: si algo falla al preparar los datos, bloquea. */
+  async fuseGate(q: { mint: string; name: string; light: string; liquidityUsd?: number | null; manual?: boolean; requestedUsd?: number; now?: Date }): Promise<FuseResult & { logId?: number }> {
+    const now = q.now ?? new Date(), light = (['verde', 'amarillo', 'rojo'].includes(q.light) ? q.light : '') as 'verde' | 'amarillo' | 'rojo' | '';
+    let res: FuseResult;
+    try {
+      await this.ready(); const st = await this.limits.load(now);
+      if (!st.ok && st.error && this.fuseAlerted !== st.error) { this.fuseAlerted = st.error; void this.alerts?.send(`🧯 Fusible cripto: ${st.error}. No se abre ninguna posición nueva hasta que se arregle. Las salidas siguen funcionando.`); }
+      if (st.ok) this.fuseAlerted = '';
+      const base = { strategy: DEFAULT_STRATEGY, mint: q.mint, light, manual: q.manual, requestedUsd: q.requestedUsd, liquidityUsd: q.liquidityUsd, trades: await this.fuseTrades(), limits: st.effective[DEFAULT_STRATEGY], now };
+      res = fuse(base);
+      if (res.verdict === 'PASS') { const cost = await this.roundTripCost(q.mint, res.size_usd); if (cost !== undefined) res = fuse({ ...base, costPct: cost }); }
+    } catch (e) { res = { verdict: 'BLOCK', code: 'error', reason: `el fusible no pudo reunir sus datos (${(e as Error).message.slice(0, 80)})`, size_usd: 0, numbers: {} }; }
+    let logId: number | undefined;
+    try {
+      logId = (await this.db?.query<{ id: number }>('INSERT INTO fuse_log (business, at, strategy, mint, name, origin, verdict, code, reason, size_usd, numbers) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id',
+        [this.cfg.businessId, now.toISOString(), DEFAULT_STRATEGY, q.mint, q.name.slice(0, 60), q.manual ? 'manual' : 'auto', res.verdict, res.code, res.reason.slice(0, 200), res.size_usd, JSON.stringify(res.numbers)]))?.[0]?.id;
+    } catch (e) { this.log.warn(`fuse_log: ${(e as Error).message}`); if (res.verdict === 'PASS') res = { ...res, verdict: 'BLOCK', code: 'sin_registro', reason: 'no se pudo anotar la decisión del fusible: no se abre', size_usd: 0 }; }
+    this.usage?.add(res.verdict === 'PASS' ? 'cripto_fusible_pass' : 'cripto_fusible_block');
+    return { ...res, logId };
+  }
+  /** Panel «Límites del fusible» para la página del avatar. */
+  async fusePanel() {
+    const v = await this.limitsView(8), L = v.state.effective[v.strategy], F = v.state.file[v.strategy];
+    const rows = L ? [...LIMIT_KEYS, 'horario' as const].map((k) => ({ key: k, label: LIMIT_LABEL[k], value: fmtLimit(k, L[k]), tomorrow: F && F[k] !== L[k] ? fmtLimit(k, F[k]) : '' })) : [];
+    return {
+      kind: 'fusible', title: 'Límites del fusible', ok: v.state.ok && !!L, error: v.state.ok ? (L ? '' : 'la estrategia no tiene límites vigentes hoy') : v.state.error ?? '',
+      ticketUsd: L ? Math.round(L.bank_usd * Math.min(L.ticket_pct, CEIL.tokenPct)) / 100 : 0, zone: L?.zona ?? '', rows, ceil: v.ceil,
+      log: v.log.map((r) => ({ at: String(r.at), name: String(r.name || `${String(r.mint).slice(0, 6)}…`), verdict: String(r.verdict), reason: String(r.reason), size: Number(r.size_usd) || 0, manual: r.origin === 'manual' })),
+    };
+  }
+  private fuseText(p: Awaited<ReturnType<CriptoService['fusePanel']>>): string {
+    if (!p.ok) return `El fusible NO tiene límites válidos (${p.error}): hoy no se abre ninguna posición nueva. Las salidas siguen funcionando.`;
+    const blocks = p.log.filter((x) => x.verdict === 'BLOCK').length;
+    return [`Límites que rigen hoy: ${p.rows.map((r) => `${r.label} ${r.value}${r.tomorrow ? ` (mañana ${r.tomorrow})` : ''}`).join('; ')}.`,
+      `Cada posición nueva: ${p.ticketUsd} USD como máximo. Techos fijos en el código: un token ${p.ceil.tokenPct} % del banco, todo lo abierto ${p.ceil.totalPct} %.`,
+      p.log.length ? `Últimas ${p.log.length} decisiones: ${p.log.length - blocks} pasaron y ${blocks} se bloquearon${blocks ? ` (la más reciente: ${p.log.find((x) => x.verdict === 'BLOCK')!.reason})` : ''}.` : 'El fusible aún no ha decidido nada.'].join('\n');
+  }
+  private async fuseLink(logId: number | undefined, paperId: number) { if (logId) await this.db?.query('UPDATE fuse_log SET paper_id = $1 WHERE id = $2', [paperId, logId]).catch(() => undefined); }
+  /** Para el panel y la voz: lo que rige, lo que cambia mañana, los techos fijos y las últimas decisiones. */
+  async limitsView(n = 20): Promise<{ state: LimitsState; ceil: typeof CEIL; strategy: string; log: Record<string, unknown>[] }> {
+    await this.ready(); const state = await this.limits.load();
+    const log = (await this.db?.query<Record<string, unknown>>('SELECT id, at, mint, name, origin, verdict, code, reason, size_usd, numbers, paper_id FROM fuse_log WHERE business = $1 ORDER BY id DESC LIMIT $2', [this.cfg.businessId, Math.min(200, n)])) ?? [];
+    return { state, ceil: CEIL, strategy: DEFAULT_STRATEGY, log: log.map((r) => { let numbers: unknown = {}; try { numbers = JSON.parse(String(r.numbers)); } catch { /* vacío */ } return { ...r, numbers }; }) };
+  }
 
   private timer?: NodeJS.Timeout;
   onModuleInit() {
     if (!this.enabled) return;
+    void this.ready().then(() => this.limits.load()).then((st) => { if (!st.ok) this.log.warn(`fusible: ${st.error}`); }, (e) => this.log.warn(`fusible: ${(e as Error).message}`));
     if (this.db) { this.timer = setInterval(() => void this.checkOutcomes().catch((e) => this.log.warn(`revisión 24 h / 7 días: ${(e as Error).message}`)), 30 * 60_000); this.timer.unref?.(); }
     if (this.db) {
       const t = setTimeout(() => void this.tick(), 60_000); t.unref?.();
@@ -131,6 +204,33 @@ export class CriptoService implements OnModuleInit {
         if (a === 'pausar' || a === 'reanudar') { await this.setPaused(a === 'pausar'); return a === 'pausar' ? 'Escucha cripto en pausa: no se miran tokens nuevos ni se abren posiciones en papel nuevas. Las abiertas se siguen vigilando y cerrando por sus reglas.' : 'Escucha cripto reanudada.'; }
         const st = await this.listenStatus();
         return { text: asData('Escucha cripto', this.listenText(st)), untrusted: true };
+      },
+    });
+    this.tools.addOwnerTool('cripto_limites', {
+      description:
+        'Modo cripto: los LÍMITES del fusible, el código que decide si se abre una posición nueva y de qué tamaño (después del comité; ningún modelo cambia una talla). ' +
+        'ver: los límites que rigen hoy, lo que cambia mañana y las últimas decisiones del fusible (queda el panel en pantalla). ' +
+        'endurecer: SOLO para hacer un límite MÁS ESTRICTO cuando Javier lo pide («baja el ticket a 5 %», «máximo una abierta»); aplica al instante. ' +
+        'AFLOJAR un límite NO se puede desde aquí por ningún motivo: solo Javier, editando limits.json a mano, y cuenta desde el día siguiente. Si lo pide, díselo así y no lo intentes. Nunca aconsejes comprar ni vender.',
+      parameters: { type: 'object', properties: {
+        accion: { type: 'string', enum: ['ver', 'endurecer'] },
+        campo: { type: 'string', enum: [...LIMIT_KEYS, 'horario'], description: 'ticket_pct = % del banco por posición · max_abiertas · stop_diario_pct y stop_semanal_pct = pérdida máxima en % del banco · perdidas_seguidas · tope_costos_pct = costo máximo de entrar y salir · tope_pool_pct = % máximo de la liquidez del pool · bank_usd = banco · horario = «HH:MM-HH:MM».' },
+        valor: { type: 'string', description: 'El valor nuevo: un número, o el horario «HH:MM-HH:MM».' },
+      }, required: ['accion'] },
+      run: async (args, ctx) => {
+        if (String(args.accion ?? 'ver') === 'endurecer') {
+          if (ctx.auto || ctx.tainted) return 'NO se cambió: un límite solo se cambia con palabras de Javier.';
+          const key = String(args.campo ?? '') as LimitKey | 'horario', raw = String(args.valor ?? '').trim().replace(',', '.').replace(/\s*%$/, '');
+          if (key !== 'horario' && !(LIMIT_KEYS as readonly string[]).includes(key)) return 'NO se cambió: di cuál límite (ticket, máximo de abiertas, pérdida diaria o semanal, pérdidas seguidas, costos, pool, banco u horario).';
+          const value = key === 'horario' ? raw : Number(raw);
+          if (key !== 'horario' && !Number.isFinite(value as number)) return 'NO se cambió: falta el número.';
+          await this.ready(); const r = await this.limits.tighten(DEFAULT_STRATEGY, key, value);
+          if (!r.ok) return `NO se cambió: ${r.error}.`;
+          this.usage?.add('cripto_limites_endurecidos');
+          return { text: `Listo: ${LIMIT_LABEL[key]} pasó de ${r.from} a ${r.to} y ya rige. Para volver a subirlo, Javier debe editar limits.json a mano y contará desde mañana.`, panel: (await this.fusePanel()) as unknown as Record<string, unknown> };
+        }
+        const p = await this.fusePanel();
+        return { text: asData('Fusible cripto', this.fuseText(p)), untrusted: true, panel: p as unknown as Record<string, unknown> };
       },
     });
     this.tools.addOwnerTool('analizar_token', {
@@ -308,7 +408,7 @@ export class CriptoService implements OnModuleInit {
   /** Bandeja: Javier aprueba (se anota el precio público de ese momento) o descarta. Solo una decisión cuenta. Nunca hay dinero. */
   async paperDecide(id: number, approve: boolean): Promise<{ ok: boolean; error?: string; price?: number }> {
     if (!this.db) return { ok: false, error: 'no hay base de datos' };
-    const row = (await this.db.query<{ mint: string; status: string }>('SELECT mint, status FROM cripto_paper WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0];
+    const row = (await this.db.query<{ mint: string; status: string; name: string; usd: number }>('SELECT mint, status, name, usd FROM cripto_paper WHERE id = $1 AND business = $2', [id, this.cfg.businessId]))[0];
     if (!row || !['pendiente', 'cierre_pendiente'].includes(row.status)) return { ok: false, error: 'no hay nada en la bandeja con ese número' };
     const now = new Date().toISOString();
     if (!approve) {
@@ -317,13 +417,22 @@ export class CriptoService implements OnModuleInit {
       if (r.length) this.showPaper(row.status === 'pendiente' ? `Descartaste la solicitud #${id}.` : `Dejaste abierta la posición #${id}: no se cerró.`);
       return r.length ? { ok: true } : { ok: false, error: 'ya se decidió' };
     }
-    let price: number | undefined; try { price = (await this.gecko.snapshot(row.mint))?.priceUsd; } catch { /* abajo */ }
+    let price: number | undefined, liq: number | undefined; try { const g = await this.gecko.snapshot(row.mint); price = g?.priceUsd; liq = g?.liquidityUsd; } catch { /* abajo */ }
     if (!price) return { ok: false, error: 'GeckoTerminal no dio el precio en este momento: no se puede anotar. Intenta en un minuto.' };
+    // Abrir pasa por el fusible aunque la pida Javier (queda anotado si va contra el comité). Cerrar nunca lo consulta.
+    let size: number | undefined, fuseId: number | undefined;
+    if (row.status === 'pendiente') {
+      const last = (await this.db.query<{ light: string }>('SELECT light FROM cripto_analyses WHERE business = $1 AND mint = $2 ORDER BY id DESC LIMIT 1', [this.cfg.businessId, row.mint]))[0];
+      const f = await this.fuseGate({ mint: row.mint, name: row.name ?? '', light: last?.light ?? '', liquidityUsd: liq, manual: true, requestedUsd: Number(row.usd) });
+      if (f.verdict !== 'PASS') return { ok: false, error: `el fusible lo bloqueó: ${f.reason}. La solicitud sigue en la bandeja.` };
+      size = f.size_usd; fuseId = f.logId;
+    }
     const r = row.status === 'pendiente'
-      ? await this.db.query("UPDATE cripto_paper SET status = 'abierta', price_in = $1, at_in = $2, decided_at = $3 WHERE id = $4 AND status = 'pendiente' RETURNING id", [price, now, now, id])
+      ? await this.db.query("UPDATE cripto_paper SET status = 'abierta', price_in = $1, at_in = $2, decided_at = $3, usd = $4 WHERE id = $5 AND status = 'pendiente' RETURNING id", [price, now, now, size, id])
       : await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3 WHERE id = $4 AND status = 'cierre_pendiente' RETURNING id", [price, now, now, id]);
+    if (r.length && row.status === 'pendiente') await this.fuseLink(fuseId, id);
     if (r.length) { if (row.status === 'pendiente') await this.quoteIn(id, row.mint, Number((await this.db.query<{ usd: number }>('SELECT usd FROM cripto_paper WHERE id = $1', [id]))[0]?.usd ?? 0)); else await this.quoteOut(id); }
-    if (r.length) this.showPaper(row.status === 'pendiente' ? `Aprobaste la #${id}: quedó abierta en papel a ${price.toPrecision(3)} USD.` : `Cerraste la #${id} en papel a ${price.toPrecision(3)} USD.`);
+    if (r.length) this.showPaper(row.status === 'pendiente' ? `Aprobaste la #${id}: quedó abierta en papel con ${size} USD a ${price.toPrecision(3)} USD.` : `Cerraste la #${id} en papel a ${price.toPrecision(3)} USD.`);
     return r.length ? { ok: true, price } : { ok: false, error: 'ya se decidió' };
   }
   /** Tras una decisión de Javier en el panel: el panel «Posiciones en papel» aparece en la página del avatar si está abierta. Nunca falla. */
@@ -425,13 +534,16 @@ ${a.mint}${link}`,
     if (!g?.priceUsd) return 'No se abrió en papel: no hay precio.';
     const open = await this.db.query<{ mint: string }>("SELECT mint FROM cripto_paper WHERE business = $1 AND status = 'abierta' AND origin = 'auto'", [this.cfg.businessId]);
     if (open.some((x) => x.mint === a.mint)) return 'Ya tenía una posición en papel abierta.';
-    if (open.length >= r.maxOpen) return `No se abrió en papel: ya hay ${r.maxOpen} abiertas.`;
+    // El fusible va DESPUÉS del comité y de Jev: decide si se abre y de qué tamaño. Nada que diga un modelo cambia la talla.
+    const f = await this.fuseGate({ mint: a.mint, name: g.name ?? '', light: a.verdict.light, liquidityUsd: g.liquidityUsd });
+    if (f.verdict !== 'PASS') return `No se abrió en papel: el fusible lo bloqueó (${f.reason}).`;
+    const size = f.size_usd;
     const now = new Date().toISOString();
     const ins = await this.db.query<{ id: number }>("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12) RETURNING id",
-      [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), r.usd, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null]);
-    if (ins[0]?.id) await this.quoteIn(ins[0].id, a.mint, r.usd);
+      [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), size, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null]);
+    if (ins[0]?.id) { await this.fuseLink(f.logId, ins[0].id); await this.quoteIn(ins[0].id, a.mint, size); }
     this.count('opened'); this.usage?.add('cripto_papel_auto');
-    return `Abrí en PAPEL ${r.usd} USD a ${g.priceUsd} (se cierra sola con −${r.stopPct} %, +${r.takePct} % o a las ${r.hours} h).`;
+    return `Abrí en PAPEL ${size} USD a ${g.priceUsd} (talla del fusible; se cierra sola con −${r.stopPct} %, +${r.takePct} % o a las ${r.hours} h).`;
   }
 
   /** Posiciones abiertas: las automáticas se cierran solas por reglas; en todas se avisa una vez si cae la liquidez o vende el creador. */

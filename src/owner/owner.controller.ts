@@ -219,6 +219,9 @@ export class OwnerController {
     try { return await this.cripto.walletAction(String(body?.accion ?? ''), { sol: body?.sol === undefined || body?.sol === null ? undefined : Number(body.sol) }); }
     catch (e) { throw new HttpException((e as Error).message, 409); }
   }
+  /** Modo cripto, fusible: los límites que rigen, lo que cambia mañana y las últimas decisiones. Solo lectura: aflojar es editar limits.json a mano. */
+  @Get('cripto/limites')
+  async criptoLimits(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.limitsView(40); }
   /** Modo cripto, escucha (X1) y papel automático (X2): estado, y pausar o reanudar. */
   @Get('cripto/escucha')
   async criptoListen(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.listenStatus(); }

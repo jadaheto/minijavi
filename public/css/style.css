@@ -726,6 +726,18 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .cr-liq, .cr-credit, .cr-note { margin: 0; color: #9aa6b8; font-size: .76rem; } .cr-credit a { color: #9fc3ff; } .cr-note { color: #ffd58a; }
 @media (max-aspect-ratio: 4/5) { .pnl[data-kind="cripto"] { width: min(640px, 96vw); max-height: 70vh; } .cr-members { grid-template-columns: 1fr; } .cr-risk { grid-template-columns: 1fr; } body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: translateY(36vh) scale(.38); } }
 @media (prefers-reduced-motion: reduce) { .cr-light.wait .cr-lamp, .cr-member { animation: none; } }
+/* Fusible cripto: límites que rigen y últimas decisiones */
+.pnl[data-kind="fusible"] { width: min(520px, 46vw); max-height: 92vh; overflow: auto; }
+.pnl-fuse { display: grid; gap: 12px; } .pnl-fuse > * { min-width: 0; }
+.fz-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.fz-big { display: grid; gap: 2px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,.045); } .fz-big small { color: #9aa6b8; font-size: .76rem; } .fz-big b { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.fz-rows, .fz-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fz-rows li { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.03); animation: tsl-row .4s ease both; }
+.fz-rows li span { flex: 1; min-width: 0; color: #c9d3e2; } .fz-rows li b { font-variant-numeric: tabular-nums; } .fz-rows li em { font-style: normal; font-size: .76rem; color: #f2c14e; white-space: nowrap; }
+.fz-log li { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; padding: 6px 10px; border-radius: 9px; background: rgba(255,255,255,.03); font-size: .88rem; } .fz-log li span { overflow-wrap: anywhere; color: #c9d3e2; }
+.fz-log li.ok b { color: var(--ok); } .fz-log li.bad b { color: var(--bad); }
+.fz-bad { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,107,107,.14); color: #ffd0d0; font-weight: 600; }
+@media (max-aspect-ratio: 4/5) { .pnl[data-kind="fusible"] { width: min(640px, 96vw); max-height: 70vh; } }
 /* Posiciones en papel: resumen, una gráfica por posición abierta y las cerradas */
 .pnl[data-kind="papel"] { width: min(620px, 50vw); max-height: 92vh; overflow: auto; }
 .pnl-papel { display: grid; gap: 12px; } .pnl-papel > * { min-width: 0; }

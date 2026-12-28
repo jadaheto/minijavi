@@ -213,3 +213,50 @@ Sin el modo encendido nada de esto existe: ni las herramientas, ni la sección d
 
 PumpGrok es AGPL-3.0 (Spectrum Web Co LLC). Uso personal. Si algún día se ofrece a otras personas por red, hay que
 ofrecerles su código fuente.
+
+## Fusible de límites (2026-12-28)
+
+El fusible es **código** (`src/cripto/fuse.ts`): no usa ningún modelo ni la red. Corre **después** del comité y de Jev y es lo
+único que decide si se abre una posición nueva en papel y de qué tamaño. Ningún texto de un modelo cambia una talla.
+
+- **Qué mira:** la decisión del comité, las posiciones abiertas, las operaciones cerradas y los límites.
+- **Qué responde:** PASS (con la talla en dólares) o BLOCK (con el motivo). Cada respuesta queda en la tabla `fuse_log`
+  con todos sus números, y se ve en el panel del dueño → Cripto → «Límites y fusible».
+- **Las salidas nunca pasan por el fusible** ni leen los límites: cerrar siempre se puede.
+
+### Los límites
+
+Viven en el volumen del servidor, en `DATA_DIR/cripto/limits.json` (en producción, `/app/data/cripto/limits.json`), una
+entrada por estrategia. Hoy hay una, `base`:
+
+| Campo | Valor de partida | Qué limita |
+|---|---|---|
+| `bank_usd` | 1000 | El banco en papel sobre el que se calculan los porcentajes |
+| `ticket_pct` | 10 | Tamaño de cada posición nueva, en % del banco |
+| `max_abiertas` | 2 | Posiciones abiertas a la vez |
+| `stop_diario_pct` | 10 | Pérdida máxima del día, en % del banco |
+| `stop_semanal_pct` | 20 | Pérdida máxima de los últimos 7 días |
+| `perdidas_seguidas` | 4 | Con esa racha: 24 h sin posiciones nuevas y luego 10 a media talla |
+| `tope_costos_pct` | 8 | Costo máximo de entrar y salir (cotización de Jupiter) |
+| `tope_pool_pct` | 1 | Tamaño máximo como % de la liquidez del pool |
+| `horario`, `zona` | `00:00-23:59`, `America/Bogota` | Cuándo se pueden abrir posiciones |
+
+**Techos fijos en el código**, que ningún archivo puede subir: un token, como máximo el 15 % del banco; todo lo abierto,
+como máximo el 30 %.
+
+Si `limits.json` no se puede leer o le falta un número, el fusible bloquea toda posición nueva y llega una alerta. El
+archivo se crea solo la primera vez; si después desaparece, no se vuelve a crear.
+
+### Quién cambia un límite
+
+- **Endurecer:** por voz o por chat («baja el ticket a 5 %», «máximo una abierta»). Aplica al instante. También por
+  Telegram y WhatsApp.
+- **Aflojar:** solo tú, editando `limits.json` a mano en el servidor. Cuenta desde las 00:00 del día siguiente: el
+  servidor guarda `limits.today.json` con lo que valía al empezar el día y usa, número por número, el más estricto de los
+  dos hasta la medianoche. Borrar esa copia no sirve de atajo: sin ella no hay posiciones nuevas hasta el día siguiente.
+- El avatar no tiene forma de subir un límite, y el panel solo los muestra.
+
+### Posiciones que pides tú
+
+Una posición en papel que pides tú pasa por el mismo fusible al aprobarla. Nunca queda más grande que el ticket, y si va
+contra lo que dijo el comité queda anotado («contra el comité») en `fuse_log`.

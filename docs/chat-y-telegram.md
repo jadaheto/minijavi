@@ -441,6 +441,14 @@ la transcripción; no van en el respaldo diario. `REUNIONES=0` lo apaga.
 - En el Mac, si tienes permitido un atajo de No molestar o Concentración, el avatar lo ejecuta antes de arrancar el reloj.
 - Sirve por voz, por el chat, por Telegram y por WhatsApp. Las sesiones no van en el respaldo diario.
 
+### Límites del fusible de cripto
+
+- «Muéstrame los límites del fusible»: sale el panel con lo que rige hoy, lo que cambia mañana y las últimas decisiones.
+- «Baja el ticket a 5 %», «máximo una posición abierta»: endurece el límite y aplica al instante. Sirve por voz, chat,
+  Telegram y WhatsApp.
+- Subir un límite no se puede pedir por ningún canal: se edita `limits.json` a mano en el servidor y cuenta desde el día
+  siguiente. Detalle en `docs/cripto.md`.
+
 ### Modo carro: «Javi…» sin gastar escucha
 
 Con `https://yo.minijavi.com/?carro=1` (pensado para el navegador del Tesla), tras el primer toque la página prepara un
