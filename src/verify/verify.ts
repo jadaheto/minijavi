@@ -1626,7 +1626,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     // 9) Pantalla: panel «fusible» en la página y sección en el panel del dueño.
     const pjs = readFileSync('public/js/panels.js', 'utf8'), mjs = readFileSync('public/js/main.js', 'utf8'), dh = readFileSync('public/dueno.html', 'utf8'), dj = readFileSync('public/js/dueno.js', 'utf8');
     const fz = pjs.slice(pjs.indexOf('function fusible(msg)'), pjs.indexOf('const KINDS ='));
-    must(/const KINDS = \{ fusible,/.test(pjs) && !/innerHTML/.test(fz) && /fusible: 'mercado'/.test(mjs) && /id="cr-fuse-limits"/.test(dh) && /id="cr-fuse-log"/.test(dh) && /json\('cripto\/limites'\)/.test(dj), 'el panel del fusible existe en la página y en el panel del dueño');
+    must(/const KINDS = \{[^}]*\bfusible\b/.test(pjs) && !/innerHTML/.test(fz) && /fusible: 'mercado'/.test(mjs) && /id="cr-fuse-limits"/.test(dh) && /id="cr-fuse-log"/.test(dh) && /json\('cripto\/limites'\)/.test(dj), 'el panel del fusible existe en la página y en el panel del dueño');
     rmSync(dir, { recursive: true, force: true }); rmSync(data, { recursive: true, force: true });
     return 'cada BLOCK y los techos fijos; 4 pérdidas → 24 h y 10 a media talla; aflojar cuenta desde mañana y endurecer ya; límites rotos bloquean lo nuevo y no las salidas; cada decisión en fuse_log; herramienta, panel y sección del dueño';
   });
@@ -1704,6 +1704,86 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(/this\.tools\.ownerOrder\(text, \{ local: false \}\)/.test(tgs) && !/local: true/.test(tgs) && /if \(this\.tools\.isOwnerOrder\?\.\(heard\)\)/.test(tgs), 'por Telegram y WhatsApp nunca es «local», tampoco en una nota de voz');
     rmSync(data, { recursive: true, force: true });
     return 'solo la frase entera es la orden; pausa y cierres desde cualquier canal; «sigue» solo en la página y nunca con KILL; «cierra todo» cierra también las de Javier; KILL lo crea el servidor y nada lo borra; las salidas pasan en pausa y con KILL';
+  });
+
+  await check('Modo cripto, libro sombra y calibración: lo vetado y lo bloqueado quedan con su plan, se completa cómo habrían terminado, tres listas y Brier por modelo y para Jev', async () => {
+    const SH = await import('../cripto/shadow');
+    const PP = await import('../cripto/paper');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    // 1) La simulación (código puro): lo primero que se toque manda; en la duda, el stop.
+    const plan = SH.planFor(2, { stopPct: 30, takePct: 50, hours: 48 }), t0 = Date.parse('2026-12-01T00:00:00Z'), T = (h: number) => t0 / 1000 + h * 3600;
+    must(plan.stop === 1.4 && plan.take === 3 && plan.hours === 48, 'el plan sale de las reglas del papel');
+    const c = (h: number, hi: number, lo: number, cl: number) => ({ t: T(h), h: hi, l: lo, c: cl });
+    must(JSON.stringify(SH.simulate(plan, [c(1, 2.2, 1.9, 2.1), c(2, 3.1, 2.0, 3.0), c(3, 3.5, 1.0, 1.2)], t0)) === '{"exit":"ganancia","pct":50,"hoursIn":2}', 'toca primero la ganancia');
+    must(JSON.stringify(SH.simulate(plan, [c(1, 2.2, 1.9, 2.1), c(5, 2.0, 1.3, 1.35)], t0)) === '{"exit":"perdida","pct":-30,"hoursIn":5}', 'toca primero el stop');
+    must(SH.simulate(plan, [c(4, 3.2, 1.2, 2)], t0)!.exit === 'perdida', 'una vela que toca los dos cuenta como stop');
+    must(JSON.stringify(SH.simulate(plan, [c(1, 2.2, 1.9, 2.1), c(40, 2.4, 2.0, 2.3), c(60, 9, 9, 9)], t0)) === '{"exit":"tiempo","pct":15,"hoursIn":40}', 'sin tocar nada sale al cierre de la última vela DENTRO del plazo');
+    must(SH.simulate(plan, [], t0) === undefined && SH.simulate(plan, [c(90, 9, 9, 9)], t0) === undefined && SH.simulate({ ...plan, entry: 0 }, [c(1, 2, 2, 2)], t0) === undefined, 'sin velas en el plazo no hay resultado');
+    must(SH.fromPrice(plan, 1, 50)!.pct === -30 && SH.fromPrice(plan, 10, 50)!.pct === 50 && SH.fromPrice(plan, 2.2, 50)!.exit === 'tiempo' && SH.fromPrice(plan, 0, 50) === undefined, 'con solo el precio de ahora, recortado al stop y a la ganancia');
+    // 2) Brier con datos de ejemplo: promedio de (confianza − resultado)², resultado 1 si acertó.
+    const row = (light: string, rug: boolean, ballots: any[], jev = '', jevConf: number | null = null) => ({ light, jev_light: jev, jev_conf: jevConf, ballots: JSON.stringify(ballots), price_usd: 1, liquidity_usd: 100, price_24h: rug ? 0.05 : 1.1, liquidity_24h: rug ? 5 : 100, at_24h: 'x', price_7d: null, liquidity_7d: null, at_7d: '' });
+    const b = (label: string, light: string, confidence: number) => ({ label, vote: { light, confidence } });
+    const rk = PP.ranking([
+      row('rojo', true, [b('DeepSeek', 'rojo', 0.9), b('GPT (x)', 'verde', 0.8), b('Claude Code', 'amarillo', 0.5)], 'rojo', 0.7),
+      row('verde', false, [b('DeepSeek', 'verde', 0.6), b('GPT (x)', 'rojo', 0.6), b('Claude Code', 'verde', 1)], 'verde', 0.9),
+    ]);
+    const who = (n: string) => rk.rows.find((r) => r.who === n)!;
+    must(who('DeepSeek').brier === 0.085 && who('DeepSeek').brierN === 2 && who('GPT').brier === 0.5 && who('Jev').brier === 0.05 && who('Claude Code').brier === 0 && who('Claude Code').brierN === 1 && who('Decisión del comité').brier === null, `Brier: DeepSeek ((0,9−1)²+(0,6−1)²)/2 = 0,085; GPT falló dos veces → 0,5; Jev 0,05; el amarillo no cuenta; la decisión no tiene confianza: ${JSON.stringify(rk.rows.map((r) => [r.who, r.brier, r.brierN]))}`);
+    must(PP.ranking([row('rojo', true, [{ label: 'Viejo', vote: { light: 'rojo' } }])]).rows.find((r) => r.who === 'Viejo')!.brier === null, 'un voto sin confianza guardada no entra al Brier');
+    // 3) En el servicio: se anota lo vetado y lo bloqueado, una vez por token y día; se completa después; tres listas.
+    const db = noJev.db, biz = 'cripto-sombra', usage = { add: () => {} } as any;
+    const data = fuseDir({ max_abiertas: 1 });
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: data, tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: false, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 }, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota', criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, undefined, undefined, db, { send: async () => '' } as any);
+    const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', 'So11111111111111111111111111111111111111112', 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'];
+    const candles: Record<string, number[][]> = {}; let calls = 0;
+    svc.gecko = new Gecko(1000, (async (url: string) => { calls++;
+      const pool = /pools\/([^/]+)\/ohlcv/.exec(url)?.[1];
+      if (pool) return new Response(JSON.stringify({ data: { attributes: { ohlcv_list: candles[pool] ?? [] } } }));
+      return new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolX', base_token_price_usd: '2', reserve_in_usd: '50000' } }] })); }) as any);
+    svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    const A = (mint: string, light: string, pool: string) => ({ at: new Date().toISOString(), mint, seconds: 1, row: null as any, ballots: [], evidence: { text: 'x', gecko: { name: `T${pool}`, symbol: 'T', priceUsd: 2, liquidityUsd: 50000, pool } }, verdict: { light, by: 'mayoria', reason: 'x', review: false } });
+    const book = async () => db.query<any>('SELECT id, at, mint, name, pool, why, detail, entry_price, stop_price, take_price, hours, size_usd, status, exit_reason, exit_pct, pnl_usd, hours_in, analysis_id FROM shadow_book WHERE business = $1 ORDER BY id', [biz]);
+    const a1 = A(M[0], 'rojo', 'PA'), id1 = await svc.save(a1); await svc.save(A(M[0], 'amarillo', 'PA')); await svc.save(A(M[1], 'amarillo', 'PB'));
+    const gv = A(M[2], 'verde', 'PC'); gv.row = await svc.save(gv); let bk = await book();
+    must(bk.length === 2 && bk[0].why === 'comite' && bk[0].detail === 'rojo' && bk[0].analysis_id === id1 && bk[0].entry_price === 2 && bk[0].stop_price === 1.4 && bk[0].take_price === 3 && bk[0].hours === 48 && bk[0].size_usd === 100 && bk[0].status === 'pendiente' && bk[1].detail === 'amarillo', `lo vetado queda con su entrada, stop y plan; una vez por token y día; un verde no entra: ${JSON.stringify(bk)}`);
+    must(/Abrí en PAPEL/.test(await svc.openAuto(gv)), 'el verde abre');
+    const blocked = A(M[3], 'verde', 'PD'); blocked.row = await svc.save(blocked);
+    must(/el fusible lo bloqueó/.test(await svc.openAuto(blocked)), 'el siguiente verde lo bloquea el fusible (máximo de abiertas)'); bk = await book();
+    must(bk.length === 3 && bk[2].why === 'fusible' && /^abiertas: /.test(bk[2].detail) && bk[2].mint === M[3] && bk[2].pool === 'PD', `lo que bloqueó el fusible también: ${JSON.stringify(bk[2])}`);
+    await svc.openAuto(gv); must((await book()).length === 3, 'un token que ya está abierto no va al libro sombra (se está midiendo de verdad)');
+    // Contra el comité: Javier abre un rojo.
+    await db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = 2.2, at_out = $1 WHERE business = $2", [new Date().toISOString(), biz]);
+    const req = await svc.paperCreate(M[0], 80, 'panel'); must((await svc.paperDecide(req.id, true)).ok, 'pide el rojo');
+    must((await db.query<any>('SELECT contra FROM cripto_paper WHERE id = $1', [req.id]))[0].contra === 1, 'queda marcada «contra el comité»');
+    await db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = 1.5, at_out = $1 WHERE id = $2", [new Date().toISOString(), req.id]);
+    // Antes del plazo no se resuelve nada (ni se gasta una consulta).
+    calls = 0; must((await svc.shadowResolve(Date.now() + 47 * 3600_000)) === 0 && calls === 0, 'antes de las 48 h no se resuelve');
+    const now = Date.now(), k = (h: number, hi: number, lo: number, cl: number) => [Math.floor(now / 1000) + h * 3600, cl, hi, lo, cl, 10];
+    candles.PA = [k(2, 2.1, 1.9, 2), k(6, 2.0, 1.2, 1.3)];            // el rojo: habría tocado el stop
+    candles.PB = [k(3, 2.4, 2.0, 2.3), k(9, 3.4, 2.2, 3.2)];          // el amarillo: habría llegado a la ganancia
+    candles.PD = [k(5, 2.2, 1.9, 2.1), k(40, 2.5, 2.0, 2.4)];         // el bloqueado: +20 % al acabarse el tiempo
+    const later = now + 49 * 3600_000;
+    must((await svc.shadowResolve(later, 2)) === 2 && (await svc.shadowResolve(later, 5)) === 1 && (await svc.shadowResolve(later, 5)) === 0, 'se completan pocas por vuelta y cada una una sola vez'); bk = await book();
+    must(bk[0].status === 'resuelto' && bk[0].exit_reason === 'perdida' && bk[0].exit_pct === -30 && bk[0].pnl_usd === -30 && bk[1].exit_reason === 'ganancia' && bk[1].pnl_usd === 50 && bk[2].exit_reason === 'tiempo' && bk[2].exit_pct === 20 && bk[2].pnl_usd === 20 && bk[2].hours_in === 40, `cómo habría terminado cada una: ${JSON.stringify(bk.map((x: any) => [x.exit_reason, x.exit_pct, x.pnl_usd, x.hours_in]))}`);
+    const full = await svc.ranking(), sh = full.shadow;
+    must(sh.missed.length === 2 && sh.saved.length === 1 && sh.missedUsd === 70 && sh.savedUsd === -30 && sh.resolved === 3 && sh.pending === 0 && sh.contra.length === 1 && sh.contra[0].id === req.id && sh.contra[0].pnl === -20 && sh.contraUsd === -20 && Array.isArray(full.rows), `las tres listas: ${JSON.stringify(sh).slice(0, 400)}`);
+    // Sin velas cae al precio de ahora; y una fila vieja sin nada queda «sin datos».
+    await svc.save(A(M[4], 'rojo', '')); await svc.shadowResolve(later, 5); bk = await book();
+    must(bk[3].status === 'resuelto' && bk[3].exit_reason === 'tiempo' && bk[3].exit_pct === 0, 'sin pool usa el precio del momento');
+    // El libro sombra no abre nada: solo lee precios.
+    const src = readFileSync(join(__dirname, '..', '..', 'src', 'cripto', 'cripto.service.ts'), 'utf8'), body = src.slice(src.indexOf('private async shadowAdd('), src.indexOf('/** Para el panel: los últimos análisis'));
+    must(!/cripto_paper SET|INSERT INTO cripto_paper|openAuto|fuseGate|jupiter|firmante/.test(body) && /INSERT INTO shadow_book/.test(body), 'el libro sombra nunca abre ni cierra posiciones ni cotiza');
+    must((await import('../ops/ops.service')).BACKUP_TABLES.includes('shadow_book'), 'shadow_book va en el respaldo');
+    // 4) Pantalla y voz.
+    const pjs = readFileSync('public/js/panels.js', 'utf8'), dh = readFileSync('public/dueno.html', 'utf8'), dj = readFileSync('public/js/dueno.js', 'utf8');
+    const rkf = pjs.slice(pjs.indexOf('function ranking(msg)'), pjs.indexOf('const KINDS ='));
+    must(/const KINDS = \{ ranking, fusible,/.test(pjs) && !/innerHTML/.test(rkf) && /Dijo que no y habría ganado/.test(rkf) && /Dijo que no y habría perdido/.test(rkf) && /Actuaste contra el comité/.test(rkf) && /Brier/.test(rkf) && /id="cr-shadow"/.test(dh) && /Brier \$\{r\.brier\}/.test(dj) && /Dijo que no y habría ganado/.test(dj), 'el ranking muestra el Brier y las tres listas, en la página y en el panel del dueño');
+    must(/kind: 'ranking', title: 'Ranking y libro sombra'/.test(src) && /calibración Brier/.test(src), 'la voz cuenta el Brier y las listas, y deja el panel');
+    rmSync(data, { recursive: true, force: true });
+    return 'simulación con velas (stop, ganancia, tiempo; en la duda, stop); Brier por modelo y Jev con datos de ejemplo; lo vetado y lo bloqueado se anotan una vez y se completan a las 48 h; tres listas; el libro nunca abre nada';
   });
 
   await check('Guardián de Claude Code en este repositorio: lo inocuo pasa; no se tocan los límites ni el fusible sin UNLOCK, no se leen claves, no se mueve dinero y nadie crea UNLOCK ni KILL', async () => {

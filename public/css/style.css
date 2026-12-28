@@ -726,6 +726,13 @@ body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: trans
 .cr-liq, .cr-credit, .cr-note { margin: 0; color: #9aa6b8; font-size: .76rem; } .cr-credit a { color: #9fc3ff; } .cr-note { color: #ffd58a; }
 @media (max-aspect-ratio: 4/5) { .pnl[data-kind="cripto"] { width: min(640px, 96vw); max-height: 70vh; } .cr-members { grid-template-columns: 1fr; } .cr-risk { grid-template-columns: 1fr; } body.panel:has(.pnl[data-kind="cripto"]):not(.showing) #stage { transform: translateY(36vh) scale(.38); } }
 @media (prefers-reduced-motion: reduce) { .cr-light.wait .cr-lamp, .cr-member { animation: none; } }
+/* Ranking del comité y libro sombra */
+.pnl[data-kind="ranking"] { width: min(560px, 48vw); max-height: 92vh; overflow: auto; }
+.pnl-rank { display: grid; gap: 10px; } .pnl-rank > * { min-width: 0; }
+.rk-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rk-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto 104px; align-items: baseline; gap: 10px; padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.03); animation: tsl-row .4s ease both; }
+.rk-rows li b { font-variant-numeric: tabular-nums; } .rk-rows li em { font-style: normal; font-size: .8rem; color: #9aa6b8; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-aspect-ratio: 4/5) { .pnl[data-kind="ranking"] { width: min(640px, 96vw); max-height: 70vh; } }
 /* Fusible cripto: límites que rigen y últimas decisiones */
 .pnl[data-kind="fusible"] { width: min(520px, 46vw); max-height: 92vh; overflow: auto; }
 .pnl-fuse { display: grid; gap: 12px; } .pnl-fuse > * { min-width: 0; }

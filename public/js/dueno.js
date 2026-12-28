@@ -1057,8 +1057,17 @@ async function loadCripto(keep) {
   // Ranking.
   const k = await json('cripto/ranking').catch(() => ({ rows: [], evaluated: 0, pending: 0 }));
   $('cr-rank-note').textContent = k.evaluated ? `${k.evaluated} análisis con resultado${k.enough ? '' : ' (son pocos: con menos de 20 el ranking todavía no dice mucho)'}. Rojo acierta si hubo rug; verde si no lo hubo; amarillo no se cuenta. Rug = precio o liquidez −80 % o más, o el pool desapareció.` : `Aún no hay resultados: la primera revisión llega 24 horas después de cada análisis${k.pending ? ` (${k.pending} esperando)` : ''}.`;
-  $('cr-rank').replaceChildren(...(k.rows || []).map((r, i) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${i + 1}. ${r.who}` }), el('span', { className: 'chip', textContent: r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos` })),
+  $('cr-rank').replaceChildren(...(k.rows || []).map((r, i) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${i + 1}. ${r.who}` }), el('span', { className: 'chip', textContent: `${r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos`}${r.brier === null || r.brier === undefined ? '' : ` · Brier ${r.brier}`}` })),
     el('small', { className: 'muted', textContent: `${r.evaluated} evaluados · ${r.hits} aciertos · ${r.falseGreen} falsos verdes · ${r.falseAlarm} falsas alarmas · ${r.yellow} amarillos` }))));
+  // Libro sombra: lo que se vetó o bloqueó y cómo habría terminado, y lo que abriste contra el comité.
+  const sh = k.shadow || { missed: [], saved: [], contra: [], pending: 0, resolved: 0 };
+  $('cr-shadow-note').textContent = `Cuenta hipotética con el mismo plan del papel (stop, ganancia y tiempo): nada de esto se abrió. ${sh.resolved} con resultado y ${sh.pending} esperando su plazo. El Brier del ranking mide la calibración de la confianza: más bajo es mejor.`;
+  const WHYX = { perdida: 'tocó el stop', ganancia: 'llegó a la ganancia', tiempo: 'se acabó el tiempo' };
+  const srow = (x) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: x.name }), el('span', { className: `chip ${x.pnl_usd > 0 ? 'ok' : 'bad'}`, textContent: money(x.pnl_usd) })),
+    el('small', { className: 'muted', textContent: `${new Date(x.at).toLocaleDateString('es-CO')} · ${x.why === 'fusible' ? `fusible (${x.detail})` : `comité: ${x.detail}`} · ${WHYX[x.exit_reason] || x.exit_reason} (${x.exit_pct} %) · con ${money(Number(x.size_usd))}` }));
+  const crow = (x) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `#${x.id} ${x.name}` }), el('span', { className: `chip ${x.pnl > 0 ? 'ok' : x.pnl < 0 ? 'bad' : ''}`, textContent: x.pnl === null ? 'abierta' : money(x.pnl) })), el('small', { className: 'muted', textContent: `${money(Number(x.usd))} en papel` }));
+  const block = (title, items, row, total) => { const h = el('h4', { textContent: `${title} (${items.length})${items.length ? ` · ${money(total)}` : ''}` }); const ul = el('ul', { className: 'list' }); ul.replaceChildren(...(items.length ? items.map(row) : [el('li', {}, el('small', { className: 'muted', textContent: 'Nada todavía.' }))])); return [h, ul]; };
+  $('cr-shadow').replaceChildren(...block('Dijo que no y habría ganado', sh.missed, srow, sh.missedUsd), ...block('Dijo que no y habría perdido', sh.saved, srow, sh.savedUsd), ...block('Actuaste contra el comité', sh.contra, crow, sh.contraUsd));
   $('cr-review-title').hidden = !pending.length;
   $('cr-review').replaceChildren(...pending.map(row));
   $('cr-list').replaceChildren(...items.filter((a) => !pending.includes(a)).map(row));

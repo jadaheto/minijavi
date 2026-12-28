@@ -540,7 +540,30 @@ function fusible(msg) {
   return wrap;
 }
 
-const KINDS = { fusible, trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
+// ---- Ranking del comité (aciertos y calibración) y las tres listas del libro sombra ----
+function ranking(msg) {
+  const wrap = el('div', 'pnl-rank'), sh = msg.shadow || {};
+  if (msg.evaluated) {
+    wrap.append(el('p', 'cr-note', `${msg.evaluated} análisis con resultado${msg.enough ? '' : ' (pocos todavía: con menos de 20 dice poco)'}. Brier: qué tan bien calibrada va la confianza; más bajo es mejor.`));
+    const ul = el('ul', 'rk-rows');
+    for (const [i, r] of (msg.rows || []).entries()) { const li = el('li'); li.style.animationDelay = `${i * 0.06}s`; li.append(el('span', '', r.who), el('b', '', r.rate === null || r.rate === undefined ? '—' : `${num(r.rate, 1)} %`), el('em', '', r.brier === null || r.brier === undefined ? 'Brier —' : `Brier ${num(r.brier, 3)}`)); ul.append(li); }
+    wrap.append(ul);
+  } else wrap.append(el('p', 'cr-empty', `Aún no hay análisis con resultado${msg.pending ? ` (${msg.pending} esperando)` : ''}.`));
+  const list = (title, items, tone, total, line) => {
+    wrap.append(el('h4', 'pp-sub', `${title} (${items.length})${items.length ? ` · ${usdSigned(total)}` : ''}`));
+    if (!items.length) { wrap.append(el('p', 'cr-empty', 'Nada todavía.')); return; }
+    const ul = el('ul', 'fz-log'); for (const x of items.slice(0, 6)) { const li = el('li', tone(x)); li.append(el('b', '', line(x)[0]), el('span', '', line(x)[1])); ul.append(li); } wrap.append(ul);
+  };
+  const WHY = { perdida: 'tocó el stop', ganancia: 'llegó a la ganancia', tiempo: 'se acabó el tiempo' };
+  const sline = (x) => [usdSigned(x.pnl_usd || 0), `${x.name} · ${x.why === 'fusible' ? 'lo bloqueó el fusible' : `comité: ${x.detail}`} · ${WHY[x.exit_reason] || x.exit_reason} (${num(x.exit_pct || 0, 1)} %)`];
+  list('Dijo que no y habría ganado', sh.missed || [], () => 'bad', sh.missedUsd || 0, sline);
+  list('Dijo que no y habría perdido', sh.saved || [], () => 'ok', sh.savedUsd || 0, sline);
+  list('Actuaste contra el comité', sh.contra || [], (x) => (x.pnl > 0 ? 'ok' : x.pnl < 0 ? 'bad' : ''), sh.contraUsd || 0, (x) => [x.pnl === null || x.pnl === undefined ? 'abierta' : usdSigned(x.pnl), `#${x.id} ${x.name} · ${num(x.usd, 2)} USD`]);
+  wrap.append(el('p', 'cr-note', `Libro sombra: cuenta hipotética con el mismo plan del papel (stop, ganancia y tiempo). Nada de eso se abrió.${sh.pending ? ` ${sh.pending} esperando su plazo.` : ''}`));
+  return wrap;
+}
+
+const KINDS = { ranking, fusible, trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
@@ -554,7 +577,7 @@ export function createDataPanel(box) {
       box.append(head, render(msg));
       box.hidden = false; document.body.classList.add('panel');
       box.classList.remove('in'); void box.offsetWidth; box.classList.add('in');
-      timer = setTimeout(hide, msg.kind === 'papel' || msg.kind === 'fusible' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion', 'salud'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
+      timer = setTimeout(hide, msg.kind === 'papel' || msg.kind === 'fusible' || msg.kind === 'ranking' ? 180000 : msg.kind === 'cripto' ? (msg.stage === 'listo' ? 180000 : 240000) : ['board', 'route', 'chargers', 'brief', 'agenda', 'mail', 'files', 'web', 'conexion', 'salud'].includes(msg.kind) ? 120000 : 45000); // son consultas puntuales: se van solas (el tablero dura mas)
     },
     hide,
     get active() { return !box.hidden; },

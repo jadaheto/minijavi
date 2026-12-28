@@ -307,3 +307,28 @@ el propio gancho falla, también bloquea.
 
 No hay enlaces de referido ni redirecciones de terceros en el código, la pantalla ni los prompts, y la verificación
 (`npm run verificar`) falla si aparece alguno. Del repositorio de PumpGrok no se importa ningún prompt.
+
+## Libro sombra y calibración (2026-12-28)
+
+**Libro sombra.** Todo token al que el comité le dijo que no (amarillo o rojo), o que el fusible bloqueó, queda anotado
+en la tabla `shadow_book` con la entrada que habría tenido, su stop, su ganancia objetivo y su plazo (las mismas reglas
+del papel). Es una cuenta hipotética: nada se abre.
+
+- Se anota una vez por token y día. Un token que ya está abierto en papel no entra (ese se mide de verdad).
+- Cuando se cumple el plazo (48 h), el servidor baja las velas desde la entrada y calcula cómo habría terminado: lo
+  primero que se toque manda (stop o ganancia); si una misma vela toca los dos, cuenta el stop; si no toca nada, sale al
+  cierre del plazo. Sin velas usa el precio del momento. A los 7 días anota además el precio.
+- Va de a pocas por vuelta, cada 30 minutos, junto con la revisión de 24 h y 7 días de los análisis.
+
+**Las tres listas** (panel del dueño → Cripto → «Libro sombra», y en la página al pedir el ranking):
+
+1. **Dijo que no y habría ganado:** lo que se dejó de ganar.
+2. **Dijo que no y habría perdido:** lo que se evitó.
+3. **Actuaste contra el comité:** las posiciones en papel que abriste tú cuando el comité no había dado verde.
+
+**Calibración (Brier).** Cada voto guarda su confianza. Además del porcentaje de aciertos, el ranking muestra por cada
+modelo y para Jev el promedio de (confianza − resultado)², donde el resultado es 1 si acertó y 0 si no. Más bajo es
+mejor: 0 es perfecto y 0,25 equivale a decir siempre «50 %». Los amarillos no cuentan, y la decisión final del comité no
+tiene Brier porque no lleva confianza.
+
+Por voz o chat: «muéstrame el ranking del comité de cripto».

@@ -33,13 +33,16 @@ export function grade(light: string, rug: boolean): 'acierto' | 'falso_verde' | 
   return rug ? 'falso_verde' : 'acierto';
 }
 
-export interface RankRow { who: string; evaluated: number; hits: number; falseGreen: number; falseAlarm: number; yellow: number; rate: number | null }
+export interface RankRow { who: string; evaluated: number; hits: number; falseGreen: number; falseAlarm: number; yellow: number; rate: number | null;
+  /** Calibración (Brier): promedio de (confianza − resultado)², con resultado 1 si acertó y 0 si no. Más bajo es mejor. Sin confianza guardada, no hay. */
+  brier: number | null; brierN: number }
 /** Ranking de los miembros, de Jev y de la decisión del comité sobre los análisis con resultado conocido. */
-export function ranking(rows: (OutcomeRow & { light: string; jev_light: string; ballots: string })[]): { rows: RankRow[]; evaluated: number; pending: number; enough: boolean } {
-  const acc = new Map<string, RankRow>();
-  const add = (who: string, light: string, rug: boolean) => {
-    const r = acc.get(who) ?? { who, evaluated: 0, hits: 0, falseGreen: 0, falseAlarm: 0, yellow: 0, rate: null };
+export function ranking(rows: (OutcomeRow & { light: string; jev_light: string; jev_conf?: number | null; ballots: string })[]): { rows: RankRow[]; evaluated: number; pending: number; enough: boolean } {
+  const acc = new Map<string, RankRow>(), sq = new Map<string, number>();
+  const add = (who: string, light: string, rug: boolean, conf?: number | null) => {
+    const r = acc.get(who) ?? { who, evaluated: 0, hits: 0, falseGreen: 0, falseAlarm: 0, yellow: 0, rate: null, brier: null, brierN: 0 };
     const g = grade(light, rug); r.evaluated++;
+    if (g !== 'amarillo' && typeof conf === 'number' && Number.isFinite(conf) && conf >= 0 && conf <= 1) { r.brierN++; sq.set(who, (sq.get(who) ?? 0) + (conf - (g === 'acierto' ? 1 : 0)) ** 2); }
     if (g === 'acierto') r.hits++; else if (g === 'falso_verde') r.falseGreen++; else if (g === 'falsa_alarma') r.falseAlarm++; else r.yellow++;
     acc.set(who, r);
   };
@@ -48,11 +51,11 @@ export function ranking(rows: (OutcomeRow & { light: string; jev_light: string; 
     const o = outcome(row); if (!o.known) { pending++; continue; }
     evaluated++;
     add('Decisión del comité', row.light, o.rug);
-    if (row.jev_light) add('Jev', row.jev_light, o.rug);
-    let ballots: { label?: string; vote?: { light: string } }[] = []; try { ballots = JSON.parse(row.ballots || '[]'); } catch { /* fila rara */ }
-    for (const b of ballots) if (b.vote && b.label) add(String(b.label).replace(/\s*\(.*\)$/, ''), b.vote.light, o.rug);
+    if (row.jev_light) add('Jev', row.jev_light, o.rug, row.jev_conf);
+    let ballots: { label?: string; vote?: { light: string; confidence?: number } }[] = []; try { ballots = JSON.parse(row.ballots || '[]'); } catch { /* fila rara */ }
+    for (const b of ballots) if (b.vote && b.label) add(String(b.label).replace(/\s*\(.*\)$/, ''), b.vote.light, o.rug, b.vote.confidence);
   }
-  const out = [...acc.values()].map((r) => { const counted = r.evaluated - r.yellow; return { ...r, rate: counted ? Math.round((r.hits / counted) * 1000) / 10 : null }; })
+  const out = [...acc.values()].map((r) => { const counted = r.evaluated - r.yellow; return { ...r, rate: counted ? Math.round((r.hits / counted) * 1000) / 10 : null, brier: r.brierN ? Math.round(((sq.get(r.who) ?? 0) / r.brierN) * 1000) / 1000 : null }; })
     .sort((a, b) => (b.rate ?? -1) - (a.rate ?? -1) || a.falseGreen - b.falseGreen || b.evaluated - a.evaluated);
   return { rows: out, evaluated, pending, enough: evaluated >= MIN_RANKING };
 }
