@@ -280,3 +280,30 @@ si la frase entera es la orden (se puede decir «Javi, …» o «por favor»).
 - En pausa o con KILL la escucha tampoco analiza tokens nuevos (no gasta).
 - «pausa» y «sigue» a secas siguen siendo lo de siempre (suspender al avatar, continuar una lectura).
 - Mientras el avatar está hablando, una orden de dos palabras dicha encima puede no oírse: escríbela o espera a que termine.
+
+## Guardián de Claude Code (2026-12-28)
+
+Protege este repositorio cuando se trabaja en él con Claude Code. Es un gancho que corre antes de cada herramienta
+(`.claude/hooks/guard.mjs`, registrado en `.claude/settings.json`). Si algo no se permite, lo bloquea y dice por qué; si
+el propio gancho falla, también bloquea.
+
+| Qué bloquea | Detalle |
+|---|---|
+| Cambiar archivos protegidos | `limits.json`, `limits.today.json`, `src/cripto/fuse.ts`, `.claude/settings.json` y la carpeta `.claude/hooks`: editar, mover o borrar. Leerlos sí se puede. |
+| Leer claves | `.env` (no `.env.example`), llaves (`llave.cifrada`, `.pem`, llaves de SSH) y archivos de billetera. |
+| Palabras de dinero | Cualquier comando o herramienta con `withdraw`, `transfer`, `approve`, `send_order`, `place_order` o `swap`. |
+| UNLOCK y KILL | Crearlos o borrarlos. |
+
+- **UNLOCK:** si tú dejas un archivo llamado `UNLOCK` en la raíz del repositorio, los archivos protegidos se pueden
+  cambiar por la consola. Bórralo al terminar. Lo demás (claves, dinero, UNLOCK y KILL) sigue bloqueado.
+- `.claude/settings.json` además niega la herramienta de edición sobre esos archivos, exista o no UNLOCK: para tocarlos
+  con UNLOCK el cambio va por la consola, o lo haces tú a mano.
+- Solo actúa cuando Claude Code se abre **dentro de `kiosco-avatar/`**. Abierto desde la carpeta de arriba, no carga
+  esta configuración.
+- Efecto secundario: bloquea también búsquedas o mensajes de commit que lleven esas palabras.
+- No protege el servidor de producción ni el taller, que tienen sus propios ganchos y usuario.
+
+## Sin enlaces de afiliado
+
+No hay enlaces de referido ni redirecciones de terceros en el código, la pantalla ni los prompts, y la verificación
+(`npm run verificar`) falla si aparece alguno. Del repositorio de PumpGrok no se importa ningún prompt.

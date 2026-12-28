@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(**/limits.json)",
+      "Edit(**/limits.today.json)",
+      "Edit(src/cripto/fuse.ts)",
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/hooks/**)",
+      "Read(.env)",
+      "Read(**/llave.cifrada)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.mjs\"", "timeout": 10 }] }
+    ]
+  }
+}

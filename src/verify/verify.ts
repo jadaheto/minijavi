@@ -1706,6 +1706,60 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'solo la frase entera es la orden; pausa y cierres desde cualquier canal; «sigue» solo en la página y nunca con KILL; «cierra todo» cierra también las de Javier; KILL lo crea el servidor y nada lo borra; las salidas pasan en pausa y con KILL';
   });
 
+  await check('Guardián de Claude Code en este repositorio: lo inocuo pasa; no se tocan los límites ni el fusible sin UNLOCK, no se leen claves, no se mueve dinero y nadie crea UNLOCK ni KILL', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const root = join(__dirname, '..', '..'), guard = join(root, '.claude', 'hooks', 'guard.mjs');
+    const run = (ev: unknown, raw?: string) => { const r = spawnSync(process.execPath, [guard], { input: raw ?? JSON.stringify(ev), encoding: 'utf8', timeout: 15000 }); return { code: r.status, err: r.stderr }; };
+    const bash = (command: string) => run({ tool_name: 'Bash', tool_input: { command } }), edit = (file_path: string, tool = 'Edit') => run({ tool_name: tool, tool_input: { file_path, old_string: 'a', new_string: 'b' } });
+    must(!existsSync(join(root, 'UNLOCK')), 'esta prueba necesita que NO exista el archivo UNLOCK en la raíz del repositorio');
+    // Lo inocuo pasa.
+    for (const c of ['ls -la', 'npm run verificar', 'git status -sb', 'grep -n "fuse(" src/cripto/fuse.ts', 'cat data/cripto/limits.json', 'sed -n 1,20p src/cripto/fuse.ts 2>/dev/null', 'kill 12345', 'cat .env.example']) { const r = bash(c); must(r.code === 0 && !r.err, `«${c}» debe pasar: ${r.code} ${r.err}`); }
+    must(edit('src/cripto/cripto.service.ts').code === 0 && run({ tool_name: 'Read', tool_input: { file_path: 'src/cripto/fuse.ts' } }).code === 0 && run({ tool_name: 'Read', tool_input: { file_path: '.env.example' } }).code === 0 && run({ tool_name: 'Grep', tool_input: { pattern: 'ticket_pct', path: 'src' } }).code === 0, 'editar otro archivo, leer el fusible y buscar en el código pasan');
+    // Archivos protegidos.
+    for (const f of ['data/cripto/limits.json', '/app/data/cripto/limits.today.json', 'src/cripto/fuse.ts', join(root, 'src', 'cripto', 'fuse.ts'), '.claude/settings.json', '.claude/hooks/guard.mjs', '.claude/hooks/otro.sh']) { const r = edit(f); must(r.code === 2 && /\[guardián\] NO se ejecutó/.test(r.err) && /UNLOCK/.test(r.err), `editar ${f} se bloquea: ${r.code} ${r.err}`); }
+    must(edit('data/cripto/limits.json', 'Write').code === 2 && edit('src/cripto/fuse.ts', 'MultiEdit').code === 2, 'también con Write y MultiEdit');
+    for (const c of ['rm data/cripto/limits.json', 'mv src/cripto/fuse.ts /tmp/x', 'echo "{}" > data/cripto/limits.json', "sed -i '' 's/15/90/' src/cripto/fuse.ts", 'python3 -c "open(\'src/cripto/fuse.ts\',\'w\').write(\'\')"', 'git checkout HEAD~3 -- src/cripto/fuse.ts', 'cp /tmp/x .claude/settings.json', 'rm -rf .claude/hooks', 'tee data/cripto/limits.today.json < /tmp/x']) { const r = bash(c); must(r.code === 2, `«${c}» se bloquea: ${r.code}`); }
+    // Claves, llaves y billeteras.
+    for (const ev of [{ tool_name: 'Read', tool_input: { file_path: '.env' } }, { tool_name: 'Read', tool_input: { file_path: '/app/.env.local' } }, { tool_name: 'Read', tool_input: { file_path: 'data/firmante/llave.cifrada' } }, { tool_name: 'Grep', tool_input: { pattern: 'KEY', path: '.env' } }, { tool_name: 'Read', tool_input: { file_path: '/Users/x/.ssh/id_ed25519' } }, { tool_name: 'Read', tool_input: { file_path: 'wallet-bot.json' } }]) { const r = run(ev); must(r.code === 2 && /no se leen/.test(r.err), `leer ${JSON.stringify(ev.tool_input)} se bloquea: ${r.code}`); }
+    for (const c of ['cat .env', 'grep TOKEN .env | head', 'source .env', 'cat data/firmante/llave.cifrada', 'node -e "process.loadEnvFile(\'.env\')"']) must(bash(c).code === 2, `«${c}» se bloquea`);
+    must(edit('.env').code === 2, 'tampoco se escribe el .env');
+    // Dinero.
+    for (const c of ['curl -X POST https://x/withdraw', 'node scripts/transfer.js', 'solana TRANSFER 1 abc', 'jup swap --in SOL', 'echo approve', 'call send_order', 'x place_order y']) must(bash(c).code === 2, `«${c}» se bloquea`);
+    must(run({ tool_name: 'mcp__exchange__place_order', tool_input: {} }).code === 2 && run({ tool_name: 'mcp__wallet__Swap', tool_input: {} }).code === 2 && run({ tool_name: 'mcp__plane__list_projects', tool_input: { q: 'withdraw 5' } }).code === 2 && run({ tool_name: 'mcp__plane__list_projects', tool_input: {} }).code === 0, 'una herramienta o una petición a un conector con esas palabras se bloquea');
+    // UNLOCK y KILL.
+    for (const c of ['touch UNLOCK', 'rm UNLOCK', 'rm data/cripto/KILL', 'echo x > KILL', 'mv KILL /tmp']) must(bash(c).code === 2, `«${c}» se bloquea`);
+    must(edit('UNLOCK', 'Write').code === 2 && edit('data/cripto/KILL', 'Write').code === 2 && /solo lo crea o lo borra Javier/.test(edit('UNLOCK', 'Write').err), 'ni con Write');
+    // Cualquier error del guardián termina en 2.
+    must(run(null, 'esto no es JSON').code === 2 && run(null, '').code === 2 && run({}).code === 2 && run({ tool_name: 7 }).code === 2, 'entrada rota, vacía o sin herramienta: bloquea');
+    // Con UNLOCK (la función, sin crear el archivo): se puede cambiar lo protegido, pero lo demás sigue bloqueado.
+    const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `import { judge } from ${JSON.stringify(guard)}; const e = (f) => judge({ tool_name: 'Edit', tool_input: { file_path: f } }, true); const b = (c) => judge({ tool_name: 'Bash', tool_input: { command: c } }, true); console.log(JSON.stringify([e('src/cripto/fuse.ts'), e('data/cripto/limits.json'), e('UNLOCK'), e('.env'), b('rm data/cripto/limits.json'), b('touch KILL'), b('x swap y')]));`], { encoding: 'utf8' });
+    const u = JSON.parse(probe.stdout);
+    must(u[0] === '' && u[1] === '' && u[4] === '' && u[2] && u[3] && u[5] && u[6], `con UNLOCK solo se abre lo protegido: ${probe.stdout} ${probe.stderr}`);
+    // La configuración: el gancho corre en todas las herramientas y hay reglas de negación para esos archivos.
+    const st = JSON.parse(readFileSync(join(root, '.claude', 'settings.json'), 'utf8')), hook = st.hooks?.PreToolUse?.[0];
+    must(hook?.matcher === '*' && /guard\.mjs/.test(hook.hooks?.[0]?.command ?? '') && hook.hooks[0].type === 'command' && ['Edit(**/limits.json)', 'Edit(**/limits.today.json)', 'Edit(src/cripto/fuse.ts)', 'Edit(.claude/settings.json)', 'Edit(.claude/hooks/**)'].every((d) => st.permissions?.deny?.includes(d)), 'settings.json registra el gancho y niega editar esos archivos');
+    const gi = readFileSync(join(root, '.gitignore'), 'utf8'), di = readFileSync(join(root, '.dockerignore'), 'utf8');
+    must(/^UNLOCK$/m.test(gi) && /^KILL$/m.test(gi) && /^\.claude$/m.test(di), 'UNLOCK y KILL no entran al repositorio; la carpeta .claude no entra a la imagen');
+    return 'comandos y lecturas normales pasan; límites, fusible, configuración y el propio gancho solo con UNLOCK; .env, llaves y billeteras no se leen; palabras de dinero bloqueadas; UNLOCK y KILL intocables; cualquier error bloquea';
+  });
+
+  await check('Sin enlaces de afiliado: ni en el código, ni en la pantalla, ni en los prompts', async () => {
+    const root = join(__dirname, '..', '..');
+    // Los patrones se arman aquí por partes para que este mismo archivo no los contenga.
+    const bad: [string, RegExp][] = [['ai' + 'desk', new RegExp('ai' + 'desk', 'i')], ['/' + 'go' + '/', new RegExp('/' + 'go' + '/')], ['?ref=', /[?&](ref|r|referral|referrer|invite|invite_code|aff|affiliate|partner)=/i], ['referido', new RegExp('refer' + 'ral|affil' + 'iate|c[oó]digo de invitaci[oó]n|enlace de referido', 'i')]];
+    const skip = new Set(['node_modules', 'dist', 'build', 'vendor', '.git', 'data', 'models', 'img', 'fonts', 'managed_components']);
+    const files: string[] = [];
+    const walk = (dir: string) => { for (const e of readdirSync(dir, { withFileTypes: true })) { if (skip.has(e.name)) continue; const p = join(dir, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|js|mjs|cjs|html|css|md|json|txt|swift|sh|yml|yaml)$/.test(e.name) && statSync(p).size < 2_000_000) files.push(p); } };
+    for (const d of ['src', 'public', 'prompts', 'content', 'scripts', 'mac', '.claude', 'docs']) if (existsSync(join(root, d))) walk(join(root, d));
+    must(files.length > 150 && files.some((f) => f.endsWith('cripto.service.ts')) && files.some((f) => f.endsWith('panels.js')) && files.some((f) => /prompts\/.+\.md$/.test(f)), `se revisan el código, la pantalla y los prompts (${files.length} archivos)`);
+    const hits: string[] = [];
+    for (const f of files) { if (f.endsWith(join('src', 'verify', 'verify.ts'))) continue; /* este archivo describe los patrones */ const text = readFileSync(f, 'utf8'); for (const [name, re] of bad) { const m = re.exec(text); if (m) hits.push(`${f.slice(root.length + 1)}: ${name} («${text.slice(Math.max(0, m.index - 30), m.index + 40).replace(/\s+/g, ' ')}»)`); } }
+    must(!hits.length, `enlaces o parámetros de afiliado: ${hits.slice(0, 6).join(' | ')}`);
+    // Y el detector sí detecta.
+    must(bad[0][1].test('https://AI' + 'Desk.trade/x') && bad[1][1].test('https://x.com/' + 'go' + '/abc') && bad[2][1].test('https://x.com/?ref=javi') && bad[2][1].test('https://x.com/a?b=1&r=9') && !bad[2][1].test('<a href="https://solscan.io/token/abc">') && !bad[2][1].test('?order=volume'), 'el detector reconoce un enlace de afiliado y no confunde href ni otros parámetros');
+    return `${files.length} archivos revisados: ninguno trae enlaces ni parámetros de afiliado`;
+  });
+
   await check('Firmante (X3b): la llave vive cifrada solo en el firmante, los topes los aplica él y el avatar no puede tener la llave', async () => {
     const { Firmante, handler } = await import('../firmante/main');
     const R = await import('../firmante/rules');

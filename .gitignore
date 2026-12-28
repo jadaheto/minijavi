@@ -20,3 +20,7 @@ placa/managed_components/
 placa/sdkconfig
 placa/sdkconfig.old
 placa/cara.bin
+
+# Guardián de Claude Code: estos dos archivos solo los crea Javier a mano
+UNLOCK
+KILL
