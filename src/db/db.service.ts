@@ -145,6 +145,10 @@ const SCHEMA = [
      why TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', entry_price {{REAL}} NOT NULL, stop_price {{REAL}} NOT NULL, take_price {{REAL}} NOT NULL, hours INTEGER NOT NULL, size_usd {{REAL}} NOT NULL DEFAULT 0,
      status TEXT NOT NULL DEFAULT 'pendiente', exit_reason TEXT NOT NULL DEFAULT '', exit_pct {{REAL}}, pnl_usd {{REAL}}, hours_in {{REAL}}, resolved_at TEXT NOT NULL DEFAULT '', price_7d {{REAL}}, at_7d TEXT NOT NULL DEFAULT '')`,
   `CREATE INDEX IF NOT EXISTS shadow_book_mint ON shadow_book (business, mint)`,
+  // Estrategias versionadas (2026-12-28): toda prueba corrida, también las malas. Nunca se borra una fila. Va en el respaldo.
+  `CREATE TABLE IF NOT EXISTS trials (id {{ID}}, business TEXT NOT NULL, strategy TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL, numbers TEXT NOT NULL, started_at TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'papel', note TEXT NOT NULL DEFAULT '', ended_at TEXT NOT NULL DEFAULT '')`,
+  `CREATE INDEX IF NOT EXISTS trials_key ON trials (business, strategy, version)`,
   // Escucha (X1): tokens ya mirados, para no volver a filtrarlos ni analizarlos en 7 días. Fuera del respaldo.
   `CREATE TABLE IF NOT EXISTS cripto_seen (id {{ID}}, business TEXT NOT NULL, mint TEXT NOT NULL, at TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', analysis_id INTEGER)`,
   `CREATE INDEX IF NOT EXISTS cripto_seen_mint ON cripto_seen (business, mint)`,
@@ -258,7 +262,7 @@ export class DbService implements OnModuleDestroy {
     // Modo cripto, X1/X2: de dónde salió cada análisis (escucha) y las posiciones automáticas con su motivo de cierre y vigilancia.
     if (pg) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_analyses'])).some((x) => x.name === 'source')) await this.raw(`ALTER TABLE cripto_analyses ADD COLUMN source TEXT NOT NULL DEFAULT ''`);
-    for (const [col, type] of [['contra', 'INTEGER NOT NULL DEFAULT 0'], ['origin', `TEXT NOT NULL DEFAULT ''`], ['exit_reason', `TEXT NOT NULL DEFAULT ''`], ['liq_in', '{{REAL}}'], ['dev_in', '{{REAL}}'], ['alerts', `TEXT NOT NULL DEFAULT ''`], ['q_tokens', `TEXT NOT NULL DEFAULT ''`], ['q_in_usd', '{{REAL}}'], ['q_in_impact', '{{REAL}}'], ['q_out_usd', '{{REAL}}'], ['q_out_impact', '{{REAL}}'], ['q_note', `TEXT NOT NULL DEFAULT ''`]]) {
+    for (const [col, type] of [['strategy', `TEXT NOT NULL DEFAULT 'base'`], ['version', 'INTEGER NOT NULL DEFAULT 1'], ['contra', 'INTEGER NOT NULL DEFAULT 0'], ['origin', `TEXT NOT NULL DEFAULT ''`], ['exit_reason', `TEXT NOT NULL DEFAULT ''`], ['liq_in', '{{REAL}}'], ['dev_in', '{{REAL}}'], ['alerts', `TEXT NOT NULL DEFAULT ''`], ['q_tokens', `TEXT NOT NULL DEFAULT ''`], ['q_in_usd', '{{REAL}}'], ['q_in_impact', '{{REAL}}'], ['q_out_usd', '{{REAL}}'], ['q_out_impact', '{{REAL}}'], ['q_note', `TEXT NOT NULL DEFAULT ''`]]) {
       const t = type.replace('{{REAL}}', pg ? 'DOUBLE PRECISION' : 'REAL');
       if (pg) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN IF NOT EXISTS ${col} ${t}`);
       else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_paper'])).some((x) => x.name === col)) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN ${col} ${t}`);

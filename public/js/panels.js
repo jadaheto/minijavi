@@ -448,12 +448,17 @@ function papel(msg) {
     if (rq.now !== undefined || rq.inImpact !== undefined) card.append(el('p', 'pp-real', [rq.now !== undefined ? `Si vendieras ahora (cotización real de Jupiter): ${num(rq.now, 2)} USD, ${usdSigned(rq.now - p.usd)}` : '', rq.inImpact !== undefined ? `la compra habría movido el precio ${num(rq.inImpact, 1)} %` : ''].filter(Boolean).join(' · ')));
     else if (rq.note) card.append(el('p', 'pp-rule', `Sin cotización real: ${rq.note}`));
     const px = (v) => Number(v).toPrecision(3);
-    if (p.auto && msg.rules) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Se cierra sola con −${msg.rules.stopPct} % (${px(p.stop)}), +${msg.rules.takePct} % (${px(p.take)}) o a las ${msg.rules.hours} h.`));
+    const rl = p.rule || msg.rules;
+    if (p.auto && rl) card.append(el('p', 'pp-rule', `${p.tag ? `${p.tag} · ` : ''}Línea punteada: precio de entrada (${px(p.priceIn)} USD). Se cierra sola con −${rl.stopPct} % (${px(p.stop)}), +${msg.rules.takePct} % (${px(p.take)}) o a las ${msg.rules.hours} h.`));
     else if (p.priceIn) card.append(el('p', 'pp-rule', `Línea punteada: precio de entrada (${px(p.priceIn)} USD). Es tuya: no se cierra sola.`));
     wrap.append(card);
     requestAnimationFrame(() => void drawPosition(chart, p).catch(() => chart.replaceChildren(el('p', 'cr-empty', 'No se pudo dibujar la gráfica.'))));
   }
   if (!(msg.open || []).length) wrap.append(el('p', 'cr-empty', 'No hay posiciones abiertas.'));
+  if ((msg.trials || []).length) { // cada versión de la estrategia corre en papel junto a las demás; no se juzga antes de 30 cerradas
+    wrap.append(el('h4', 'pp-sub', 'Estrategias en prueba'));
+    const ul = el('ul', 'fz-log'); for (const t of msg.trials) { const li = el('li', t.verdict === 'pasa' ? 'ok' : t.verdict === 'no_pasa' ? 'bad' : ''); li.append(el('b', '', t.name), el('span', '', `${t.status === 'papel' ? '' : `${t.status} · `}−${t.exit.stopPct} % / +${t.exit.takePct} % / ${t.exit.hours} h · ${t.open} abiertas · ${t.text}`)); ul.append(li); } wrap.append(ul);
+  }
   if ((msg.closed || []).length) {
     const ul = el('ul', 'pp-closed'); const WHY = { parada: 'cierra todo', perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };
     for (const c of msg.closed) { const li = el('li', c.pnl ? (c.pnl.pnl > 0 ? 'ok' : c.pnl.pnl < 0 ? 'bad' : '') : ''); li.append(el('span', '', `#${c.id} ${c.name}${c.reason ? ` · ${WHY[c.reason] || c.reason}` : c.auto ? '' : ' · cerrada por ti'}${c.real !== undefined ? ` · real ${usdSigned(c.real)}` : ''}`), el('b', '', c.pnl ? `${c.pnl.pct > 0 ? '+' : ''}${num(c.pnl.pct, 1)} %` : '—')); ul.append(li); }

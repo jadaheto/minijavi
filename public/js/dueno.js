@@ -1059,6 +1059,14 @@ async function loadCripto(keep) {
   $('cr-rank-note').textContent = k.evaluated ? `${k.evaluated} análisis con resultado${k.enough ? '' : ' (son pocos: con menos de 20 el ranking todavía no dice mucho)'}. Rojo acierta si hubo rug; verde si no lo hubo; amarillo no se cuenta. Rug = precio o liquidez −80 % o más, o el pool desapareció.` : `Aún no hay resultados: la primera revisión llega 24 horas después de cada análisis${k.pending ? ` (${k.pending} esperando)` : ''}.`;
   $('cr-rank').replaceChildren(...(k.rows || []).map((r, i) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${i + 1}. ${r.who}` }), el('span', { className: 'chip', textContent: `${r.rate === null ? 'sin votos verde o rojo' : `${r.rate} % de aciertos`}${r.brier === null || r.brier === undefined ? '' : ` · Brier ${r.brier}`}` })),
     el('small', { className: 'muted', textContent: `${r.evaluated} evaluados · ${r.hits} aciertos · ${r.falseGreen} falsos verdes · ${r.falseAlarm} falsas alarmas · ${r.yellow} amarillos` }))));
+  // Estrategias versionadas: cada versión corre en papel junto a las demás y no se juzga antes de 30 cerradas.
+  const TR = await json('cripto/estrategias').catch(() => null);
+  if (TR) {
+    $('cr-trials-note').textContent = `Cada versión corre en papel junto a las demás, con su propia cuenta. Cambiar un número es una versión nueva (se agrega en strategies/<nombre>.json y se despliega); una versión ya vista nunca cambia. Ninguna se juzga antes de 30 cerradas: promedio mayor que cero después de costos, y también sin la mejor operación.${(TR.errors || []).length ? ` OJO: ${TR.errors.join(' ')}` : ''}`;
+    const tone = { pasa: 'ok', no_pasa: 'bad', pronto: '' }, word = { papel: 'En papel', retirada: 'Retirada', conflicto: 'En conflicto' };
+    $('cr-trials').replaceChildren(...(TR.trials || []).map((t) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: `${t.strategy} v${t.version}` }), el('span', { className: `chip ${t.conflict ? 'bad' : tone[t.judge.verdict] || ''}`, textContent: t.conflict ? 'En conflicto: no abre' : t.judge.text })),
+      el('small', { className: 'muted', textContent: `${word[t.status] || t.status} · stop −${t.exit.stopPct} %, ganancia +${t.exit.takePct} %, ${t.exit.hours} h · ${t.open} abiertas · ${t.judge.closed} cerradas, neto ${money(t.judge.net)} · desde ${new Date(t.startedAt).toLocaleDateString('es-CO')}${t.note ? ` · ${t.note}` : ''}` }))));
+  }
   // Libro sombra: lo que se vetó o bloqueó y cómo habría terminado, y lo que abriste contra el comité.
   const sh = k.shadow || { missed: [], saved: [], contra: [], pending: 0, resolved: 0 };
   $('cr-shadow-note').textContent = `Cuenta hipotética con el mismo plan del papel (stop, ganancia y tiempo): nada de esto se abrió. ${sh.resolved} con resultado y ${sh.pending} esperando su plazo. El Brier del ranking mide la calibración de la confianza: más bajo es mejor.`;

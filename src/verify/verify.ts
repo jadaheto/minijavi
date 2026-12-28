@@ -1786,6 +1786,75 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'simulación con velas (stop, ganancia, tiempo; en la duda, stop); Brier por modelo y Jev con datos de ejemplo; lo vetado y lo bloqueado se anotan una vez y se completan a las 48 h; tres listas; el libro nunca abre nada';
   });
 
+  await check('Modo cripto, estrategias versionadas: cambiar un número es una versión nueva que corre en papel junto a la anterior, toda prueba queda anotada y ninguna se juzga antes de 30 cerradas', async () => {
+    const ST = await import('../cripto/strategies');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const root = join(__dirname, '..', '..');
+    // 1) El archivo del repositorio y el lector.
+    const repo = ST.loadStrategies(join(root, 'strategies'));
+    must(!repo.errors.length && repo.strategies.length >= 1 && repo.strategies[0].name === 'base' && JSON.stringify(repo.strategies[0].versions[0].exit) === '{"stopPct":30,"takePct":50,"hours":48}' && repo.strategies[0].versions[0].version === 1, `strategies/base.json es válido y su v1 son las reglas con las que empezó el papel: ${JSON.stringify(repo)}`);
+    must(/^COPY strategies \.\/strategies$/m.test(readFileSync(join(root, 'Dockerfile'), 'utf8')), 'la imagen lleva la carpeta strategies');
+    const file = (versions: any[], nombre = 'base') => JSON.stringify({ nombre, versiones: versions }), V = (version: number, stop_pct: number, take_pct = 50, horas = 48, extra: any = {}) => ({ version, salida: { stop_pct, take_pct, horas }, ...extra });
+    const ok = ST.parseStrategy(file([V(2, 15), V(1, 30)]));
+    must(ok.ok && ok.strategy.versions.map((v) => v.version).join() === '1,2' && ok.strategy.versions[0].hash !== ok.strategy.versions[1].hash && ok.strategy.versions[0].hash === ST.exitHash({ stopPct: 30, takePct: 50, hours: 48 }) && ok.strategy.versions[0].active, 'lee las versiones en orden y cada una lleva la huella de sus números');
+    for (const bad of ['{', file([]), file([V(1, 30), V(1, 20)]), file([V(1, 0)]), file([V(1, 30, 50, 0)]), file([{ version: 1 }]), file([V(1.5, 30)]), file([V(1, 30)], 'Mala Estrategia'), JSON.stringify({ nombre: 'base' })]) must(!ST.parseStrategy(bad).ok, `se rechaza: ${bad.slice(0, 60)}`);
+    must(ST.exitHash({ stopPct: 30, takePct: 50, hours: 48 }) !== ST.exitHash({ stopPct: 31, takePct: 50, hours: 48 }) && (ST.parseStrategy(file([V(1, 30, 50, 48, { nota: 'otra nota', activa: false })])) as any).strategy.versions[0].hash === ST.exitHash({ stopPct: 30, takePct: 50, hours: 48 }), 'la huella cambia con cualquier número y no con la nota ni con activarla');
+    // 2) El juicio: nunca antes de 30; promedio > 0 después de costos y también sin la mejor operación.
+    const many = (n: number, v: number) => Array.from({ length: n }, () => v);
+    const j29 = ST.judge(many(29, 5)), j30 = ST.judge(many(30, 1)), jBest = ST.judge([...many(29, -1), 100]), jNeg = ST.judge(many(40, -2)), j0 = ST.judge([]);
+    must(j29.verdict === 'pronto' && /muy pronto para juzgar \(29 de 30/.test(j29.text) && j0.verdict === 'pronto' && j0.avg === null, 'con 29 cerradas, aunque todas ganen: muy pronto para juzgar');
+    must(j30.verdict === 'pasa' && j30.avg === 1 && j30.avgNoBest === 1 && jBest.verdict === 'no_pasa' && jBest.avg! > 0 && jBest.avgNoBest === -1 && /sin la mejor/.test(jBest.text) && jNeg.verdict === 'no_pasa', `con 30: pasa si gana en promedio y también sin su mejor operación: ${JSON.stringify([j30, jBest])}`);
+    // 3) En el servicio.
+    const db = noJev.db, biz = 'cripto-estrategias', usage = { add: () => {} } as any, sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const data = fuseDir({ max_abiertas: 5 }), sdir = mkdtempSync(join(tmpdir(), 'estrategias-')), sfile = join(sdir, 'base.json');
+    writeFileSync(sfile, file([V(1, 30)]));
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: data, criptoStrategiesDir: sdir, tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: false, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 }, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota', criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, undefined, undefined, db, alerts);
+    const net = { price: '2' };
+    svc.gecko = new Gecko(1000, (async () => new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolS', base_token_price_usd: net.price, reserve_in_usd: '50000' } }] }))) as any);
+    svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    const A = (mint: string) => ({ mint, row: null, verdict: { light: 'verde' }, evidence: { gecko: { name: `T${mint.slice(0, 2)}`, symbol: 'T', priceUsd: 2, liquidityUsd: 50000, pool: 'PoolS' } } });
+    const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump', 'So11111111111111111111111111111111111111112'];
+    const paper = async () => db.query<any>('SELECT id, mint, strategy, version, status, exit_reason, usd FROM cripto_paper WHERE business = $1 ORDER BY id', [biz]);
+    const table = async () => db.query<any>('SELECT strategy, version, hash, numbers, status FROM trials WHERE business = $1 ORDER BY version', [biz]);
+    const o1 = await svc.openAuto(A(M[0])); let pp = await paper(), tt = await table();
+    must(/^Abrí en PAPEL 100 USD/.test(o1) && pp.length === 1 && pp[0].strategy === 'base' && pp[0].version === 1 && tt.length === 1 && tt[0].status === 'papel' && tt[0].numbers === '{"stopPct":30,"takePct":50,"hours":48}', `con una sola versión, una posición; la prueba queda anotada: ${o1} ${JSON.stringify(tt)}`);
+    // Versión nueva con el stop más corto: corre junto a la anterior.
+    writeFileSync(sfile, file([V(1, 30), V(2, 15)])); await svc.trials(true);
+    const o2 = await svc.openAuto(A(M[1])); pp = await paper(); tt = await table();
+    must(/v1: Abrí en PAPEL/.test(o2) && /v2: Abrí en PAPEL/.test(o2) && /−15 %/.test(o2) && pp.length === 3 && pp.filter((x: any) => x.mint === M[1]).map((x: any) => x.version).join() === '1,2' && tt.length === 2, `la v2 arranca en papel junto a la v1, con el mismo token: ${o2}`);
+    const fl = await db.query<any>('SELECT strategy FROM fuse_log WHERE business = $1 ORDER BY id', [biz]);
+    must(fl.map((x: any) => x.strategy).join() === 'base v1,base v1,base v2', `el fusible decide por versión, cada una con su cuenta: ${fl.map((x: any) => x.strategy)}`);
+    // Cada posición sale con las reglas de SU versión: −20 % toca el stop de la v2 (15) y no el de la v1 (30).
+    net.price = '1.6'; await svc.watchOpen(); pp = await paper();
+    must(pp.find((x: any) => x.mint === M[1] && x.version === 2).status === 'cerrada' && pp.find((x: any) => x.mint === M[1] && x.version === 2).exit_reason === 'perdida' && pp.filter((x: any) => x.version === 1).every((x: any) => x.status === 'abierta'), `−20 %: cierra la de la v2 y siguen las de la v1: ${JSON.stringify(pp)}`);
+    // Cambiar un número de una versión ya vista NO vale: queda en conflicto, no abre, avisa una vez; lo abierto sale con los números guardados.
+    writeFileSync(sfile, file([V(1, 60), V(2, 15)])); await svc.trials(true); await svc.trials(true);
+    must(sent.filter((t) => /Estrategias cripto/.test(t)).length === 1 && /versión NUEVA/.test(sent.find((t) => /Estrategias cripto/.test(t))!), `avisa una sola vez: ${JSON.stringify(sent)}`);
+    net.price = '2'; const o3 = await svc.openAuto(A(M[2])); pp = await paper();
+    must(!/v1/.test(o3) && /Abrí en PAPEL/.test(o3) && pp.filter((x: any) => x.mint === M[2]).map((x: any) => x.version).join() === '2' && (await table())[0].numbers === '{"stopPct":30,"takePct":50,"hours":48}', `la v1 en conflicto no abre; sus números guardados no cambian: ${o3}`);
+    net.price = '1.3'; await svc.watchOpen(); pp = await paper();
+    must(pp.filter((x: any) => x.version === 1).every((x: any) => x.status === 'cerrada' && x.exit_reason === 'perdida'), 'las de la v1 salen con su stop guardado (30), no con el 60 que apareció en el archivo');
+    // Quitar una versión del archivo: deja de abrir, pero la fila queda (también las malas).
+    writeFileSync(sfile, file([V(1, 30), V(3, 20, 80, 24)])); await svc.trials(true); tt = await table();
+    must(tt.length === 3 && tt[1].version === 2 && tt[1].status === 'retirada' && tt[0].status === 'papel' && tt[2].status === 'papel', `la v2 queda retirada y sigue en la tabla; la v1 vuelve a estar bien: ${JSON.stringify(tt.map((x: any) => [x.version, x.status]))}`);
+    net.price = '2'; const o4 = await svc.openAuto(A(M[3]));
+    must(/v1: Abrí/.test(o4) && /v3: Abrí/.test(o4) && !/v2/.test(o4) && /a las 24 h/.test(o4), `abren la v1 y la v3: ${o4}`);
+    const view = await svc.trialsView(), v2 = view.trials.find((t: any) => t.version === 2), v1 = view.trials.find((t: any) => t.version === 1);
+    must(view.trials.length === 3 && v2.status === 'retirada' && v2.judge.closed === 2 && v2.judge.verdict === 'pronto' && /muy pronto para juzgar \(2 de 30/.test(v2.judge.text) && v1.open === 1 && v1.judge.closed === 2, `el panel cuenta por versión y dice «muy pronto»: ${JSON.stringify(view.trials.map((t: any) => [t.version, t.status, t.open, t.judge.text]))}`);
+    // Un archivo mal escrito no tumba nada: se avisa y no hay versiones activas de ESA estrategia.
+    writeFileSync(sfile, '{ roto'); await svc.trials(true);
+    must(/no hay ninguna versión de la estrategia activa/.test(await svc.openAuto(A(M[0]))) && (await table()).length === 3, 'archivo roto: no abre, y la tabla conserva todo');
+    // 4) Pantalla.
+    const oc = readFileSync(join(root, 'src', 'owner', 'owner.controller.ts'), 'utf8'), dh = readFileSync('public/dueno.html', 'utf8'), dj = readFileSync('public/js/dueno.js', 'utf8'), pjs = readFileSync('public/js/panels.js', 'utf8'), src = readFileSync(join(root, 'src', 'cripto', 'cripto.service.ts'), 'utf8');
+    must(/@Get\('cripto\/estrategias'\)\s+async criptoTrials\(@Req\(\) req: Request\) \{ this\.require\(req\);/.test(oc) && !/@(Post|Put|Patch|Delete)\('cripto\/estrategias/.test(oc) && /id="cr-trials"/.test(dh) && /json\('cripto\/estrategias'\)/.test(dj) && /Estrategias en prueba/.test(pjs) && !/DELETE FROM trials/.test(src), 'las pruebas se ven en el panel del dueño y en la página; no hay forma de cambiarlas ni de borrarlas desde ahí');
+    must((await import('../ops/ops.service')).BACKUP_TABLES.includes('trials'), 'trials va en el respaldo');
+    rmSync(data, { recursive: true, force: true }); rmSync(sdir, { recursive: true, force: true });
+    return 'una versión vista nunca cambia sus números (conflicto si el archivo la contradice); la nueva corre junto a la anterior con su propia cuenta y sus propias salidas; retirada no se borra; juicio solo desde 30 cerradas, después de costos y sin la mejor';
+  });
+
   await check('Guardián de Claude Code en este repositorio: lo inocuo pasa; no se tocan los límites ni el fusible sin UNLOCK, no se leen claves, no se mueve dinero y nadie crea UNLOCK ni KILL', async () => {
     const { spawnSync } = await import('node:child_process');
     const root = join(__dirname, '..', '..'), guard = join(root, '.claude', 'hooks', 'guard.mjs');

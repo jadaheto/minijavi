@@ -1,0 +1,7 @@
+{
+  "nombre": "base",
+  "descripcion": "Papel automático: entra con verde del comité y sale por stop, ganancia objetivo o tiempo.",
+  "versiones": [
+    { "version": 1, "activa": true, "salida": { "stop_pct": 30, "take_pct": 50, "horas": 48 }, "nota": "Las reglas con las que empezó el papel automático." }
+  ]
+}

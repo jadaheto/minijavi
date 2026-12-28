@@ -222,6 +222,9 @@ export class OwnerController {
   /** Modo cripto, fusible: los límites que rigen, lo que cambia mañana y las últimas decisiones. Solo lectura: aflojar es editar limits.json a mano. */
   @Get('cripto/limites')
   async criptoLimits(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.limitsView(40); }
+  /** Modo cripto, estrategias versionadas: cada prueba con sus números y su juicio. Solo lectura: una versión nueva se agrega en strategies/<nombre>.json. */
+  @Get('cripto/estrategias')
+  async criptoTrials(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.trialsView(); }
   /** Modo cripto, escucha (X1) y papel automático (X2): estado, y pausar o reanudar. */
   @Get('cripto/escucha')
   async criptoListen(@Req() req: Request) { this.require(req); if (!this.cripto?.enabled) throw new NotFoundException(); return this.cripto.listenStatus(); }

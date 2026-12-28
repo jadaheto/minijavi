@@ -332,3 +332,35 @@ mejor: 0 es perfecto y 0,25 equivale a decir siempre «50 %». Los amarillos no 
 tiene Brier porque no lleva confianza.
 
 Por voz o chat: «muéstrame el ranking del comité de cripto».
+
+## Estrategias versionadas (2026-12-28)
+
+Cada estrategia vive en `strategies/<nombre>.json`, dentro del repositorio, con sus versiones. Hoy hay una, `base`, con
+la versión 1: las reglas con las que empezó el papel automático (stop −30 %, ganancia +50 %, 48 horas).
+
+```json
+{
+  "nombre": "base",
+  "versiones": [
+    { "version": 1, "activa": true, "salida": { "stop_pct": 30, "take_pct": 50, "horas": 48 }, "nota": "..." },
+    { "version": 2, "activa": true, "salida": { "stop_pct": 20, "take_pct": 50, "horas": 48 }, "nota": "stop más corto" }
+  ]
+}
+```
+
+- **Cambiar un número = versión nueva.** Se agrega otra entrada con el número siguiente y se despliega. Una versión ya
+  vista nunca cambia: el servidor guarda la huella de sus números y, si el archivo la contradice, esa versión deja de
+  abrir posiciones y llega una alerta. Lo que ya tenía abierto sale con los números guardados.
+- **La nueva corre en papel junto a la anterior.** Con cada verde se abre una posición por versión activa, cada una con
+  su propia cuenta para el fusible y sus propias reglas de salida. Así se comparan con los mismos tokens.
+- **Toda prueba queda anotada** en la tabla `trials`, también las malas. Quitar una versión del archivo (o ponerle
+  `"activa": false`) la deja «retirada»: no abre más, pero su fila y sus resultados quedan.
+- **Ninguna se juzga antes de 30 operaciones cerradas en papel.** Con 30 o más pasa si el promedio por operación es mayor
+  que cero **después de costos** (con la cotización real de salida cuando la hay) y sigue siéndolo al quitar la mejor
+  operación. Antes de eso el panel dice «muy pronto para juzgar».
+- Las posiciones que pides tú no cuentan en el juicio. Para pensar en dinero real sigue valiendo la condición de 50
+  cerradas con neto real positivo.
+- Las variables `CRIPTO_PAPEL_PERDIDA`, `CRIPTO_PAPEL_GANANCIA` y `CRIPTO_PAPEL_HORAS` ya no mandan: mandan los números
+  de cada versión.
+
+Se ve en el panel del dueño → Cripto → «Estrategias en prueba», y en el panel de posiciones en papel de la página.
