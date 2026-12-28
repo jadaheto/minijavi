@@ -1855,6 +1855,90 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'una versión vista nunca cambia sus números (conflicto si el archivo la contradice); la nueva corre junto a la anterior con su propia cuenta y sus propias salidas; retirada no se borra; juicio solo desde 30 cerradas, después de costos y sin la mejor';
   });
 
+  await check('Modo cripto, escalera de talla: real solo con la frase de Javier en la página, minijavi anuncia el ticket y no ejecuta, sube solo si el escalón ganó y baja sola', async () => {
+    const LD = await import('../cripto/ladder');
+    const { CriptoService } = await import('../cripto/cripto.service');
+    const { Gecko } = await import('../cripto/gecko.client');
+    const root = join(__dirname, '..', '..');
+    // 1) Las órdenes: solo la frase entera.
+    must(JSON.stringify(LD.ladderOrder('Activa real base v2')) === '{"kind":"activar","strategy":"base","version":2}' && JSON.stringify(LD.ladderOrder('Javi, activa real la estrategia base v 3 por favor')) === '{"kind":"activar","strategy":"base","version":3}', 'reconoce «activa real <estrategia> v<n>»');
+    must(LD.ladderOrder('sube nivel')!.kind === 'subir' && JSON.stringify(LD.ladderOrder('sube nivel base v2')) === '{"kind":"subir","strategy":"base","version":2}' && LD.ladderOrder('vuelve a papel base v2')!.kind === 'papel' && LD.ladderOrder('desactiva real')!.kind === 'papel', 'reconoce «sube nivel» y «vuelve a papel»');
+    for (const t of ['activa real', 'activa real base', 'sube el volumen', 'sube nivel de la música por favor ya mismo javi', 'activa la música', 'cuéntame cómo se activa real base v2 en el panel de cripto', '']) must(LD.ladderOrder(t) === null, `«${t}» no es una orden de la escalera`);
+    must(LD.raisesRisk({ kind: 'activar', strategy: 'base', version: 1 }) && LD.raisesRisk({ kind: 'subir' }) && !LD.raisesRisk({ kind: 'papel' }), 'activar y subir aumentan el riesgo; volver a papel no');
+    // 2) Subir y bajar (código puro).
+    const T0 = '2026-12-01T12:00:00.000Z', st = (level: any, best = 1000) => ({ mode: 'real' as const, level, levelSince: T0, realSince: T0, best });
+    const op = (dayOffset: number, pnl: number, h = 15) => ({ at_out: new Date(Date.parse('2026-12-01T00:00:00Z') + dayOffset * 86400_000 + h * 3600_000).toISOString(), pnl });
+    const win20 = Array.from({ length: 20 }, (_, i) => op(1, 2, 13 + i * 0.1));
+    must(!LD.canRaise(st(25), win20.slice(0, 19)).ok && /19 de 20/.test(LD.canRaise(st(25), win20.slice(0, 19)).why) && LD.canRaise(st(25), win20).ok && LD.canRaise(st(25), win20).net === 40, 'sube solo con 20 operaciones cerradas en el escalón');
+    must(!LD.canRaise(st(25), [...win20.slice(0, 19), op(1, -60)]).ok && /no ganó/.test(LD.canRaise(st(25), [...win20.slice(0, 19), op(1, -60)]).why) && !LD.canRaise(st(100), win20).ok && !LD.canRaise(st(25), win20.map((o) => ({ ...o, at_out: '2026-11-30T00:00:00.000Z' }))).ok, 'no sube si el escalón no ganó, si ya está al 100 %, ni con operaciones de antes del escalón');
+    must(LD.nextLevel(25) === 50 && LD.nextLevel(50) === 100 && LD.nextLevel(100) === null && LD.prevLevel(100) === 50 && LD.prevLevel(50) === 25 && LD.prevLevel(25) === null && LD.OPS_PER_LEVEL === 20, 'escalones 25 → 50 → 100, 20 operaciones cada uno');
+    const now = new Date('2026-12-06T18:00:00Z');
+    must(LD.dailyStops([op(2, -60), op(2, -45, 16), op(3, -99), op(4, -120)], 1000, 10, 'America/Bogota', now) === 2 && LD.dropReason(st(50), [op(2, -105), op(4, -120)], 1000, 10, 'America/Bogota', now) === '2 stops diarios en 7 días' && LD.dropReason(st(50), [op(2, -105)], 1000, 10, 'America/Bogota', now) === '', 'dos días con la pérdida diaria al tope en 7 días: baja');
+    must(/25 % o más bajo su mejor punto/.test(LD.dropReason(st(50, 1050), [op(1, -90), op(2, -90), op(3, -90), op(4, -30)], 1000, 10, 'America/Bogota', now)) && LD.dropReason(st(50, 1050), [op(1, -90), op(2, -90)], 1000, 10, 'America/Bogota', now) === '' && LD.dropReason({ mode: 'papel', level: 0, levelSince: '', realSince: '', best: 0 }, [op(2, -500), op(3, -500)], 1000, 10, 'America/Bogota', now) === '', 'saldo 25 % bajo su mejor punto: baja; en papel no aplica');
+    // 3) En el servicio.
+    const db = noJev.db, biz = 'cripto-escalera', usage = { add: () => {} } as any, sent: string[] = [], alerts: any = { send: async (t: string) => { sent.push(t); return ''; } };
+    const data = fuseDir({ max_abiertas: 50, stop_diario_pct: 10 }), sdir = mkdtempSync(join(tmpdir(), 'escalera-'));
+    writeFileSync(join(sdir, 'base.json'), JSON.stringify({ nombre: 'base', versiones: [{ version: 1, salida: { stop_pct: 30, take_pct: 50, horas: 48 } }] }));
+    const cfg: any = { cripto: true, businessId: biz, deskGatewayUrl: '', deskGatewayTokens: {}, geckoMinute: 1000, deepseekApiKey: 'k', claudeToken: '', claudeBin: '', claudeModel: '', criptoClaudeModel: '', criptoTimeoutS: 30, criptoPerDay: 30, dataDir: data, criptoStrategiesDir: sdir, tallerUser: '', tallerNice: 0, tallerHooks: false,
+      criptoQuotes: false, jupiterKey: '', criptoListen: false, criptoListenMin: 1, criptoListenPerDay: 20, criptoListenRules: { minLiq: 20000, minHours: 6, maxDays: 7, maxTop10: 40 }, criptoPaperAuto: true, criptoPaperRules: { usd: 100, stopPct: 30, takePct: 50, hours: 48, maxOpen: 3 }, criptoReadyTrades: 50, noticesQuiet: [0, 0], timezone: 'America/Bogota', criptoWatchS: 15, criptoVoteS: 5, criptoGreenWaitS: 0.3, criptoGatewayS: 1 };
+    const tools = new ToolsService(P.cfg, { definitions: async () => [] } as any, P.leads, { enabled: false, defaultModel: { label: '' } } as any, { enabled: false } as any, usage, { enabled: false, canGenerate: false } as any, { visible: () => [], list: () => [] } as any, {} as any, P.actions, P.approvals);
+    const svc: any = new CriptoService(cfg, { json: async () => ({ text: '', tokens: 0 }) } as any, undefined, usage, tools, undefined, db, alerts);
+    svc.gecko = new Gecko(1000, (async () => new Response(JSON.stringify({ data: [{ attributes: { address: 'PoolL', base_token_price_usd: '2', reserve_in_usd: '50000' } }] }))) as any);
+    svc.gecko.cache = { get: () => undefined, set: () => {}, delete: () => {}, size: 0, keys: () => [][Symbol.iterator]() };
+    svc.onModuleInit(); clearInterval(svc.timer); clearInterval(svc.listenTimer);
+    const A = (mint: string) => ({ mint, row: null, verdict: { light: 'verde' }, evidence: { gecko: { name: `T${mint.slice(0, 2)}`, symbol: 'T', priceUsd: 2, liquidityUsd: 50000, pool: 'PoolL' } } });
+    const M = ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', '9L7GLpQvCAMPk5sYnoSiQmrTzxQLCqzpXcKSgbCmpump', 'C8GYaAuLkoFQP16HF1iT6hPVWX5wBgNhKqmjuzTypump'];
+    const seed = async (n: number, priceOut: number, real: number, at: number, usd = 100) => { for (let i = 0; i < n; i++) { const iso = new Date(at + i * 1000).toISOString(); await db.query("INSERT INTO cripto_paper (business, at, mint, name, usd, status, via, price_in, at_in, price_out, at_out, origin, strategy, version, is_real) VALUES ($1, $2, $3, 'Sembrada', $4, 'cerrada', 'escucha', 2, $5, $6, $7, 'auto', 'base', 1, $8)", [biz, iso, `Seed${real}${at}${i}`, usd, iso, priceOut, iso, real]); } };
+    const trial = async () => (await db.query<any>('SELECT mode, level, level_since, real_since, best_balance, ladder_log FROM trials WHERE business = $1', [biz]))[0];
+    const say = async (t: string, local: boolean) => (await tools.ownerOrder(t, { local }))!.text as string;
+    await svc.trials(true);
+    // Activar: solo en la página, y solo si ya pasó su juicio y la condición de 50.
+    must(/solo se pide en la página/.test(await say('activa real base v1', false)) && (await trial()).mode === 'papel', 'por Telegram o WhatsApp no se activa real');
+    must(/todavía no pasa su juicio/.test(await say('activa real base v1', true)) && /No existe/.test(await say('activa real base v9', true)), 'sin 30 cerradas que pasen, no; una versión inexistente, tampoco');
+    await seed(35, 2.02, 0, Date.now() - 40 * 86400_000);
+    must(/falta la condición acordada/.test(await say('activa real base v1', true)) && (await trial()).mode === 'papel', 'con el juicio pasado pero sin las 50 cerradas, tampoco');
+    await seed(20, 2.02, 0, Date.now() - 30 * 86400_000);
+    const on = await say('activa real base v1', true), t1 = await trial();
+    must(/quedó en real, en el escalón del 25 por ciento/.test(on) && /Yo no ejecuto nada/.test(on) && t1.mode === 'real' && t1.level === 25 && t1.best_balance === 1000 && JSON.parse(t1.ladder_log).length === 1 && /ya está en real/.test(await say('activa real base v1', true)), `activada en el primer escalón: ${on}`);
+    // En real: el ticket va al 25 % de la talla, se ANUNCIA para operarlo a mano, y nada toca el firmante.
+    sent.length = 0; let called = 0; svc.firmante = new Proxy({}, { get: () => () => { called++; throw new Error('el firmante no se toca'); } });
+    const o1 = await svc.openAuto(A(M[0])), row = (await db.query<any>("SELECT id, usd, is_real, level FROM cripto_paper WHERE business = $1 AND mint = $2", [biz, M[0]]))[0];
+    const ticket = sent.find((x) => /TICKET REAL/.test(x)) ?? '';
+    must(/TICKET REAL anunciado \(25 USD, escalón 25 %\)/.test(o1) && row.usd === 25 && row.is_real === 1 && row.level === 25 && /A MANO/.test(ticket) && /25 USD/.test(ticket) && /stop 1\.4/.test(ticket) && /ganancia 3 /.test(ticket) && /https:\/\/solscan\.io\/token\/DezX/.test(ticket) && /NO lo ejecuta/.test(ticket) && called === 0, `el ticket real sale anunciado al 25 %: ${o1} | ${ticket}`);
+    const fz = (await db.query<any>('SELECT size_usd, numbers FROM fuse_log WHERE business = $1 ORDER BY id DESC LIMIT 1', [biz]))[0];
+    must(fz.size_usd === 25 && JSON.parse(fz.numbers).ticket_usd === 25, 'el tamaño lo sigue poniendo el fusible, con el ticket achicado por el escalón');
+    sent.length = 0; await svc.closeAuto({ id: row.id, mint: M[0], name: 'TDe', usd: 25, price_in: 2 }, 2.4, 'ganancia');
+    must(sent.some((x) => /CIERRA A MANO el ticket real/.test(x)) && called === 0, 'al cerrarse la posición gemela avisa que hay que cerrar a mano');
+    // Subir: solo en la página y solo si el escalón ganó con 20 operaciones.
+    must(/solo se pide en la página/.test(await say('sube nivel', false)) && /van 1 de 20/.test(await say('sube nivel', true)) && (await trial()).level === 25, 'con una operación en el escalón no sube');
+    const hourAgo = new Date(Date.now() - 3600_000).toISOString(); await db.query('UPDATE trials SET level_since = $1, real_since = $2 WHERE business = $3', [hourAgo, hourAgo, biz]); await svc.trials(true); // el escalón empezó hace una hora
+    await seed(19, 2.1, 1, Date.now() - 1800_000, 25);
+    const up = await say('sube nivel', true);
+    must(/subió al 50 por ciento/.test(up) && (await trial()).level === 50 && /van 0 de 20/.test(await say('sube nivel', true)), `con 20 que ganaron sube al 50 %, y el escalón nuevo empieza de cero: ${up}`);
+    const o2 = await svc.openAuto(A(M[1])); must(/50 USD, escalón 50 %/.test(o2), `ahora el ticket va al 50 %: ${o2}`);
+    // Baja sola: dos días con la pérdida diaria al tope.
+    const base = Date.now() + 2 * 86400_000; await seed(1, 0.0, 1, base, 110); await seed(1, 0.0, 1, base + 86400_000, 110);
+    sent.length = 0; const d1 = await svc.ladderTick(new Date(base + 2 * 86400_000));
+    must(d1.length === 1 && /bajó sola al 25 %/.test(d1[0]) && /2 stops diarios/.test(d1[0]) && (await trial()).level === 25 && sent.some((x) => /Escalera cripto/.test(x)), `baja sola un escalón y avisa: ${d1}`);
+    must((await svc.ladderTick(new Date(base + 2 * 86400_000))).length === 0, 'y no vuelve a bajar por lo mismo (cuenta desde el escalón nuevo)');
+    const b2 = base + 3 * 86400_000; await seed(1, 0.0, 1, b2, 110); await seed(1, 0.0, 1, b2 + 86400_000, 110);
+    const d2 = await svc.ladderTick(new Date(b2 + 2 * 86400_000));
+    must(d2.length === 1 && /bajó sola a PAPEL/.test(d2[0]) && (await trial()).mode === 'papel' && (await trial()).level === 0, `desde el 25 % vuelve a papel: ${d2}`);
+    must(/Abrí en PAPEL 100 USD/.test(await svc.openAuto(A(M[2]))) && !/TICKET/.test(await svc.openAuto(A(M[2]))), 'en papel vuelve la talla completa y no hay ticket');
+    // Con la parada total puesta no se activa; volver a papel sí vale desde cualquier canal.
+    await db.query("UPDATE trials SET mode = 'real', level = 25, level_since = $1, real_since = $2, best_balance = 1000 WHERE business = $3", [new Date().toISOString(), new Date().toISOString(), biz]); await svc.trials(true);
+    must(/volvió a papel/.test(await say('vuelve a papel base v1', false)) && (await trial()).mode === 'papel', 'volver a papel vale por cualquier canal');
+    writeFileSync(svc.killFile, 'x'); must(/parada total está activa/.test(await say('activa real base v1', true)) && (await trial()).mode === 'papel', 'con la parada total puesta no se activa real');
+    // 4) Nada de la escalera firma ni ejecuta, y por los chats nunca es «local».
+    const src = readFileSync(join(root, 'src', 'cripto', 'cripto.service.ts'), 'utf8'), lsrc = readFileSync(join(root, 'src', 'cripto', 'ladder.ts'), 'utf8');
+    const part = src.slice(src.indexOf('// ---- Escalera de talla'), src.indexOf('// ---- Fusible de límites')), oa = src.slice(src.indexOf('  async openAuto('), src.indexOf('  /** Posiciones abiertas: las automáticas'));
+    must(part.length > 2000 && !/firmante|jupiter\.|fetch\(/.test(part) && !/firmante/.test(oa) && !/\bimport\b|fetch\(|readFile/.test(lsrc.replace(/\/\*[\s\S]*?\*\//g, '')), 'la escalera y la apertura no tocan el firmante ni la red');
+    const dj = readFileSync('public/js/dueno.js', 'utf8'), pjs = readFileSync('public/js/panels.js', 'utf8');
+    must(/REAL, escalón \$\{t\.ladder\.level\} %/.test(dj) && /REAL, escalón \$\{t\.real\} %/.test(pjs), 'los paneles dicen qué estrategia está en real y en qué escalón');
+    rmSync(data, { recursive: true, force: true }); rmSync(sdir, { recursive: true, force: true });
+    return 'real solo en la página, con el juicio pasado y las 50 cerradas; ticket anunciado al 25 / 50 / 100 % y nada ejecutado; sube con 20 que ganaron; baja sola (y del 25 % a papel); con la parada total no se activa';
+  });
+
   await check('Guardián de Claude Code en este repositorio: lo inocuo pasa; no se tocan los límites ni el fusible sin UNLOCK, no se leen claves, no se mueve dinero y nadie crea UNLOCK ni KILL', async () => {
     const { spawnSync } = await import('node:child_process');
     const root = join(__dirname, '..', '..'), guard = join(root, '.claude', 'hooks', 'guard.mjs');

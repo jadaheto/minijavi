@@ -267,6 +267,13 @@ export class DbService implements OnModuleDestroy {
       if (pg) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN IF NOT EXISTS ${col} ${t}`);
       else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['cripto_paper'])).some((x) => x.name === col)) await this.raw(`ALTER TABLE cripto_paper ADD COLUMN ${col} ${t}`);
     }
+    // Escalera de talla (2026-12-28): cada prueba lleva su modo (papel | real), su escalón y desde cuándo; cada posición, si salió como ticket real.
+    for (const [table, col, type] of [['trials', 'mode', `TEXT NOT NULL DEFAULT 'papel'`], ['trials', 'level', 'INTEGER NOT NULL DEFAULT 0'], ['trials', 'level_since', `TEXT NOT NULL DEFAULT ''`], ['trials', 'real_since', `TEXT NOT NULL DEFAULT ''`], ['trials', 'best_balance', '{{REAL}}'], ['trials', 'ladder_log', `TEXT NOT NULL DEFAULT '[]'`],
+      ['cripto_paper', 'is_real', 'INTEGER NOT NULL DEFAULT 0'], ['cripto_paper', 'level', 'INTEGER NOT NULL DEFAULT 0']] as const) {
+      const t = type.replace('{{REAL}}', pg ? 'DOUBLE PRECISION' : 'REAL');
+      if (pg) await this.raw(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${col} ${t}`);
+      else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', [table])).some((x) => x.name === col)) await this.raw(`ALTER TABLE ${table} ADD COLUMN ${col} ${t}`);
+    }
     // Ideas ligadas a un proyecto del taller: la «estructura» que se ordena mientras el taller programa.
     if (pg) await this.raw(`ALTER TABLE ideas ADD COLUMN IF NOT EXISTS applied_at TEXT NOT NULL DEFAULT ''`);
     else if (!(await this.raw<{ name: string }>('SELECT name FROM pragma_table_info($1)', ['ideas'])).some((x) => x.name === 'applied_at')) await this.raw(`ALTER TABLE ideas ADD COLUMN applied_at TEXT NOT NULL DEFAULT ''`);

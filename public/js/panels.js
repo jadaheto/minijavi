@@ -457,7 +457,7 @@ function papel(msg) {
   if (!(msg.open || []).length) wrap.append(el('p', 'cr-empty', 'No hay posiciones abiertas.'));
   if ((msg.trials || []).length) { // cada versión de la estrategia corre en papel junto a las demás; no se juzga antes de 30 cerradas
     wrap.append(el('h4', 'pp-sub', 'Estrategias en prueba'));
-    const ul = el('ul', 'fz-log'); for (const t of msg.trials) { const li = el('li', t.verdict === 'pasa' ? 'ok' : t.verdict === 'no_pasa' ? 'bad' : ''); li.append(el('b', '', t.name), el('span', '', `${t.status === 'papel' ? '' : `${t.status} · `}−${t.exit.stopPct} % / +${t.exit.takePct} % / ${t.exit.hours} h · ${t.open} abiertas · ${t.text}`)); ul.append(li); } wrap.append(ul);
+    const ul = el('ul', 'fz-log'); for (const t of msg.trials) { const li = el('li', t.verdict === 'pasa' ? 'ok' : t.verdict === 'no_pasa' ? 'bad' : ''); li.append(el('b', '', t.name), el('span', '', `${t.real ? `REAL, escalón ${t.real} % (lo operas tú a mano) · ` : ''}${t.status === 'papel' ? '' : `${t.status} · `}−${t.exit.stopPct} % / +${t.exit.takePct} % / ${t.exit.hours} h · ${t.open} abiertas · ${t.text}`)); ul.append(li); } wrap.append(ul);
   }
   if ((msg.closed || []).length) {
     const ul = el('ul', 'pp-closed'); const WHY = { parada: 'cierra todo', perdida: 'límite de pérdida', ganancia: 'ganancia objetivo', tiempo: 'tiempo máximo', desaparecio: 'pool desaparecido' };

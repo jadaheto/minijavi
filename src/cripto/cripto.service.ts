@@ -28,6 +28,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContraRow, fromPrice, planFor, ShadowRow, shadowLists, simulate } from './shadow';
 import { ExitRules, judge, loadStrategies, Verdict as TrialVerdict } from './strategies';
+import { balanceOf, canRaise, dropReason, LadderOp, LadderOrder, ladderOrder, LadderState, Level, LEVELS, nextLevel, prevLevel, raisesRisk } from './ladder';
 import { StopWord, stopWord } from './stop-words';
 import { CEIL, fuse, FuseResult, FuseTrade, LIMIT_KEYS, LimitKey } from './fuse';
 import { DEFAULT_STRATEGY, LimitsState, LimitsStore } from './limits.store';
@@ -44,9 +45,12 @@ export interface Analysis { id: string; mint: string; at: string; seconds: numbe
  * Si CRIPTO_ENABLED está encendido y hay variables con nombre de llave, el servidor no arranca (guard.ts).
  * Fase 2: el comité (`analyze`). Fase 3: la decisión con reglas (decide.ts), Jev y la bitácora (tabla cripto_analyses).
  */
-export interface Trial { strategy: string; version: number; hash: string; exit: ExitRules; status: 'papel' | 'retirada' | 'conflicto'; startedAt: string; note: string; conflict: boolean }
+export interface Trial { strategy: string; version: number; hash: string; exit: ExitRules; status: 'papel' | 'retirada' | 'conflicto'; startedAt: string; note: string; conflict: boolean; ladder: LadderState }
 export const LIMIT_LABEL: Record<LimitKey | 'horario', string> = { bank_usd: 'banco', ticket_pct: 'ticket', max_abiertas: 'máximo de abiertas', stop_diario_pct: 'pérdida máxima del día', stop_semanal_pct: 'pérdida máxima de 7 días', perdidas_seguidas: 'pérdidas seguidas', tope_costos_pct: 'costo máximo de entrar y salir', tope_pool_pct: 'máximo del pool', horario: 'horario' };
 const fmtLimit = (k: LimitKey | 'horario', v: number | string) => (k === 'horario' ? String(v) : k === 'bank_usd' ? `${v} USD` : k === 'max_abiertas' || k === 'perdidas_seguidas' ? String(v) : `${v} %`);
+
+/** La escalera solo ACHICA el ticket (25, 50 o 100 %): nunca lo agranda. */
+const scaled = <T extends { ticket_pct: number }>(L: T | undefined, scale?: number): T | undefined => (L && typeof scale === 'number' && scale > 0 && scale < 1 ? { ...L, ticket_pct: L.ticket_pct * scale } : L);
 
 @Injectable()
 export class CriptoService implements OnModuleInit {
@@ -89,7 +93,7 @@ export class CriptoService implements OnModuleInit {
   /** «Cierra todo»: cada posición abierta (también las de Javier y las que esperaban en la bandeja de cierre) se cierra ya, al precio público. No consulta el fusible ni los límites. */
   async closeAll(): Promise<{ closed: number; failed: number; net: number }> {
     if (!this.db) return { closed: 0, failed: 0, net: 0 };
-    const rows = await this.db.query<{ id: number; mint: string; usd: number; price_in: number | null }>("SELECT id, mint, usd, price_in FROM cripto_paper WHERE business = $1 AND status IN ('abierta', 'cierre_pendiente') ORDER BY id", [this.cfg.businessId]);
+    const rows = await this.db.query<{ id: number; mint: string; usd: number; price_in: number | null; is_real: number; name: string }>("SELECT id, mint, usd, price_in, is_real, name FROM cripto_paper WHERE business = $1 AND status IN ('abierta', 'cierre_pendiente') ORDER BY id", [this.cfg.businessId]);
     let closed = 0, failed = 0, net = 0;
     for (const p of rows) {
       let price: number | undefined; try { price = (await this.gecko.snapshot(p.mint))?.priceUsd; } catch { /* abajo */ }
@@ -97,7 +101,8 @@ export class CriptoService implements OnModuleInit {
       const now = new Date().toISOString();
       const r = await this.db.query("UPDATE cripto_paper SET status = 'cerrada', price_out = $1, at_out = $2, decided_at = $3, exit_reason = 'parada' WHERE id = $4 AND status IN ('abierta', 'cierre_pendiente') RETURNING id", [price, now, now, p.id]);
       if (!r.length) continue;
-      closed++; this.misses.delete(p.id); net += paperPnl(Number(p.usd), p.price_in, price)?.pnl ?? 0;
+      closed++; this.misses.delete(p.id);
+      if (p.is_real) void this.alerts?.send(`🎟️ CIERRA A MANO el ticket real de ${p.name || p.mint.slice(0, 6)} (papel #${p.id}): se pidió cerrar todo. minijavi no ejecuta nada.`); net += paperPnl(Number(p.usd), p.price_in, price)?.pnl ?? 0;
       await this.quoteOut(p.id).catch(() => undefined);
     }
     return { closed, failed, net: Math.round(net * 100) / 100 };
@@ -132,25 +137,26 @@ export class CriptoService implements OnModuleInit {
   async trials(force = false): Promise<{ list: Trial[]; errors: string[] }> {
     if (!force && this.trialCache && Date.now() - this.trialCache.at < 60_000) return this.trialCache;
     const { strategies, errors } = loadStrategies(this.strategiesDir), list: Trial[] = [], now = new Date().toISOString();
-    const rows = this.db ? await this.db.query<{ id: number; strategy: string; version: number; hash: string; numbers: string; started_at: string; status: string; note: string }>('SELECT id, strategy, version, hash, numbers, started_at, status, note FROM trials WHERE business = $1 ORDER BY strategy, version', [this.cfg.businessId]) : [];
-    const seen = new Set<number>();
+    const rows = this.db ? await this.db.query<{ id: number; strategy: string; version: number; hash: string; numbers: string; started_at: string; status: string; note: string; mode: string; level: number; level_since: string; real_since: string; best_balance: number | null }>('SELECT id, strategy, version, hash, numbers, started_at, status, note, mode, level, level_since, real_since, best_balance FROM trials WHERE business = $1 ORDER BY strategy, version', [this.cfg.businessId]) : [];
+    const seen = new Set<number>(), PAPER: LadderState = { mode: 'papel', level: 0, levelSince: '', realSince: '', best: 0 };
+    const lad = (r: { mode: string; level: number; level_since: string; real_since: string; best_balance: number | null }): LadderState => (r.mode === 'real' && (LEVELS as readonly number[]).includes(Number(r.level)) ? { mode: 'real', level: Number(r.level) as Level, levelSince: r.level_since, realSince: r.real_since, best: Number(r.best_balance ?? 0) } : PAPER);
     for (const st of strategies) for (const v of st.versions) {
       const row = rows.find((r) => r.strategy === st.name && Number(r.version) === v.version);
       if (!row) {
         if (this.db) await this.db.query("INSERT INTO trials (business, strategy, version, hash, numbers, started_at, status, note) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [this.cfg.businessId, st.name, v.version, v.hash, JSON.stringify(v.exit), now, v.active ? 'papel' : 'retirada', v.note]);
-        list.push({ strategy: st.name, version: v.version, hash: v.hash, exit: v.exit, status: v.active ? 'papel' : 'retirada', startedAt: now, note: v.note, conflict: false }); continue;
+        list.push({ strategy: st.name, version: v.version, hash: v.hash, exit: v.exit, status: v.active ? 'papel' : 'retirada', startedAt: now, note: v.note, conflict: false, ladder: PAPER }); continue;
       }
       seen.add(row.id);
       let exit: ExitRules = v.exit; try { exit = JSON.parse(row.numbers) as ExitRules; } catch { /* se usa la del archivo */ }
       const conflict = row.hash !== v.hash, status = v.active ? 'papel' : 'retirada';
       if (!conflict && row.status !== status && this.db) await this.db.query('UPDATE trials SET status = $1, ended_at = $2 WHERE id = $3', [status, status === 'retirada' ? now : '', row.id]);
       if (conflict) errors.push(`${st.name} v${v.version}: sus números cambiaron en el archivo. Cambiar un número es una versión NUEVA: deja la v${v.version} como estaba y agrega otra. Mientras tanto esa versión no abre posiciones.`);
-      list.push({ strategy: st.name, version: v.version, hash: row.hash, exit, status: conflict ? 'conflicto' : status, startedAt: row.started_at, note: v.note, conflict });
+      list.push({ strategy: st.name, version: v.version, hash: row.hash, exit, status: conflict ? 'conflicto' : status, startedAt: row.started_at, note: v.note, conflict, ladder: !conflict && status === 'papel' ? lad(row) : PAPER });
     }
     for (const row of rows) if (!seen.has(row.id) && !list.some((t) => t.strategy === row.strategy && t.version === Number(row.version))) { // ya no está en los archivos: sigue en la tabla, retirada
       let exit: ExitRules = { stopPct: this.cfg.criptoPaperRules.stopPct, takePct: this.cfg.criptoPaperRules.takePct, hours: this.cfg.criptoPaperRules.hours }; try { exit = JSON.parse(row.numbers) as ExitRules; } catch { /* la de siempre */ }
       if (row.status !== 'retirada' && this.db) await this.db.query("UPDATE trials SET status = 'retirada', ended_at = $1 WHERE id = $2", [now, row.id]);
-      list.push({ strategy: row.strategy, version: Number(row.version), hash: row.hash, exit, status: 'retirada', startedAt: row.started_at, note: row.note, conflict: false });
+      list.push({ strategy: row.strategy, version: Number(row.version), hash: row.hash, exit, status: 'retirada', startedAt: row.started_at, note: row.note, conflict: false, ladder: PAPER });
     }
     const msg = errors.join(' | ');
     if (msg && msg !== this.trialAlerted) { this.trialAlerted = msg; this.log.warn(`estrategias: ${msg}`); void this.alerts?.send(`🧪 Estrategias cripto: ${msg}`); }
@@ -177,6 +183,70 @@ export class CriptoService implements OnModuleInit {
     }) };
   }
 
+  // ---- Escalera de talla: «real» = minijavi ANUNCIA el ticket y Javier lo opera a mano. Aquí nada firma ni ejecuta. ----
+  /** Operaciones cerradas que salieron como ticket real de una versión (resultado de su posición en papel gemela, después de costos). */
+  private async ladderOps(strategy: string, version: number): Promise<LadderOp[]> {
+    if (!this.db) return [];
+    const rows = await this.db.query<{ usd: number; price_in: number | null; price_out: number | null; at_out: string; q_out_usd: number | null }>("SELECT usd, price_in, price_out, at_out, q_out_usd FROM cripto_paper WHERE business = $1 AND strategy = $2 AND version = $3 AND is_real = 1 AND status = 'cerrada' ORDER BY id LIMIT 3000", [this.cfg.businessId, strategy, version]);
+    return rows.map((r) => ({ at_out: r.at_out, pnl: r.q_out_usd !== null && r.q_out_usd !== undefined ? Number(r.q_out_usd) - Number(r.usd) : paperPnl(Number(r.usd), r.price_in, r.price_out)?.pnl ?? 0 }));
+  }
+  private async ladderSet(t: Trial, st: LadderState, event: string) {
+    if (!this.db) return;
+    const row = (await this.db.query<{ id: number; ladder_log: string }>('SELECT id, ladder_log FROM trials WHERE business = $1 AND strategy = $2 AND version = $3', [this.cfg.businessId, t.strategy, t.version]))[0]; if (!row) return;
+    let log: unknown[] = []; try { log = JSON.parse(row.ladder_log || '[]'); } catch { /* vacío */ }
+    log.push({ at: new Date().toISOString(), event: event.slice(0, 200), mode: st.mode, level: st.level });
+    await this.db.query('UPDATE trials SET mode = $1, level = $2, level_since = $3, real_since = $4, best_balance = $5, ladder_log = $6 WHERE id = $7', [st.mode, st.level, st.levelSince, st.realSince, st.best, JSON.stringify(log.slice(-60)), row.id]);
+    this.trialCache = undefined; this.usage?.add('cripto_escalera');
+  }
+  /** Cada vuelta: guarda el mejor saldo y, si toca, baja sola un escalón (del 25 % vuelve a papel). */
+  async ladderTick(now = new Date()): Promise<string[]> {
+    const out: string[] = [];
+    for (const t of (await this.trials().catch(() => ({ list: [] as Trial[] }))).list.filter((x) => x.ladder.mode === 'real')) {
+      await this.ready(); const L = (await this.limits.load(now)).effective[t.strategy]; if (!L) continue;
+      const ops = await this.ladderOps(t.strategy, t.version), bal = balanceOf(L.bank_usd, ops, t.ladder.realSince);
+      const why = dropReason(t.ladder, ops, L.bank_usd, L.stop_diario_pct, L.zona, now);
+      if (why) {
+        const down = prevLevel(t.ladder.level), iso = now.toISOString();
+        const next: LadderState = down ? { ...t.ladder, level: down, levelSince: iso, best: bal } : { mode: 'papel', level: 0, levelSince: '', realSince: '', best: 0 };
+        await this.ladderSet(t, next, `bajó sola: ${why}`);
+        const msg = `🪜 Escalera cripto: ${t.strategy} v${t.version} bajó sola ${down ? `al ${down} % de la talla` : 'a PAPEL'} (${why}).`;
+        out.push(msg); void this.alerts?.send(msg);
+      } else if (bal > (t.ladder.best || 0) && this.db) { await this.db.query('UPDATE trials SET best_balance = $1 WHERE business = $2 AND strategy = $3 AND version = $4', [bal, this.cfg.businessId, t.strategy, t.version]); this.trialCache = undefined; }
+    }
+    return out;
+  }
+  /** Las órdenes de la escalera. Lo que aumenta riesgo (activar real, subir nivel) solo vale en la página y nunca con la parada total puesta. */
+  async ladderRun(o: LadderOrder, ctx: { local: boolean }): Promise<{ text: string }> {
+    if (raisesRisk(o) && !ctx.local) return { text: 'Eso no lo hago por aquí: activar real o subir de nivel solo se pide en la página, en modo dueño. No cambié nada.' };
+    if (raisesRisk(o) && this.killed) return { text: 'No puedo: la parada total está activa. Solo tú la quitas, a mano en el servidor. No cambié nada.' };
+    const { trials } = await this.trialsView(), name = (t: Trial) => `${t.strategy} v${t.version}`;
+    const pick = (list: Trial[]) => (o.strategy ? list.filter((t) => t.strategy === o.strategy && t.version === o.version) : list);
+    if (o.kind === 'activar') {
+      const t = trials.find((x) => x.strategy === o.strategy && x.version === o.version);
+      if (!t) return { text: `No existe la estrategia ${o.strategy} versión ${o.version}. No cambié nada.` };
+      if (t.status !== 'papel') return { text: `${name(t)} no está activa (${t.status}): no se puede pasar a real.` };
+      if (t.ladder.mode === 'real') return { text: `${name(t)} ya está en real, en el escalón del ${t.ladder.level} por ciento.` };
+      if (t.judge.verdict !== 'pasa') return { text: `No la activo: ${name(t)} todavía no pasa su juicio en papel (${t.judge.text}). Sigue en papel.` };
+      const ready = await this.autoStats();
+      if (!ready.ready) return { text: `No la activo: falta la condición acordada para dinero real, ${ready.need} operaciones cerradas en papel con ganancia neta real (van ${ready.closed}, neto ${ready.net} dólares). Sigue en papel.` };
+      await this.ready(); const L = (await this.limits.load()).effective[t.strategy]; if (!L) return { text: 'No la activo: el fusible no tiene límites válidos para esa estrategia.' };
+      const iso = new Date().toISOString();
+      await this.ladderSet(t, { mode: 'real', level: 25, levelSince: iso, realSince: iso, best: L.bank_usd }, 'activada por Javier');
+      void this.alerts?.send(`🪜 Escalera cripto: ${name(t)} pasó a REAL en el escalón del 25 %. minijavi no ejecuta nada: te mandará cada ticket para que lo operes a mano.`);
+      return { text: `Listo: ${name(t)} quedó en real, en el escalón del 25 por ciento de la talla. Yo no ejecuto nada: cada vez que el fusible deje pasar una posición te mando el ticket para que lo operes tú a mano.` };
+    }
+    const real = pick(trials.filter((t) => t.ladder.mode === 'real'));
+    if (!real.length) return { text: o.strategy ? `${o.strategy} versión ${o.version} no está en real. No cambié nada.` : 'No hay ninguna estrategia en real. No cambié nada.' };
+    if (real.length > 1) return { text: `Hay varias en real (${real.map(name).join(', ')}). Dime cuál: por ejemplo «${o.kind === 'subir' ? 'sube nivel' : 'vuelve a papel'} ${real[0].strategy} v${real[0].version}».` };
+    const t = real[0];
+    if (o.kind === 'papel') { await this.ladderSet(t, { mode: 'papel', level: 0, levelSince: '', realSince: '', best: 0 }, 'vuelta a papel por Javier'); return { text: `Listo: ${name(t)} volvió a papel. Ya no te mando tickets reales de esa estrategia.` }; }
+    const can = canRaise(t.ladder, await this.ladderOps(t.strategy, t.version));
+    if (!can.ok) return { text: `No subo de nivel: ${can.why}. ${name(t)} sigue en el ${t.ladder.level} por ciento.` };
+    const up = nextLevel(t.ladder.level)!;
+    await this.ladderSet(t, { ...t.ladder, level: up, levelSince: new Date().toISOString() }, `subió por Javier (${can.ops} operaciones, ${can.net} USD)`);
+    return { text: `Listo: ${name(t)} subió al ${up} por ciento de la talla. El escalón anterior ganó ${String(can.net).replace('.', ',')} dólares en ${can.ops} operaciones.` };
+  }
+
   // ---- Fusible de límites: lo único que decide si se abre una posición nueva y de qué tamaño ----
   /** Operaciones en papel que cuentan para el fusible (abiertas y cerradas recientes). */
   private async fuseTrades(strategy = DEFAULT_STRATEGY, version = 1): Promise<FuseTrade[]> {
@@ -195,7 +265,7 @@ export class CriptoService implements OnModuleInit {
     try { const b = await this.jupiter.buy(mint, usd); const sell = await this.jupiter.sell(mint, b.outAmount); return Math.round(((usd - sell.usd) / usd) * 10000) / 100; } catch { return undefined; }
   }
   /** Corre el fusible y deja su fila en fuse_log. Nunca lanza: si algo falla al preparar los datos, bloquea. */
-  async fuseGate(q: { mint: string; name: string; light: string; liquidityUsd?: number | null; manual?: boolean; requestedUsd?: number; now?: Date; priceUsd?: number; pool?: string; strategy?: string; version?: number }): Promise<FuseResult & { logId?: number }> {
+  async fuseGate(q: { mint: string; name: string; light: string; liquidityUsd?: number | null; manual?: boolean; requestedUsd?: number; now?: Date; priceUsd?: number; pool?: string; strategy?: string; version?: number; scale?: number }): Promise<FuseResult & { logId?: number }> {
     const now = q.now ?? new Date(), light = (['verde', 'amarillo', 'rojo'].includes(q.light) ? q.light : '') as 'verde' | 'amarillo' | 'rojo' | '';
     const strategy = q.strategy ?? DEFAULT_STRATEGY, version = q.version ?? 1, key = `${strategy} v${version}`;
     let res: FuseResult;
@@ -203,7 +273,7 @@ export class CriptoService implements OnModuleInit {
       await this.ready(); const st = await this.limits.load(now);
       if (!st.ok && st.error && this.fuseAlerted !== st.error) { this.fuseAlerted = st.error; void this.alerts?.send(`🧯 Fusible cripto: ${st.error}. No se abre ninguna posición nueva hasta que se arregle. Las salidas siguen funcionando.`); }
       if (st.ok) this.fuseAlerted = '';
-      const base = { strategy: key, mint: q.mint, light, manual: q.manual, requestedUsd: q.requestedUsd, liquidityUsd: q.liquidityUsd, trades: await this.fuseTrades(strategy, version), limits: st.effective[strategy], now, kill: this.killed, paused: await this.stopPaused() };
+      const base = { strategy: key, mint: q.mint, light, manual: q.manual, requestedUsd: q.requestedUsd, liquidityUsd: q.liquidityUsd, trades: await this.fuseTrades(strategy, version), limits: scaled(st.effective[strategy], q.scale), now, kill: this.killed, paused: await this.stopPaused() };
       res = fuse(base);
       if (res.verdict === 'PASS') { const cost = await this.roundTripCost(q.mint, res.size_usd); if (cost !== undefined) res = fuse({ ...base, costPct: cost }); }
     } catch (e) { res = { verdict: 'BLOCK', code: 'error', reason: `el fusible no pudo reunir sus datos (${(e as Error).message.slice(0, 80)})`, size_usd: 0, numbers: {} }; }
@@ -323,6 +393,7 @@ export class CriptoService implements OnModuleInit {
         return { text: asData('Escucha cripto', this.listenText(st)), untrusted: true };
       },
     });
+    this.tools.addOwnerOrder?.((text) => { const o = ladderOrder(text); return o ? JSON.stringify(o) : null; }, (o, ctx) => this.ladderRun(JSON.parse(o) as LadderOrder, ctx));
     this.tools.addOwnerOrder?.((text) => stopWord(text), (word, ctx) => this.stopOrder(word as StopWord, ctx));
     this.tools.addOwnerTool('cripto_limites', {
       description:
@@ -652,6 +723,7 @@ export class CriptoService implements OnModuleInit {
       // lleva la rápida (fastWatch, Jupiter). Sin la rápida, la lenta corre en cada vuelta como antes.
       const fast = this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes;
       if (!fast || now - this.lastSlowWatch >= 5 * 60_000 - 1000) { this.lastSlowWatch = now; await this.watchOpen(now); }
+      await this.ladderTick(new Date(now)).catch((e) => this.log.warn(`escalera: ${(e as Error).message}`));
       if (this.cfg.criptoListen && !this.killed && !(await this.stopPaused()) && !(await this.paused())) await this.listen(now); // en pausa o con KILL no se gasta en análisis nuevos
       this.lastError = '';
     } catch (e) { this.lastError = (e as Error).message.slice(0, 200); this.log.warn(`escucha: ${this.lastError}`); }
@@ -711,14 +783,22 @@ ${a.mint}${link}`,
     for (const t of versions) {
       const tag = versions.length > 1 ? `v${t.version}: ` : '';
       if (open.some((x) => x.mint === a.mint && Number(x.version) === t.version)) { out.push(`${tag}Ya tenía una posición en papel abierta.`); continue; }
+      const real = t.ladder.mode === 'real' && !this.killed; // en real, el ticket va al tamaño del escalón
       // El fusible va DESPUÉS del comité y de Jev: decide si se abre y de qué tamaño. Nada que diga un modelo cambia la talla.
-      const f = await this.fuseGate({ mint: a.mint, name: g.name ?? '', light: a.verdict.light, liquidityUsd: g.liquidityUsd, priceUsd: g.priceUsd, pool: g.pool, strategy: t.strategy, version: t.version });
+      const f = await this.fuseGate({ mint: a.mint, name: g.name ?? '', light: a.verdict.light, liquidityUsd: g.liquidityUsd, priceUsd: g.priceUsd, pool: g.pool, strategy: t.strategy, version: t.version, scale: real ? t.ladder.level / 100 : undefined });
       if (f.verdict !== 'PASS') { out.push(`${tag}No se abrió en papel: el fusible lo bloqueó (${f.reason}).`); continue; }
       const size = f.size_usd, now = new Date().toISOString();
-      const ins = await this.db.query<{ id: number }>("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in, strategy, version) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12, $13, $14) RETURNING id",
-        [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), size, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null, t.strategy, t.version]);
+      const ins = await this.db.query<{ id: number }>("INSERT INTO cripto_paper (business, at, mint, name, symbol, usd, status, via, analysis_id, price_in, at_in, decided_at, origin, liq_in, dev_in, strategy, version, is_real, level) VALUES ($1, $2, $3, $4, $5, $6, 'abierta', 'escucha', $7, $8, $9, $10, 'auto', $11, $12, $13, $14, $15, $16) RETURNING id",
+        [this.cfg.businessId, now, a.mint, (g.name ?? '').slice(0, 60), (g.symbol ?? '').slice(0, 20), size, a.row ?? null, g.priceUsd, now, now, g.liquidityUsd ?? null, g.developerHolding ?? null, t.strategy, t.version, real ? 1 : 0, real ? t.ladder.level : 0]);
       if (ins[0]?.id) { await this.fuseLink(f.logId, ins[0].id); await this.quoteIn(ins[0].id, a.mint, size); }
       this.count('opened'); this.usage?.add('cripto_papel_auto');
+      if (real && ins[0]?.id) { // minijavi no ejecuta: avisa el ticket para que Javier lo opere a mano
+        const px = (n: number) => Number(n.toPrecision(4));
+        this.usage?.add('cripto_tickets_reales');
+        this.tell(`🎟️ TICKET REAL para operar A MANO (${t.strategy} v${t.version}, escalón ${t.ladder.level} %): ${g.name || a.mint.slice(0, 6)} · ${size} USD · entrada cerca de ${px(g.priceUsd)} · stop ${px(g.priceUsd * (1 - t.exit.stopPct / 100))} (−${t.exit.stopPct} %) · ganancia ${px(g.priceUsd * (1 + t.exit.takePct / 100))} (+${t.exit.takePct} %) · plazo ${t.exit.hours} h. Token: https://solscan.io/token/${a.mint} — minijavi NO lo ejecuta; lleva la cuenta con la posición en papel #${ins[0].id}.`,
+          { source: 'cripto', title: `Ticket real: ${g.name || 'token'}`, body: `${size} USD · escalón ${t.ladder.level} % · opéralo a mano`, word: 'Ticket', tone: 'warn', untrusted: true, ref: { kind: 'cripto_papel', id: ins[0].id } });
+        out.push(`${tag}TICKET REAL anunciado (${size} USD, escalón ${t.ladder.level} %): lo opera Javier a mano.`);
+      }
       out.push(`${tag}Abrí en PAPEL ${size} USD a ${g.priceUsd} (talla del fusible; se cierra sola con −${t.exit.stopPct} %, +${t.exit.takePct} % o a las ${t.exit.hours} h).`);
     }
     return out.join(' ');
@@ -792,6 +872,7 @@ ${a.mint}${link}`,
     else await this.quoteOut(p.id);
     this.misses.delete(p.id); this.count('closed');
     const pnl = paperPnl(Number(p.usd), p.price_in, price), name = p.name || `${p.mint.slice(0, 6)}…`;
+    if ((await this.db.query<{ is_real: number }>('SELECT is_real FROM cripto_paper WHERE id = $1', [p.id]))[0]?.is_real) void this.alerts?.send(`🎟️ CIERRA A MANO el ticket real de ${name} (papel #${p.id}): ${EXIT_TEXT[why]}. minijavi no ejecuta nada.`);
     const real = (await this.db.query<{ q_out_usd: number | null }>('SELECT q_out_usd FROM cripto_paper WHERE id = $1', [p.id]))[0]?.q_out_usd;
     const realTxt = real !== null && real !== undefined ? `; con la cotización real de Jupiter habrían llegado ${Number(real).toFixed(2)} USD (${(Number(real) - Number(p.usd) >= 0 ? '+' : '')}${(Number(real) - Number(p.usd)).toFixed(2)})` : '';
     const res = (pnl ? `${pnl.pnl >= 0 ? 'ganó' : 'perdió'} ${Math.abs(pnl.pnl)} USD (${pnl.pct} %) en papel` : 'sin cifra') + realTxt;
@@ -895,7 +976,7 @@ ${a.mint}${link}`,
         real: { inUsd: p.q_in_usd ?? undefined, inImpact: p.q_in_impact ?? undefined, now: realNow, note: p.q_note || undefined } });
     }
     return { kind: 'papel', title: 'Posiciones en papel', event: '', rules: { stopPct: r.stopPct, takePct: r.takePct, hours: r.hours },
-      trials: tv.trials.map((t) => ({ name: `${t.strategy} v${t.version}`, status: t.status, exit: t.exit, open: t.open, closed: t.judge.closed, verdict: t.judge.verdict, text: t.judge.text })),
+      trials: tv.trials.map((t) => ({ name: `${t.strategy} v${t.version}`, real: t.ladder.mode === 'real' ? t.ladder.level : 0, status: t.status, exit: t.exit, open: t.open, closed: t.judge.closed, verdict: t.judge.verdict, text: t.judge.text })),
       summary: { open: rows.filter((p) => p.status === 'abierta' || p.status === 'cierre_pendiente').length, closed: allClosed.length, net, winRate: allClosed.length ? Math.round((wins / allClosed.length) * 100) : null,
         autoClosed: auto.closed, need: auto.need, ready: auto.ready, autoNet: auto.net, realNet: quoted.length ? realNet : undefined, realCount: quoted.length },
       open: cards, closed: closed.map((p) => ({ id: p.id, name: p.name, auto: p.origin === 'auto', pnl: p.pnl ?? undefined, reason: p.exit_reason, at: p.at_out, real: p.q_out_usd !== null && p.q_out_usd !== undefined ? Math.round((Number(p.q_out_usd) - Number(p.usd)) * 100) / 100 : undefined })),

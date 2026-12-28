@@ -364,3 +364,31 @@ la versión 1: las reglas con las que empezó el papel automático (stop −30 %
   de cada versión.
 
 Se ve en el panel del dueño → Cripto → «Estrategias en prueba», y en el panel de posiciones en papel de la página.
+
+## Escalera de talla (2026-12-28)
+
+Toda estrategia empieza en papel. «Real» significa otra cosa de lo que suena: **minijavi no firma ni ejecuta nada**. Te
+anuncia el ticket para que lo operes tú a mano, y lleva la cuenta con la posición en papel gemela, abierta al tamaño del
+escalón. El servicio firmante no interviene.
+
+| Dices | Qué hace | Dónde vale |
+|---|---|---|
+| «activa real base v2» | Pasa esa versión a real, en el escalón del 25 %. | Solo la página, en modo dueño |
+| «sube nivel» | Sube un escalón (25 → 50 → 100 %). | Solo la página, en modo dueño |
+| «vuelve a papel base v2» | La devuelve a papel. | Voz, chat, Telegram, WhatsApp |
+
+- **Para activar** hace falta que esa versión ya haya pasado su juicio (30 cerradas, promedio mayor que cero después de
+  costos y también sin la mejor) y que se cumpla la condición acordada de 50 cerradas con neto real positivo. Si falta
+  algo, el avatar dice qué.
+- **El ticket** llega por Telegram y como aviso: token, tamaño, entrada aproximada, stop, ganancia objetivo y plazo. Al
+  cerrarse la posición gemela llega otro aviso para que cierres la tuya.
+- **Escalones:** 25 % de la talla por 20 operaciones, 50 % por 20 más, luego 100 %. El tamaño lo sigue poniendo el
+  fusible; el escalón solo lo achica.
+- **Subir** exige 20 operaciones cerradas en el escalón actual y que hayan ganado en total.
+- **Baja sola** un escalón con 2 días de pérdida diaria al tope en 7 días, o si el saldo queda 25 % o más bajo su mejor
+  punto. Desde el 25 % vuelve a papel. Llega un aviso cada vez.
+- Con la parada total puesta (el archivo que deja «kill») no se activa real ni se sube de nivel.
+- Como minijavi no ve tu operación real, el resultado que cuenta para la escalera es el de la posición en papel. Si tú
+  no operas un ticket, o lo operas a otro precio, la escalera no lo sabe.
+
+Se ve en el panel del dueño → Cripto → «Estrategias en prueba».

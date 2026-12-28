@@ -455,6 +455,11 @@ la transcripción; no van en el respaldo diario. `REUNIONES=0` lo apaga.
 ejecuta el servidor sin pasar por el modelo. «sigue cripto» solo vale en la página en modo dueño. Detalle en
 `docs/cripto.md`.
 
+### Escalera de talla de cripto
+
+«activa real base v2» y «sube nivel» solo valen en la página en modo dueño; «vuelve a papel base v2» vale por cualquier
+canal. En real minijavi no ejecuta nada: manda el ticket para que lo operes a mano. Detalle en `docs/cripto.md`.
+
 ### Modo carro: «Javi…» sin gastar escucha
 
 Con `https://yo.minijavi.com/?carro=1` (pensado para el navegador del Tesla), tras el primer toque la página prepara un
