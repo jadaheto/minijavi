@@ -15,7 +15,7 @@ export function createChat(root, { onSend, onMute }) {
   const status = el('p', { className: 'chat-status', hidden: true }); status.setAttribute('role', 'status');
   const form = el('form', { className: 'chat-form' }, clip, pick, input, sendBtn);
   root.replaceChildren(el('div', { className: 'chat-head' }, toggle, voiceLabel), log, chips, status, form);
-  let files = [], uploading = 0, statusTimer;
+  let files = [], uploading = 0, statusTimer, noFiles = false;
   const say = (t, bad) => { clearTimeout(statusTimer); status.textContent = t; status.hidden = !t; status.classList.toggle('bad', !!bad); if (t && !uploading) statusTimer = setTimeout(() => say(''), bad ? 9000 : 4000); };
   const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const drawChips = () => {
@@ -43,9 +43,9 @@ export function createChat(root, { onSend, onMute }) {
   };
   clip.addEventListener('click', () => pick.click());
   pick.addEventListener('change', () => { if (pick.files?.length) void upload(pick.files); pick.value = ''; });
-  root.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); root.classList.add('drop'); } });
+  root.addEventListener('dragover', (e) => { if (!noFiles && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); root.classList.add('drop'); } });
   root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove('drop'); });
-  root.addEventListener('drop', (e) => { root.classList.remove('drop'); if (e.dataTransfer?.files?.length) { e.preventDefault(); void upload(e.dataTransfer.files); } });
+  root.addEventListener('drop', (e) => { root.classList.remove('drop'); if (!noFiles && e.dataTransfer?.files?.length) { e.preventDefault(); void upload(e.dataTransfer.files); } });
   let open = false, count = 0;
   const setOpen = (v) => { open = v; log.hidden = !open || !log.children.length; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open || !count ? 'Chat' : `Chat (${count})`; if (open) { count = 0; log.scrollTop = log.scrollHeight; } };
   const add = (who, text) => {
@@ -71,6 +71,8 @@ export function createChat(root, { onSend, onMute }) {
   voice.addEventListener('change', () => onMute(!voice.checked));
   return {
     show(v) { root.hidden = !v; },
+    /** Chat de un visitante: sin adjuntos y con mensajes cortos. */
+    plain(max = 500) { noFiles = true; clip.hidden = true; pick.disabled = true; input.maxLength = max; },
     /** Deja el cursor en la caja (acceso directo «Chat escrito» de la app instalada). */
     focus() { if (!root.hidden) input.focus(); },
     /** Un botón más en la cabecera del chat (por ejemplo «Activar avisos»). Devuelve el botón para poder quitarlo. */

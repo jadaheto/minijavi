@@ -18,7 +18,7 @@ export class BusinessController {
   mode() {
     if (this.biz.on) return this.biz.info();
     // Para la pantalla de entrada: a dónde escribirle a Javier si la persona no quiere hablar, y la política de privacidad.
-    return { modo: 'javier', contacto: /^https:\/\//.test(this.cfg.contactUrl) ? this.cfg.contactUrl : '', privacidad: this.cfg.privacyUrl };
+    return { modo: 'javier', contacto: /^https:\/\//.test(this.cfg.contactUrl) ? this.cfg.contactUrl : '', privacidad: this.cfg.privacyUrl, chat: !!this.cfg.visitorChat };
   }
 
   /**

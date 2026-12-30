@@ -503,3 +503,16 @@ pantalla y ejecutar los atajos que tú le permitas. No está en Telegram ni en W
 
 El avatar se instala en el Dock con Safari y trae accesos directos al chat escrito, al resumen del día y al panel, un modo
 compacto para dejarlo en una esquina y avisos del Mac en modo dueño. Guía: [app-mac.md](app-mac.md).
+
+## Chat escrito para visitantes (2026-12-30)
+
+No es modo dueño, pero usa la misma caja de chat de la página. En la pantalla de entrada del avatar de Javier hay un botón
+«Prefiero escribir» para quien no quiere o no puede usar el micrófono.
+
+- Entra como una frase dicha: mismas reglas, mismas herramientas públicas (demostración, registrar interesado, hora, clima)
+  y la misma revisión de órdenes escondidas. El avatar responde con voz y el texto queda en el chat.
+- Límites: sin adjuntos, 500 caracteres por mensaje y `CHAT_VISITANTES_MAX` (20) mensajes por conversación; al pasarse, un
+  aviso invita a seguir por voz o a escribirle a Javier. `CHAT_VISITANTES=0` lo apaga.
+- No existe en llamadas, la placa, las demos, el modo carro ni el modo negocio. Nada del modo dueño se abre por aquí.
+- Si la escucha se cae, el visitante puede seguir escribiendo (antes la conversación se cerraba).
+

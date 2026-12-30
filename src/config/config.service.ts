@@ -27,6 +27,8 @@ export class ConfigService {
   readonly deepseekModel: string;
   readonly systemPrompt: string;
   readonly greeting: string;
+  /** Chat escrito para VISITANTES del avatar de Javier (quien no quiere o no puede hablar): encendido y tope de mensajes por conversación. */
+  readonly visitorChat: boolean; readonly visitorChatMax: number;
   readonly timezone: string;
   readonly defaultCity: string;
   /** Clave para registrar dispositivos del dueño. Vacia = modo dueño desactivado. */
@@ -768,6 +770,7 @@ export class ConfigService {
     this.knowledgeTopK = int('KNOWLEDGE_TOP_K', 3, 1);
     this.knowledgeMinScore = Number(str('KNOWLEDGE_MIN_SCORE', '0.25'));
     this.contactUrl = str('CONTACT_URL');
+    this.visitorChat = str('CHAT_VISITANTES', '1') !== '0' && str('MODO').toLowerCase() !== 'negocio'; this.visitorChatMax = Math.min(200, int('CHAT_VISITANTES_MAX', 20, 1));
     { const p = str('PRIVACIDAD_URL', 'https://minijavi.com/privacidad/'); this.privacyUrl = /^https:\/\/[^\s"<>]+$/.test(p) ? p : ''; }
     this.contactTitle = str('CONTACT_TITLE', 'Hablemos por WhatsApp');
     this.contactCaption = str('CONTACT_CAPTION', 'Escanea para escribirle a Javier');

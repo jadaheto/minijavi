@@ -111,6 +111,7 @@ interface Session {
   spec?: Spec;
   vm?: VoiceMachine;     // VOZ_ESTADOS: la unica que cambia el estado de la conversacion
   lastSaid?: Turn;       // VOZ_INTERRUPCION: la última respuesta ya generada, que puede seguir sonando en el navegador
+  typed?: number;        // mensajes ESCRITOS por un visitante en esta conversación (tope CHAT_VISITANTES_MAX)
   paused?: boolean;      // VOZ_INTERRUPCION: le pidieron parar; no habla por su cuenta hasta que la persona diga algo
   /** Última respuesta cortada: su turno, cuándo, lo que quedó en el historial y si falta decirle al modelo que no se oyó entera. */
   cut?: { turn: Turn; at: number; entry?: { role: string; content: string }; done?: boolean; told?: boolean; measured?: boolean; mid?: boolean };
@@ -274,6 +275,10 @@ const FILLER_GENERIC = ['Dame un segundo.', 'Ya te digo.', 'Un momento.', 'Déja
 /** Máximo de caracteres de un mensaje escrito, y quién puede escribir: solo el dueño en la página (con pantalla). */
 /** Texto escrito o pegado en el chat: hasta TYPED_MAX llega entero al modelo; desde PASTE_FILE además queda guardado como adjunto (para pasarlo al taller sin copiarlo). */
 export const TYPED_MAX = 12_000;
+/** Un visitante que escribe: mensajes cortos (no pega documentos ni adjunta nada). */
+export const VISITOR_TYPED_MAX = 500;
+/** ¿Este visitante puede escribir? Solo en la página del avatar de Javier: no llamadas, placa, demos, carro ni modo negocio. */
+export const visitorCanType = (s: { owner?: boolean; gadget?: unknown; callerPhone?: unknown; page?: unknown; car?: unknown }, on: boolean) => on && !s.owner && !s.gadget && !s.callerPhone && !s.page && !s.car;
 export const PASTE_FILE = 1_500;
 /** Limpia lo escrito en el chat conservando los saltos de línea (un texto pegado los necesita). */
 export const typedText = (raw: unknown) => String(raw ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, ' ').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -789,7 +794,7 @@ export class SessionGateway implements OnGatewayConnection {
         if (status) {
           this.alerts.failNow(this.stt.provider === 'deepgram' ? 'Deepgram (escucha)' : `${DeepgramService.label(this.stt.provider)} (escucha de respaldo)`, `${this.stt.provider === 'deepgram' ? DeepgramService.why(status) : `rechazó la conexión (${reason})`}: el avatar no puede oír a nadie`);
           // El dueño en la página puede seguir ESCRIBIENDO: la conversación queda abierta en solo texto. A los demás se les dice que no se les puede oír.
-          if (canType(s)) { s.stt = undefined; s.deaf = true; this.send(client, { type: 'deaf' }); return; }
+          if (canType(s) || this.visitorChat?.(s)) { s.stt = undefined; s.deaf = true; this.send(client, { type: 'deaf' }); return; } // con chat escrito, el visitante también puede seguir escribiendo
           this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return;
         }
         this.alerts.report('Deepgram (escucha)', `la conexión se cerró (${reason})`); this.send(client, { type: 'error', reason: 'escucha' }); client.close(1011, 'stt');
@@ -821,7 +826,7 @@ export class SessionGateway implements OnGatewayConnection {
       if (!working && Date.now() - s.startedAt > this.cfg.sessionMaxSeconds * 1000) { this.send(client, { type: 'error', reason: 'tiempo' }); client.close(4408, 'duracion'); return; }
       if (Date.now() - s.lastActivity > this.cfg.idleSeconds * 1000) { this.send(client, { type: 'error', reason: 'inactividad' }); client.close(4408, 'inactividad'); }
     }, 5000));
-    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, byName: !!s.byName, ...(s.gadget ? { gadget: true } : {}), ...(this.cfg.voiceStates && !s.gadget ? { states: true } : {}) });
+    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, byName: !!s.byName, ...(s.gadget ? { gadget: true } : {}), ...(this.cfg.voiceStates && !s.gadget ? { states: true } : {}), ...(this.visitorChat?.(s) ? { chat: true } : {}) });
     this.mark(client, s, 'escuchando', 'conversación abierta');
     // En modo carro no saluda: la sesion se abre sola con cualquier ruido y solo debe hablar cuando lo llaman.
     const greeting = s.page ? s.page.config.saludo : s.car || s.noticeIds?.length ? '' : s.owner ? this.ownerGreeting(firstToday) : known?.name ? `¡Hola de nuevo, ${known.name}! ¿En qué te ayudo hoy?` : this.cfg.greeting;
@@ -981,6 +986,7 @@ export class SessionGateway implements OnGatewayConnection {
    * lo despierta sin saludo. No pasa por la escucha: sirve aunque Deepgram esté caído.
    */
   private onTyped(client: WebSocket, s: Session, raw: unknown, rawFiles?: unknown) {
+    if (s.ready && !canType(s) && this.visitorChat?.(s)) { this.onVisitorTyped(client, s, raw); return; }
     if (!s.ready || !canType(s)) return;
     const files = this.attach?.enabled ? this.attach : undefined;
     let text = typedText(raw).slice(0, files ? files.maxBytes : TYPED_MAX);
@@ -1022,6 +1028,29 @@ export class SessionGateway implements OnGatewayConnection {
     this.usage.add('chat_escrito');
     if (fresh.length) this.usage.add('chat_adjuntos', fresh.length);
     void this.respond(client, s, text, s.convLang || 'es', false, { note, shown: shown ?? (fresh.length && !pasted ? `${text}\n📎 ${fresh.map((a) => a.name).join(', ')}` : undefined) }).then(() => this.pumpNotes(client, s));
+  }
+
+  private visitorChat(s: Session) { return visitorCanType(s, !!this.cfg.visitorChat && !this.biz?.on); }
+  /**
+   * Chat escrito para VISITANTES (aprobado por Javier el 2026-12-30): quien no quiere o no puede hablar le escribe al avatar
+   * en la página. Entra como una frase dicha (mismas reglas, mismas herramientas públicas y la misma señal de inyección),
+   * sin adjuntos, hasta 500 caracteres y con tope de mensajes por conversación. No existe en llamadas, placa, demos,
+   * modo carro ni modo negocio.
+   */
+  private onVisitorTyped(client: WebSocket, s: Session, raw: unknown) {
+    const text = typedText(raw).replace(/\n+/g, ' ').slice(0, VISITOR_TYPED_MAX).trim();
+    if (!text) return;
+    s.typed = (s.typed ?? 0) + 1;
+    if (s.typed > this.cfg.visitorChatMax) {
+      if (s.typed === this.cfg.visitorChatMax + 1) this.send(client, { type: 'chat_note', text: `Llegamos al máximo de mensajes escritos de esta conversación.${this.cfg.contactUrl ? ' Si quieres seguir, escríbele a Javier directamente.' : ' Puedes seguir hablándome por voz.'}` });
+      return;
+    }
+    s.lastActivity = Date.now();
+    if (s.suspended) { s.suspended = false; s.waking = false; this.send(client, { type: 'suspend', on: false }); this.mark?.(client, s, 'escuchando', 'le escribieron'); }
+    if (s.turn || s.clientPlaying) this.interrupt(client, s);
+    s.spec?.ctrl.abort(); s.spec = undefined; clearTimeout(s.specTimer); s.finals = []; s.langs = []; s.waking = false;
+    this.usage.add('chat_visitantes');
+    void this.respond(client, s, text, s.convLang || 'es').then(() => this.pumpNotes(client, s));
   }
 
   private commit(client: WebSocket, s: Session) {
@@ -1753,7 +1782,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (cut) { const heard = this.applyHeard(s, cut); this.log.log(`sesion #${s.n} turno #${turn.id}: cortado; en el historial queda lo que sonó (${heard.length} de ${turn.spoken.length} caracteres)`); }
     else if (turn.spoken) { turn.entry = { role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken }; s.history.push(turn.entry); if (this.cfg.voiceInterrupt) s.lastSaid = turn; }
     if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
-    if (turn.spoken && canType(s)) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
+    if (turn.spoken && (canType(s) || (s.typed && this.visitorChat?.(s)))) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
     if (s.turn === turn) { s.turn = undefined; const st = s.vm?.state; if (!aborted && (st === 'pensando' || st === 'trabajando' || (st === 'hablando' && !turn.tAudio))) this.mark(client, s, 'escuchando', 'no hubo nada que decir'); }
     s.lastTurnEnd = Date.now(); if (turn.spoken) s.lastSpoken = turn.spoken;
     const ms = (t?: number) => (t ? `${t - turn.t0} ms` : 'n/d');

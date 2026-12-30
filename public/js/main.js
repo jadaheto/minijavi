@@ -226,6 +226,7 @@ let gate = null, lastTalk = 0;
 // Con «llamarlo por su nombre» (el nombre lo oye el Mac por sí solo, sin enviar audio) la conversación dura lo justo: 8 s.
 // Lo mismo vale en el navegador con «Llamarme por mi nombre» encendido (el nombre lo reconoce el propio navegador).
 // Se resuelve cuando ya se sabe si este es un dispositivo del dueño (la app puede llamar a la página apenas carga).
+let ownerDevice = false; // este navegador es un dispositivo registrado del dueño (lo dice el servidor)
 const ownerKnown = (() => { let done = () => undefined; const wait = new Promise((r) => { done = r; }); return { wait, done: () => done() }; })();
 let carOwner = false; // modo carro en un dispositivo del dueño
 let wasCalled = false; // esta conversación se abrió porque lo llamaron por su nombre (oído del carro)
@@ -346,8 +347,9 @@ function onMessage(msg) {
   switch (msg.type) {
     case 'ready':
       if (msg.owner && !CAR) chat.show(true);
+      else if (msg.chat && !CAR) { chat.plain(); chat.show(true); } // chat escrito para visitantes
       if (pendingText || pendingFiles.length) { const t = pendingText, f = pendingFiles; pendingText = ''; pendingFiles = []; setTimeout(() => socket?.send({ type: 'text', text: t, files: f }), 0); }
-      live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = false; setState('listening'); call.show(!CAR); call.setLook(!!msg.look);
+      live = true; connecting = false; $('gate').hidden = true; $('mic').hidden = !mic; setState('listening'); // sin micrófono (la persona eligió escribir) no se dice «micrófono activo» call.show(!CAR); call.setLook(!!msg.look);
       gate = msg.gate > 0 ? createGate({ rms: msg.gate }) : null; lastTalk = performance.now(); macQuiet = lastTalk;
       keepHold = false; ear?.pause(); carEar?.pause(); tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
@@ -377,6 +379,8 @@ function onMessage(msg) {
       break;
     case 'reply': // lo que dijo el avatar, entero (solo llega en modo dueño): va al chat escrito
       chat.avatar(msg.text); break;
+    case 'chat_note': // aviso del servidor para el chat escrito (por ejemplo, el tope de mensajes de un visitante)
+      chat.note(String(msg.text ?? '').slice(0, 300)); break;
     case 'deaf': // la escucha no está disponible: la conversación sigue abierta para escribir
       $('mic').hidden = true; chat.show(true); chat.note('En este momento no puedo oírte (el servicio de escucha no está disponible). Escríbeme aquí y te respondo.'); break;
     case 'user_final':
@@ -615,7 +619,7 @@ async function webEar() {
   btn = chat.action('Llamarme por mi nombre', () => { if (e.on) { e.stop(); save(false); } else { e.start(); save(true); if (live) e.pause(); chat.note('Listo: di «Javi…» y lo que necesitas. El nombre lo reconoce este navegador, sin gastar escucha.'); } });
   if (saved()) addEventListener('pointerdown', () => { if (!e.on) { e.start(); if (live) e.pause(); } }, { once: true, capture: true });
 }
-if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { chat.show(true); openShortcut(); deskNotices(); void webEar(); watchFocus(); } }).catch(() => undefined).finally(() => ownerKnown.done());
+if (!CAR && !DEMO_PAGE && !NEGOCIO) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { if (r.ok) { ownerDevice = true; chat.show(true); openShortcut(); deskNotices(); void webEar(); watchFocus(); } }).catch(() => undefined).finally(() => ownerKnown.done());
 // En modo carro no hay chat a la vista, pero sí hace falta saber si es un dispositivo del dueño: solo entonces la orden que
 // oyó el oído del carro entra como texto.
 else if (CAR) fetch(new URL('owner/devices', location.href), { cache: 'no-store', credentials: 'same-origin' }).then((r) => { carOwner = r.ok; }).catch(() => undefined).finally(() => ownerKnown.done());
@@ -662,6 +666,8 @@ if (WELCOME) {
   more.append(mk('p', 'gate-sub', 'Puedes preguntarme:'));
   for (const q of ['¿Qué puedes hacer por mi negocio?', 'Muéstrame cómo atenderías a mis clientes', '¿Qué hace Javier?']) ideas.append(mk('li', '', `«${q}»`));
   more.append(ideas);
+  // Sin micrófono: la persona puede escribirle al avatar aquí mismo (la conversación se abre al enviar el primer mensaje).
+  if (MODO?.chat) { const b = mk('button', 'gate-write', 'Prefiero escribir'); b.type = 'button'; b.addEventListener('click', () => { $('gate').hidden = true; if (!ownerDevice) chat.plain(); chat.show(true); chat.focus(); chat.note('Escríbeme aquí y te respondo. Si quieres oírme, sube el volumen.'); }); more.prepend(b); }
   if (/^https:\/\//.test(MODO?.contacto || '')) { const a = mk('a', 'gate-wa', 'Prefiero escribirle a Javier'); a.href = MODO.contacto; a.target = '_blank'; a.rel = 'noopener'; more.append(a); }
   const legal = mk('p', 'gate-legal', 'Soy una inteligencia artificial y puedo equivocarme. ');
   if (/^https:\/\//.test(MODO?.privacidad || '')) { legal.append('Al conversar aceptas la '); const a = mk('a', '', 'política de privacidad'); a.href = MODO.privacidad; a.target = '_blank'; a.rel = 'noopener'; legal.append(a, '.'); }
