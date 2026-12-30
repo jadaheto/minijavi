@@ -50,7 +50,7 @@ export class DeepgramService {
     return forced || Date.now() < this.dgDownUntil ? b[0] : 'deepgram';
   }
   static label(p: string) { return p === 'openai' ? `OpenAI` : p === 'elevenlabs' ? 'ElevenLabs' : 'Deepgram'; }
-  private markDown(status: number) { const first = Date.now() >= this.dgDownUntil; this.dgDownUntil = Date.now() + 15 * 60_000; this.dgWhy = DeepgramService.why(status); if (first && this.backupReady) { const to = this.backups()[0]; this.log.warn(`Deepgram ${this.dgWhy}: la escucha pasa a ${DeepgramService.label(to)} de respaldo`); try { this.onFallback?.(this.dgWhy, DeepgramService.label(to), 'Deepgram'); } catch { /* el aviso no puede tumbar la escucha */ } } }
+  private markDown(status: number, announce = true) { const first = announce && Date.now() >= this.dgDownUntil; this.dgDownUntil = Date.now() + 15 * 60_000; this.dgWhy = DeepgramService.why(status); if (first && this.backupReady) { const to = this.backups()[0]; this.log.warn(`Deepgram ${this.dgWhy}: la escucha pasa a ${DeepgramService.label(to)} de respaldo`); try { this.onFallback?.(this.dgWhy, DeepgramService.label(to), 'Deepgram'); } catch { /* el aviso no puede tumbar la escucha */ } } }
   private openOne(p: 'openai' | 'elevenlabs', h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
     const lang = language || (this.cfg.deepgramLanguage === 'multi' ? '' : this.cfg.deepgramLanguage);
     if (p === 'elevenlabs') {
@@ -93,18 +93,43 @@ export class DeepgramService {
   /** Por qué Deepgram rechazó abrir la escucha, dicho para una persona. */
   static why(status: number) { return status === 402 ? 'la cuenta no tiene saldo (HTTP 402)' : status === 401 || status === 403 ? `la clave fue rechazada (HTTP ${status})` : `rechazó la conexión (HTTP ${status})`; }
 
+  /** Los respaldos configurados, en orden (para la vigilancia). */
+  backupOrder(): ('openai' | 'elevenlabs')[] { return [...(this.openAiReady ? ['openai' as const] : []), ...(this.elevenReady ? ['elevenlabs' as const] : [])]; }
+  /** Se pidió oír solo con un respaldo (`STT_PROVIDER=openai | elevenlabs`): Deepgram ni se intenta. */
+  get forced() { return this.cfg.sttProvider === 'openai' || this.cfg.sttProvider === 'elevenlabs'; }
+  /**
+   * Comprueba de verdad un respaldo: abre su escucha como en una conversación, le manda medio segundo de silencio y espera
+   * `ms`. Si en ese rato rechaza (clave, saldo, configuración) o no logra abrir, lanza con el motivo; si no, se da por
+   * bueno. No cuenta en el consumo. OJO: un proveedor que solo avise «sin créditos» al transcribir voz de verdad pasaría
+   * esta prueba (no se pudo comprobar con una cuenta agotada).
+   */
+  checkBackup(p: 'openai' | 'elevenlabs', ms = 4000): Promise<void> {
+    return new Promise((resolve, reject) => {
+      let done = false, stream: SttStream | undefined;
+      const end = (err?: Error) => { if (done) return; done = true; clearTimeout(t); try { stream?.close(); } catch { /* ya cerrado */ } if (err) reject(err); else resolve(); };
+      const h: SttHandlers = { onTranscript: () => undefined, onUtteranceEnd: () => undefined, onClose: (reason, status) => { if (p === 'openai' && status) this.oaDownUntil = Date.now() + 15 * 60_000; end(Object.assign(new Error(String(reason).slice(0, 160)), { status })); } };
+      const t = setTimeout(() => { if (p === 'openai') this.oaDownUntil = 0; end(); }, ms);
+      try {
+        stream = p === 'elevenlabs'
+          ? openElevenStt(h, { key: this.cfg.sttElevenKey, model: this.cfg.sttElevenModel, silenceMs: this.cfg.sttElevenSilenceMs, language: 'es', ws: this.ws })
+          : openOpenAiStt(h, { key: this.cfg.sttOpenAiKey, model: this.cfg.sttOpenAiModel, silenceMs: this.cfg.sttOpenAiSilenceMs, language: 'es', ws: this.ws });
+        for (let i = 0; i < 5; i++) stream.send(Buffer.alloc(3200));
+      } catch (e) { end(e as Error); }
+    });
+  }
+
   /**
    * Comprueba que la escucha EN VIVO abre de verdad (abre la conexión y la cierra sin enviar audio). `GET /v1/projects`
    * responde 200 aunque la cuenta no tenga saldo; esto sí lo detecta. Lanza con el motivo si no abre.
    */
-  check(ms = 8000): Promise<void> {
+  check(ms = 8000, announce = true): Promise<void> { // announce = false: lo llama la vigilancia, que avisa ella con quién oye de verdad
     return new Promise((resolve, reject) => {
       const q = new URLSearchParams({ model: this.cfg.deepgramModel, language: this.cfg.deepgramLanguage, encoding: 'linear16', sample_rate: '16000', channels: '1' });
       const ws = new WebSocket(`wss://api.deepgram.com/v1/listen?${q}`, { headers: { Authorization: `Token ${this.cfg.deepgramApiKey}` } });
       let done = false; const end = (err?: Error) => { if (done) return; done = true; clearTimeout(t); try { ws.terminate(); } catch { /* ya cerrado */ } if (err) reject(err); else resolve(); };
       const t = setTimeout(() => end(new Error('no respondió a tiempo')), ms);
       ws.on('open', () => { try { ws.send(JSON.stringify({ type: 'CloseStream' })); } catch { /* da igual */ } this.dgDownUntil = 0; end(); }); // volvió: las escuchas nuevas regresan a Deepgram
-      ws.on('unexpected-response', (req, res) => { const st = Number(res.statusCode) || 0; try { res.resume(); req.destroy(); } catch { /* ya cerrado */ } if ([401, 402, 403].includes(st)) this.markDown(st); end(new Error(DeepgramService.why(st))); });
+      ws.on('unexpected-response', (req, res) => { const st = Number(res.statusCode) || 0; try { res.resume(); req.destroy(); } catch { /* ya cerrado */ } if ([401, 402, 403].includes(st)) this.markDown(st, announce); end(new Error(DeepgramService.why(st))); });
       ws.on('error', (e) => end(new Error(e.message.slice(0, 120))));
     });
   }

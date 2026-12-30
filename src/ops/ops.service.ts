@@ -47,6 +47,33 @@ export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // ---------- vigilancia ----------
+  /**
+   * Vigilancia de la escucha (2026-12-30). Antes solo se probaba Deepgram: con un respaldo oyendo (OpenAI o ElevenLabs),
+   * nadie se enteraba de que se quedó sin créditos hasta que alguien hablaba. Ahora: Deepgram (salvo que se haya pedido
+   * oír solo con un respaldo) y, si no abre, cada respaldo en orden hasta el primero que funcione. Cada rechazo avisa una
+   * vez, y dice quién oye mientras tanto o que el avatar quedó sordo.
+   */
+  private async checkListening() {
+    const stt = this.stt!, label = (p: string) => (p === 'openai' ? 'OpenAI' : p === 'elevenlabs' ? 'ElevenLabs' : 'Deepgram');
+    const order = stt.backupOrder?.() ?? [];
+    let dgWhy = '', dgAccount = false;
+    if (!stt.forced) {
+      try { await stt.check(8000, false); this.alerts.set('Deepgram (escucha)', true); return; } // oye Deepgram: los respaldos no se gastan probándolos
+      catch (e) { dgWhy = (e as Error).message; dgAccount = /HTTP 40[123]/.test(dgWhy); }
+    }
+    let heardBy = '';
+    const failed: [string, string, boolean][] = [];
+    for (const p of order) {
+      try { await stt.checkBackup(p); heardBy = label(p); this.alerts.set(`${heardBy} (escucha de respaldo)`, true); break; }
+      catch (e) { failed.push([label(p), (e as Error).message.slice(0, 160), !!(e as { status?: number }).status]); }
+    }
+    const tail = heardBy ? `mientras tanto el avatar oye con ${heardBy}${heardBy === 'OpenAI' ? ' (más lento y sin texto mientras hablas)' : ''}` : 'el avatar no puede oír a nadie';
+    if (dgWhy) { if (dgAccount) this.alerts.failNow('Deepgram (escucha)', `${dgWhy}: ${tail}`); else this.alerts.set('Deepgram (escucha)', false, dgWhy.slice(0, 160)); }
+    for (const [name, why, rejected] of failed) {
+      if (rejected) this.alerts.failNow(`${name} (escucha de respaldo)`, `${why}: ${tail}`); else this.alerts.set(`${name} (escucha de respaldo)`, false, why);
+    }
+  }
+
   async check() {
     const probe = async (name: string, fn: () => Promise<string>) => {
       try { this.alerts.set(name, true, await fn()); } catch (e) { this.alerts.set(name, false, (e as Error).message.slice(0, 160)); }
@@ -54,8 +81,8 @@ export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
     const get = async (url: string, headers: Record<string, string>) => fetch(url, { headers, signal: AbortSignal.timeout(8000) });
     await Promise.all([
       (async () => { try { await this.db.query('SELECT 1 AS ok'); this.alerts.set('La base de datos', true, this.db.kind); } catch (e) { this.alerts.set('La base de datos', false, (e as Error).message.slice(0, 160), 2); } })(),
-      // Deepgram: se abre de verdad la escucha en vivo (la consulta de proyectos responde 200 aunque no haya saldo).
-      this.stt ? (async () => { try { await this.stt!.check(); this.alerts.set('Deepgram (escucha)', true); } catch (e) { const why = (e as Error).message; if (/HTTP 40[123]/.test(why)) this.alerts.failNow('Deepgram (escucha)', this.stt!.backupReady ? `${why}: mientras tanto el avatar oye con OpenAI de respaldo (más lento y sin texto mientras hablas)` : `${why}: el avatar no puede oír a nadie`); else this.alerts.set('Deepgram (escucha)', false, why.slice(0, 160)); } })() :
+      // La escucha: se prueba de verdad quien está oyendo (Deepgram y, si no responde o se pidió otro, cada respaldo en orden).
+      this.stt ? this.checkListening() :
       probe('Deepgram (escucha)', async () => { const r = await get('https://api.deepgram.com/v1/projects', { Authorization: `Token ${this.cfg.deepgramApiKey}` }); if (!r.ok) throw new Error(r.status === 401 ? 'la clave fue rechazada' : `respondió ${r.status}`); return ''; }),
       probe('DeepSeek (modelo)', async () => {
         const r = await get('https://api.deepseek.com/user/balance', { Authorization: `Bearer ${this.cfg.deepseekApiKey}` });

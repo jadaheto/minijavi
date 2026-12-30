@@ -7348,6 +7348,37 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
       await ops.check(); must(sent3.some((t) => /Deepgram \(escucha\) no está funcionando: la cuenta no tiene saldo/.test(t)), `la revisión periódica detecta la falta de saldo en la primera vuelta: ${JSON.stringify(sent3)}`);
       const n3 = sent3.length; await ops.check(); must(sent3.length === n3, 'y no repite el aviso en cada vuelta');
       dgFail = undefined; await ops.check(); must(sent3.some((t) => /Deepgram \(escucha\) volvió a funcionar/.test(t)), 'cuando la escucha abre de nuevo, avisa que volvió');
+      // Con un respaldo oyendo, la vigilancia prueba a quien oye DE VERDAD (antes solo miraba Deepgram).
+      const mkOps = (stt: any) => { const a = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any), out: string[] = []; (a as any).send = async (t: string) => { out.push(t); return ''; };
+        return { out, ops: new OpsService({ alertCheckMinutes: 0, deepgramApiKey: 'k', deepseekApiKey: 'k', ttsProvider: 'browser', timezone: 'America/Bogota' } as any, { query: async () => [{ ok: 1 }], kind: 'sqlite' } as any, {} as any, a, stt) }; };
+      const rej = (m: string) => Object.assign(new Error(m), { status: 402 });
+      const state: any = { dg: 'la cuenta no tiene saldo (HTTP 402)', openai: 'OpenAI rechazó la clave', elevenlabs: '' }, probed: string[] = [], quiet: boolean[] = [];
+      const chain: any = { forced: false, backupOrder: () => ['openai', 'elevenlabs'], check: async (_ms: number, announce = true) => { quiet.push(announce); if (state.dg) throw new Error(state.dg); }, checkBackup: async (p: string) => { probed.push(p); if (state[p]) throw rej(state[p]); } };
+      const c1 = mkOps(chain); await c1.ops.check();
+      must(probed.join() === 'openai,elevenlabs' && quiet[0] === false, `Deepgram no abre: se prueban los respaldos en orden y la vigilancia avisa ella: ${probed}`);
+      must(c1.out.length === 2 && c1.out.some((t) => /Deepgram \(escucha\) no está funcionando.*oye con ElevenLabs/.test(t)) && c1.out.some((t) => /OpenAI \(escucha de respaldo\) no está funcionando.*oye con ElevenLabs/.test(t)), `cada caído avisa una vez y dice quién oye de verdad: ${JSON.stringify(c1.out)}`);
+      await c1.ops.check(); must(c1.out.length === 2, 'sin repetir en cada vuelta');
+      state.elevenlabs = 'la cuenta de ElevenLabs no tiene créditos'; await c1.ops.check();
+      must(c1.out.length === 3 && /ElevenLabs \(escucha de respaldo\) no está funcionando: la cuenta de ElevenLabs no tiene créditos: el avatar no puede oír a nadie/.test(c1.out[2]), `si el último respaldo se queda sin créditos, se avisa sin esperar a que alguien hable: ${c1.out[2]}`);
+      state.elevenlabs = ''; await c1.ops.check(); must(/ElevenLabs \(escucha de respaldo\) volvió a funcionar/.test(c1.out[3] ?? ''), 'y avisa cuando vuelve');
+      probed.length = 0; state.dg = ''; await c1.ops.check(); must(probed.length === 0 && c1.out.some((t) => /Deepgram \(escucha\) volvió/.test(t)), 'con Deepgram oyendo no se gastan los respaldos probándolos');
+      // STT_PROVIDER=elevenlabs: Deepgram ni se prueba (no hay aviso falso de Deepgram caído).
+      let dgTried = 0; const only: any = { forced: true, backupOrder: () => ['elevenlabs'], check: async () => { dgTried++; throw new Error('x'); }, checkBackup: async () => { throw rej('la cuenta de ElevenLabs no tiene créditos'); } };
+      const c2 = mkOps(only); await c2.ops.check();
+      must(dgTried === 0 && c2.out.length === 1 && /ElevenLabs \(escucha de respaldo\).*no puede oír a nadie/.test(c2.out[0]), `oyendo solo con ElevenLabs: se prueba ElevenLabs y no Deepgram: ${JSON.stringify(c2.out)}`);
+      // Un tropiezo de red del respaldo (sin código de rechazo) no alerta a la primera.
+      const c3 = mkOps({ forced: true, backupOrder: () => ['elevenlabs'], check: async () => undefined, checkBackup: async () => { throw new Error('codigo 1006'); } }); await c3.ops.check();
+      must(c3.out.length === 0, 'un corte de red pasajero del respaldo no dispara la alerta inmediata');
+      // El servicio real: la prueba del respaldo abre su escucha, manda silencio y se da por buena si nadie rechaza.
+      const { EventEmitter } = await import('node:events'); const socks: any[] = [];
+      class FakeWS extends EventEmitter { static OPEN = 1; readyState = 0; sent: any[] = []; url: string; constructor(url: string) { super(); this.url = url; socks.push(this); setTimeout(() => { this.readyState = 1; this.emit('open'); }, 5); }
+        send(x: string) { this.sent.push(JSON.parse(x)); } ping() {} close() { this.readyState = 3; } terminate() { this.readyState = 3; } say(m: any) { this.emit('message', Buffer.from(JSON.stringify(m))); } }
+      const used: string[] = [], real: any = new DeepgramService({ deepgramModel: 'nova-3', deepgramLanguage: 'es', deepgramApiKey: 'k', sttProvider: 'elevenlabs', sttOpenAiKey: '', sttElevenKey: 'el', sttElevenModel: 'scribe_v3_live', sttElevenSilenceMs: 600 } as any, { add: (k: string) => used.push(k) } as any);
+      real.ws = FakeWS; must(real.forced && real.backupOrder().join() === 'elevenlabs', 'con STT_PROVIDER=elevenlabs el único que oye es ElevenLabs');
+      const okP = real.checkBackup('elevenlabs', 120); await wait(20); socks[0].say({ message_type: 'session_started' }); await okP;
+      must(socks[0].sent.length >= 1 && socks[0].sent[0].message_type === 'input_audio_chunk' && used.length === 0, 'la prueba manda un poco de silencio y no cuenta en el consumo');
+      let bad = ''; const badP = real.checkBackup('elevenlabs', 400).catch((e: any) => { bad = `${e.status}:${e.message}`; }); await wait(20); socks[1].say({ message_type: 'quota_exceeded', error: 'x' }); await badP;
+      must(/^402:.*créditos/.test(bad), `un rechazo durante la prueba sale con su código: ${bad}`);
     } finally { globalThis.fetch = prevF; }
     const dg = readFileSync(join(__dirname, '..', '..', 'src', 'stt', 'deepgram.service.ts'), 'utf8'), gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8'), mj = readFileSync(join(__dirname, '..', '..', 'public', 'js', 'main.js'), 'utf8');
     must(/ws\.on\('unexpected-response', \(req, res\) => \{[\s\S]{0,900}h\.onClose\(`HTTP \$\{res\.statusCode\}`, st\)/.test(dg), 'un rechazo al abrir llega a la sesión con su código (antes quedaba abierta y sorda)');

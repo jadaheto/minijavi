@@ -45,7 +45,11 @@ pierda. Javier recibe un aviso por cada relevo. Las notas de voz de WhatsApp y T
   interrumpe ni adelanta nada.
 - Medido el 2026-12-30 con frases grabadas: abre en ~0,3 s; primer parcial a los ~0,65 s de empezar a hablar; texto
   definitivo ~0,65 s después de callar (con 400 ms de silencio). Precio: no está en su documentación; mirarlo en la cuenta.
-- La vigilancia de servicios sigue probando solo Deepgram: con `STT_PROVIDER=elevenlabs` avisará una vez que Deepgram no abre.
+- Vigilancia: cada pocos minutos se prueba a quien oye de verdad. Deepgram primero (salvo con `STT_PROVIDER=openai` o
+  `elevenlabs`, que ni lo intentan); si no abre, cada respaldo en orden hasta el primero que funcione, abriendo su escucha
+  con medio segundo de silencio. Cada rechazo avisa una vez por Telegram y dice quién oye mientras tanto, o que el avatar
+  quedó sordo; al volver, avisa. Límite: si un proveedor solo dice «sin créditos» al transcribir voz de verdad, esta prueba
+  no lo ve (ahí avisa la primera conversación).
 - `src/stt/eleven-stt.ts`: `wss://api.elevenlabs.io/v1/speech-to-text/realtime`, PCM a 16 kHz en tramos de 100 ms,
   `commit_strategy=vad`. Consumo: `eleven_stt_s`, `eleven_stt_pre_s`, `eleven_stt_sesiones`.
 
