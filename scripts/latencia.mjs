@@ -31,7 +31,7 @@ for (const [k, [, text]] of Object.entries(PHRASES)) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ws = new WebSocket(url);
 let queue = Buffer.alloc(0), spoke = 0, onFirst = null, speaking = false, heard = '';
-let onCut = null, cutAt = 0, lateAudio = 0, firstAudioAt = 0, states = 0; // prueba de interrupción
+let onCut = null, cutAt = 0, lateAudio = 0, firstAudioAt = 0, states = 0, playEndedAt = 0; // prueba de interrupción
 let rate = 24000, audioSecs = 0, playTimer = null, speechId = -1, cutId = -2, endAt = 0; // endAt: cuándo el servidor terminó de entregar la respuesta // el medidor no reproduce: calcula cuánto duraría el audio para avisar «terminó de sonar» a su hora
 const pump = setInterval(() => { // 20 ms de audio cada 20 ms, como el microfono; silencio cuando no hay frase
   if (ws.readyState !== 1) return;
@@ -49,7 +49,7 @@ ws.on('message', (m, bin) => {
   else if (d.type === 'speech_start') { speaking = true; speechId = d.id; rate = d.sampleRate || 24000; audioSecs = 0; firstAudioAt = 0; clearTimeout(playTimer); }
   else if (d.type === 'speech_end') { endAt = Date.now(); // el audio sigue «sonando» lo que dure: hasta entonces el servidor debe creer que el avatar habla
     const left = firstAudioAt ? Math.max(0, firstAudioAt + audioSecs * 1000 - Date.now()) : 0;
-    clearTimeout(playTimer); playTimer = setTimeout(() => { speaking = false; ws.send(JSON.stringify({ type: 'playback', playing: false })); }, left);
+    clearTimeout(playTimer); playTimer = setTimeout(() => { speaking = false; playEndedAt = Date.now(); ws.send(JSON.stringify({ type: 'playback', playing: false })); }, left);
   }
   else if (d.type === 'error') { console.error('El servidor avisó:', d.reason); process.exit(2); }
 });
@@ -70,9 +70,9 @@ for (let p = 0; p < passes; p++) for (const [k, [kind]] of Object.entries(PHRASE
   await sleep(2500);
 }
 // Interrupciones: se le habla encima 1,5 s después de que empieza a responder una pregunta de respuesta larga.
-const cutRows = [];
+const cutRows = []; let skipped = 0;
 for (let i = 0; i < cuts; i++) {
-  heard = ''; spoke = 0; cutAt = 0; lateAudio = 0; cutId = -2;
+  heard = ''; spoke = 0; cutAt = 0; lateAudio = 0; cutId = -2; playEndedAt = 0;
   const first = new Promise((r) => { onFirst = r; setTimeout(() => r(0), 15000); });
   queue = readFileSync(join(dir, 'sencilla1.pcm'));
   if (!(await first)) { console.log('interrupción   sin respuesta que interrumpir'); cutRows.push(null); continue; }
@@ -80,9 +80,14 @@ for (let i = 0; i < cuts; i++) {
   const cut = new Promise((r) => { onCut = r; setTimeout(() => r(0), 12000); });
   const began = Date.now(); spoke = 0; queue = readFileSync(join(dir, 'herramienta1.pcm'));
   const at = await cut; await sleep(1200);
+  // Si la respuesta fue corta y terminó de sonar antes de que se pudiera reconocer la frase (~2,5 s), no había qué interrumpir: no cuenta.
+  if (!at && playEndedAt && playEndedAt - began < 2500) { console.log('interrupción   no cuenta: la respuesta fue corta y terminó antes de poder cortarla'); skipped++; const w1 = Date.now(); while (speaking && Date.now() - w1 < 60000) await sleep(200); await sleep(3000); continue; }
   cutRows.push(at ? { desdeQueEmpezo: at - began, trasTerminarLaFrase: spoke ? at - spoke : null, audioTrasElCorte: lateAudio } : null);
   console.log(`interrupción   ${at ? `notada a los ${at - began} ms de empezar a hablar${spoke && at > spoke ? ` (${at - spoke} ms después de terminar la frase)` : ' (antes de terminar la frase)'}; audio que llegó después del corte: ${lateAudio} tramos` : 'NO se interrumpió'}`);
-  const w = Date.now(); while (speaking && Date.now() - w < 45000) await sleep(200);
+  // La frase que interrumpió también recibe respuesta, y empieza DESPUÉS del corte: hay que esperar a que arranque y a que
+  // termine de sonar. Sin esto la prueba siguiente empezaba con el avatar aún hablando y salía un falso «NO se interrumpió».
+  const w0 = Date.now(); while (!speaking && Date.now() - w0 < 8000) await sleep(100);
+  const w = Date.now(); while (speaking && Date.now() - w < 60000) await sleep(200);
   await sleep(3000);
 }
 clearInterval(pump); ws.close();
@@ -91,7 +96,7 @@ const out = { cuando: new Date().toISOString(), todas: stat(rows.map((r) => r.ms
 for (const kind of ['charla', 'sencilla', 'herramienta']) out[kind] = stat(rows.filter((r) => r.kind === kind).map((r) => r.ms));
 out.herramientaCompleta = stat(rows.filter((r) => r.kind === 'herramienta').map((r) => r.total)); // lo que tarda la respuesta ENTERA de una consulta (con la frase de espera, el primer audio no lo refleja)
 console.log('\nLATENCIA (fin de la frase → primer audio), ms'); console.table(out);
-if (cuts) { const ok = cutRows.filter(Boolean); out.interrupciones = { pedidas: cuts, logradas: ok.length, ...stat(ok.map((r) => r.desdeQueEmpezo)), audioTrasElCorte: ok.reduce((a, r) => a + r.audioTrasElCorte, 0) }; console.log('\nINTERRUPCIONES (desde que empieza a hablarle encima → llega el corte), ms'); console.table({ interrupciones: out.interrupciones }); }
+if (cuts) { const ok = cutRows.filter(Boolean); out.interrupciones = { pedidas: cuts - skipped, noCuentan: skipped, logradas: ok.length, ...stat(ok.map((r) => r.desdeQueEmpezo)), audioTrasElCorte: ok.reduce((a, r) => a + r.audioTrasElCorte, 0) }; console.log('\nINTERRUPCIONES (desde que empieza a hablarle encima → llega el corte), ms'); console.table({ interrupciones: out.interrupciones }); }
 if (states) console.log(`Estados que mandó el servidor: ${states} (VOZ_ESTADOS encendida)`);
 console.log('RESULTADO ' + JSON.stringify(out));
 if (/^[a-z]+$/.test(saveAs) && out.todas.n === rows.length) { writeFileSync(join(dir, `${saveAs}.json`), JSON.stringify(out)); console.log(`Guardado en data/latencia/${saveAs}.json`); }
