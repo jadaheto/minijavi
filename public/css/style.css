@@ -161,6 +161,29 @@ body.showing .cover-art { display: none; } /* con una imagen en grande, la carat
 .gate-card p { margin: 0; color: var(--muted); }
 .gate-card input { font: inherit; padding: 14px; border-radius: 12px; border: 1px solid #2b3440; background: #0f1318; color: var(--fg); }
 .gate-error { color: #ff8a8a !important; min-height: 1.4em; }
+/* Bienvenida del avatar de Javier (quién es, qué hace, aviso de IA, privacidad). Se oculta cuando la puerta queda «en espera». */
+body.welcome .gate:not(.standby) { background: linear-gradient(to top, rgba(8, 10, 13, .78), rgba(8, 10, 13, .1) 70%); backdrop-filter: none; place-items: end center; padding-bottom: max(4vh, 16px); overflow-y: auto; }
+/* El avatar se ve mientras se lee la bienvenida: arriba en el celular, a la izquierda en pantalla ancha. */
+body.welcome:has(#gate:not([hidden]):not(.standby)) #stage { transform-origin: 50% 0; transform: translateY(-4vh) scale(.5); }
+@media (min-width: 900px) {
+  body.welcome .gate:not(.standby) { background: linear-gradient(to left, rgba(8, 10, 13, .8), rgba(8, 10, 13, 0) 65%); place-items: center end; padding: 20px max(6vw, 40px) 20px 20px; }
+  body.welcome:has(#gate:not([hidden]):not(.standby)) #stage { transform-origin: 50% 50%; transform: translateX(-19vw); }
+}
+body.welcome .gate:not(.standby) .gate-card { width: min(460px, 100%); background: rgba(18, 22, 28, .92); gap: 12px; }
+body.welcome .gate-card h1 { font-size: 26px; }
+body.welcome .gate:not(.standby) .gate-error:empty { display: none; }
+.gate-lead { color: var(--fg) !important; font-size: 16px; line-height: 1.45; }
+.gate-more { display: grid; gap: 10px; }
+.gate-more[hidden], .gate-lead[hidden] { display: none; }
+.gate-sub { font-size: 13px; }
+.gate-ideas { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gate-ideas li { font-size: 14px; color: var(--fg); background: rgba(255, 255, 255, .06); border-radius: 10px; padding: 8px 12px; }
+.gate-wa { justify-self: start; color: #8ab4ff; font-size: 15px; text-underline-offset: 3px; padding: 6px 0; }
+.gate-legal { font-size: 12px; line-height: 1.4; }
+.gate-legal a { color: inherit; text-underline-offset: 2px; }
+.gate.standby .gate-lead, .gate.standby .gate-more { display: none; }
+@media (max-height: 640px) { body.welcome .gate-ideas, body.welcome .gate-sub { display: none; } }
+
 #backdrop { position: fixed; inset: 0; width: 100vw; height: 100dvh; opacity: 0; transition: opacity 1.2s ease; pointer-events: none; }
 #backdrop.on { opacity: .75; }
 .fx { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }

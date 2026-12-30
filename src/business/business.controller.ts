@@ -15,7 +15,11 @@ export class BusinessController {
 
   @Get('modo')
   @Header('Cache-Control', 'no-store')
-  mode() { return this.biz.on ? this.biz.info() : { modo: 'javier' }; }
+  mode() {
+    if (this.biz.on) return this.biz.info();
+    // Para la pantalla de entrada: a dónde escribirle a Javier si la persona no quiere hablar, y la política de privacidad.
+    return { modo: 'javier', contacto: /^https:\/\//.test(this.cfg.contactUrl) ? this.cfg.contactUrl : '', privacidad: this.cfg.privacyUrl };
+  }
 
   /**
    * Manifest de la app instalada (Safari → «Añadir al Dock» en Mac, «Añadir a inicio» en iPhone). Solo describe: nombre,

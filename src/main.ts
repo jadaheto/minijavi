@@ -13,6 +13,8 @@ import { json } from 'express';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { AppModule } from './app.module';
 import { ConfigService } from './config/config.service';
+import { homeMiddleware } from './home/home-page';
+import { join } from 'node:path';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true }); // el cuerpo crudo se usa para validar la firma del webhook
@@ -21,6 +23,8 @@ async function bootstrap() {
   // registra su lector de JSON para el resto de las rutas (todas las peticiones POST llegarian sin cuerpo).
   const bigJson = json({ limit: '50mb' });
   app.use('/taller-llm', (req: any, res: any, next: any) => bigJson(req, res, next));
+  // Portada del avatar de Javier con las etiquetas de vista previa (va antes que los archivos estáticos). No en modo negocio.
+  { const c = app.get(ConfigService); app.use(homeMiddleware({ publicDir: join(__dirname, '..', 'public'), publicUrl: c.publicUrl, skip: () => !!c.business })); }
   app.useWebSocketAdapter(new WsAdapter(app));
   app.enableShutdownHooks();
   const cfg = app.get(ConfigService);

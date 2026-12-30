@@ -418,6 +418,8 @@ export class ConfigService {
   readonly knowledgeTopK: number;
   readonly knowledgeMinScore: number;
   readonly contactUrl: string;
+  /** Política de privacidad que se enlaza en la pantalla de entrada del avatar (vacía = sin enlace). */
+  readonly privacyUrl: string;
   readonly contactTitle: string;
   readonly contactCaption: string;
   readonly cardsFile: string;
@@ -463,7 +465,7 @@ export class ConfigService {
     this.deepseekModel = str('DEEPSEEK_MODEL', 'deepseek-flash');
     this.timezone = str('TIMEZONE', 'America/Bogota');
     this.defaultCity = str('DEFAULT_CITY', 'Sincelejo');
-    this.greeting = str('GREETING', '¡Hola! Soy Javier. ¿De qué quieres hablar?');
+    this.greeting = str('GREETING', '¡Hola! Soy Javi, la versión con inteligencia artificial de Javier. Cuéntame de tu negocio y te muestro cómo te puedo ayudar.');
     this.maxSessions = int('MAX_SESSIONS', 2, 1);
     this.sessionMaxSeconds = int('SESSION_MAX_SECONDS', 600, 10);
     this.idleSeconds = int('IDLE_SECONDS', 120, 10);
@@ -766,6 +768,7 @@ export class ConfigService {
     this.knowledgeTopK = int('KNOWLEDGE_TOP_K', 3, 1);
     this.knowledgeMinScore = Number(str('KNOWLEDGE_MIN_SCORE', '0.25'));
     this.contactUrl = str('CONTACT_URL');
+    { const p = str('PRIVACIDAD_URL', 'https://minijavi.com/privacidad/'); this.privacyUrl = /^https:\/\/[^\s"<>]+$/.test(p) ? p : ''; }
     this.contactTitle = str('CONTACT_TITLE', 'Hablemos por WhatsApp');
     this.contactCaption = str('CONTACT_CAPTION', 'Escanea para escribirle a Javier');
     this.cardsFile = str('CARDS_FILE', 'content/tarjetas.json');

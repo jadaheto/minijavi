@@ -43,7 +43,8 @@ const ERRORS = {
 const DEMO_PAGE = document.querySelector('meta[name="minijavi-demo"]')?.getAttribute('content') || '';
 
 // Que es este servicio: el minijavi de Javier o el asistente de un negocio (modo negocio: su marca, su avatar, su voz).
-const NEGOCIO = await fetch(new URL('/api/modo', location.href), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((m) => (m && m.modo === 'negocio' ? m : null)).catch(() => null);
+const MODO = await fetch(new URL('/api/modo', location.href), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+const NEGOCIO = MODO && MODO.modo === 'negocio' ? MODO : null;
 const DEMO_AVATAR = DEMO_PAGE ? document.querySelector('meta[name="minijavi-demo-avatar"]')?.getAttribute('content') || '' : ''; // el avatar del catálogo que eligió esta demo
 // Avatar personalizado de esta demo: piel, pelo y ojos del cliente sobre el avatar del catálogo ("#piel,#pelo,#ojos").
 const DEMO_TINT = (() => { const [piel, pelo, ojos] = (document.querySelector('meta[name="minijavi-demo-tinte"]')?.getAttribute('content') || '').split(','); return DEMO_AVATAR && (piel || pelo || ojos) ? { piel, pelo, ojos } : null; })();
@@ -489,7 +490,7 @@ function shutdown(message, keepPanels = false) {
   $('mic').hidden = true; $('owner').hidden = true; $('demo').hidden = true; $('gate').hidden = false;
   const called = !dormant && (!!ear?.on || !!carEar?.on || !!window.__javiNombre); // esperando que lo llamen por su nombre
   $('gate').classList.toggle('standby', armed || called);
-  $('gate-text').textContent = dormant ? 'Estoy suspendido. Toca la pantalla para despertarme.' : called && !armed ? 'Di «Javi…» y lo que necesitas' : armed ? (message || STANDBY_TEXT) : DEMO_PAGE || NEGOCIO ? 'Toca para hablar con el asistente. El navegador te pedirá permiso para usar el micrófono.' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
+  $('gate-text').textContent = dormant ? 'Estoy suspendido. Toca la pantalla para despertarme.' : called && !armed ? 'Di «Javi…» y lo que necesitas' : armed ? (message || STANDBY_TEXT) : DEMO_PAGE || NEGOCIO ? 'Toca para hablar con el asistente. El navegador te pedirá permiso para usar el micrófono.' : GATE_TEXT;
   $('gate-error').textContent = armed ? '' : (message || '');
   if (armed && message && !dormant) setTimeout(() => { if (!live && !connecting && !dormant) $('gate-text').textContent = STANDBY_TEXT; }, 6000);
 }
@@ -608,7 +609,7 @@ async function webEar() {
     if (btn) { btn.textContent = e.on ? 'Por nombre: sí' : 'Llamarme por mi nombre'; btn.setAttribute('aria-pressed', String(e.on)); }
     if (live || connecting || dormant || armed) return; // el letrero de espera solo cambia con la conversación cerrada
     $('gate').classList.toggle('standby', e.on);
-    $('gate-text').textContent = e.on ? 'Di «Javi…» y lo que necesitas' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
+    $('gate-text').textContent = e.on ? 'Di «Javi…» y lo que necesitas' : GATE_TEXT;
   }
   ear = e;
   btn = chat.action('Llamarme por mi nombre', () => { if (e.on) { e.stop(); save(false); } else { e.start(); save(true); if (live) e.pause(); chat.note('Listo: di «Javi…» y lo que necesitas. El nombre lo reconoce este navegador, sin gastar escucha.'); } });
@@ -643,6 +644,28 @@ function showBrand(page) {
   }
   if (/^https:\/\//.test(page.contact || '')) { const a = el('a', 'brand-cta', '¿Quieres uno así? Habla con Javier'); a.href = page.contact; a.target = '_blank'; a.rel = 'noopener'; box.append(a); }
   box.hidden = false;
+}
+/**
+ * Bienvenida para quien llega por primera vez al avatar de Javier (2026-12-30): quién es, qué puede hacer, que es una IA,
+ * por dónde escribirle a Javier si no quiere hablar, y la política de privacidad. No en modo negocio, demos, carro ni en
+ * la app de Mac (ahí la entrada es otra). Se oculta sola cuando la puerta pasa a «en espera».
+ */
+const WELCOME = !NEGOCIO && !DEMO_PAGE && !CAR && !window.__javiMac && !document.documentElement.classList.contains('flotante');
+const GATE_TEXT = WELCOME ? 'Toca el botón y háblame: el navegador te pedirá permiso para usar el micrófono.' : 'Toca para empezar a conversar. El navegador te pedirá permiso para usar el micrófono.';
+if (WELCOME) {
+  const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  document.body.classList.add('welcome');
+  $('gate').querySelector('h1').textContent = 'Hola, soy Javi';
+  $('gate-lead').textContent = 'La versión con inteligencia artificial de Javier Hermosilla. Te cuento cómo un asistente como yo puede atender a tus clientes por WhatsApp o por voz, y te lo muestro con tu propio negocio.';
+  $('gate-lead').hidden = false; $('gate-text').textContent = GATE_TEXT; $('btn-start').textContent = 'Hablar con Javi';
+  const more = $('gate-more'), ideas = mk('ul', 'gate-ideas');
+  more.append(mk('p', 'gate-sub', 'Puedes preguntarme:'));
+  for (const q of ['¿Qué puedes hacer por mi negocio?', 'Muéstrame cómo atenderías a mis clientes', '¿Qué hace Javier?']) ideas.append(mk('li', '', `«${q}»`));
+  more.append(ideas);
+  if (/^https:\/\//.test(MODO?.contacto || '')) { const a = mk('a', 'gate-wa', 'Prefiero escribirle a Javier'); a.href = MODO.contacto; a.target = '_blank'; a.rel = 'noopener'; more.append(a); }
+  const legal = mk('p', 'gate-legal', 'Soy una inteligencia artificial y puedo equivocarme. ');
+  if (/^https:\/\//.test(MODO?.privacidad || '')) { legal.append('Al conversar aceptas la '); const a = mk('a', '', 'política de privacidad'); a.href = MODO.privacidad; a.target = '_blank'; a.rel = 'noopener'; legal.append(a, '.'); }
+  more.append(legal); more.hidden = false;
 }
 if (NEGOCIO && !DEMO_PAGE) { // el servicio entero es el asistente de un negocio
   document.body.classList.add('demo-page');

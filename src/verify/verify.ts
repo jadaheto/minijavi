@@ -7465,6 +7465,39 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'dos rechazos pausan las búsquedas 5 min (retirado: 60); en pausa no se llama ni se espera; la carga no se pausa; la vigilancia avisa de una vez y cuando vuelve';
   });
 
+  await check('Entrada para visitantes: bienvenida que dice quién es y que es una IA, vista previa al compartir, y nada de eso en modo negocio ni en las demos', async () => {
+    const H = await import('../home/home-page');
+    must(H.baseUrl('https://yo.minijavi.com/', 'http', 'x') === 'https://yo.minijavi.com' && H.baseUrl('', 'https', 'yo.minijavi.com') === 'https://yo.minijavi.com' && H.baseUrl('', 'http', 'localhost:3000') === 'http://localhost:3000' && H.baseUrl('', 'https', 'malo"><script>') === '' && H.baseUrl('javascript:x', 'https', '') === '', 'la dirección pública sale de PUBLIC_URL o de la petición, y un host raro no entra');
+    const tags = H.homeTags('https://yo.minijavi.com');
+    must(/og:image" content="https:\/\/yo\.minijavi\.com\/img\/app\/icono-1024\.png"/.test(tags) && /og:url" content="https:\/\/yo\.minijavi\.com\/"/.test(tags) && /name="description"/.test(tags) && /inteligencia artificial/.test(tags), 'etiquetas de vista previa con direcciones absolutas');
+    must(!/og:image/.test(H.homeTags('')) && /og:title/.test(H.homeTags('')), 'sin dirección pública no se inventa la de la imagen');
+    const index = readFileSync(join(process.cwd(), 'public/index.html'), 'utf8'), html = H.homeHtml(index, 'https://yo.minijavi.com');
+    must(html.includes(`<title>${H.HOME_TITLE}</title>`) && /og:image/.test(html) && html.length > index.length && H.homeHtml('<html></html>', 'https://x') === '<html></html>', 'la portada lleva su título y sus etiquetas; una página distinta vuelve tal cual');
+    must(!/og:|name="description"|Javier Hermosilla/.test(index) && existsSync(join(process.cwd(), 'public', H.HOME_IMAGE)), 'la página estática (la que usan el modo negocio y las demos) no lleva nada de Javier, y la imagen existe');
+    // El middleware: solo GET de la portada, y nunca en modo negocio.
+    const dir = join(process.cwd(), 'public'); let skip = false;
+    const mw = H.homeMiddleware({ publicDir: dir, publicUrl: 'https://yo.minijavi.com', skip: () => skip });
+    const call = (method: string, path: string) => { let body = '', nexted = false; mw({ method, path, headers: { host: 'x' }, protocol: 'http' }, { setHeader: () => undefined, send: (b: string) => { body = b; } }, () => { nexted = true; }); return { body, nexted }; };
+    must(/og:image/.test(call('GET', '/').body) && /og:image/.test(call('GET', '/index.html').body) && call('GET', '/dueno.html').nexted && call('POST', '/').nexted && call('GET', '/js/main.js').nexted, 'solo la portada pasa por ahí');
+    skip = true; must(call('GET', '/').nexted && !call('GET', '/').body, 'en modo negocio la portada va tal cual'); skip = false;
+    const msrc = readFileSync(join(process.cwd(), 'src/main.ts'), 'utf8');
+    must(/homeMiddleware\(\{[^}]*skip: \(\) => !!c\.business \}\)/.test(msrc) && msrc.indexOf('homeMiddleware(') < msrc.indexOf('app.listen('), 'el servidor la monta antes de escuchar y la apaga en modo negocio');
+    // La página: bienvenida solo para el avatar de Javier en un navegador normal.
+    const mj = readFileSync(join(process.cwd(), 'public/js/main.js'), 'utf8'), css = readFileSync(join(process.cwd(), 'public/css/style.css'), 'utf8');
+    must(/const WELCOME = !NEGOCIO && !DEMO_PAGE && !CAR && !window\.__javiMac && !document\.documentElement\.classList\.contains\('flotante'\);/.test(mj), 'la bienvenida no sale en modo negocio, demos, carro ni en la app de Mac');
+    must(/Soy una inteligencia artificial y puedo equivocarme/.test(mj) && /política de privacidad/.test(mj) && /Prefiero escribirle a Javier/.test(mj) && /\^https:\\\/\\\/\/\.test\(MODO\?\.contacto/.test(mj), 'dice que es una IA, enlaza la privacidad y ofrece escribirle a Javier (solo enlaces https)');
+    must(/\.gate\.standby \.gate-lead, \.gate\.standby \.gate-more \{ display: none; \}/.test(css) && /body\.welcome \.gate:not\(\.standby\)/.test(css), 'en espera vuelve el letrero corto de siempre');
+    // Lo que entrega el servidor para la entrada, y el saludo.
+    const { BusinessController } = await import('../business/business.controller');
+    const bc = (cfg: any, biz: any) => new (BusinessController as any)(biz, cfg, {}).mode();
+    const m1 = bc({ contactUrl: 'https://wa.me/jadaheto', privacyUrl: 'https://minijavi.com/privacidad/' }, { on: false }), m2 = bc({ contactUrl: 'javascript:alert(1)', privacyUrl: '' }, { on: false }), m3 = bc({ contactUrl: 'https://wa.me/x', privacyUrl: 'https://p' }, { on: true, info: () => ({ modo: 'negocio', nombre: 'Panadería' }) });
+    must(m1.modo === 'javier' && m1.contacto === 'https://wa.me/jadaheto' && m1.privacidad === 'https://minijavi.com/privacidad/' && m2.contacto === '' && m3.modo === 'negocio' && m3.contacto === undefined, `la ruta de modo: ${JSON.stringify([m1, m2, m3])}`);
+    const csrc = readFileSync(join(process.cwd(), 'src/config/config.service.ts'), 'utf8'), tsrc = readFileSync(join(process.cwd(), 'src/tools/tools.service.ts'), 'utf8');
+    must(/str\('GREETING', '¡Hola! Soy Javi, la versión con inteligencia artificial de Javier\./.test(csrc), 'el saludo dice de entrada que es una IA');
+    must(/Por aquí no hay casos cargados para mostrar\. NO digas que el portafolio falló/.test(tsrc), 'con el portafolio vacío no dice que algo falló');
+    return 'vista previa con direcciones absolutas; portada solo para el avatar de Javier; bienvenida con aviso de IA, privacidad y salida por WhatsApp; no en negocio, demos, carro ni Mac; saludo y portafolio vacío';
+  });
+
   await check('Chat escrito: el dueño le escribe al avatar en la página y responde igual que por voz, aunque la escucha esté caída', async () => {
     const { SessionGateway, canType, TYPED_MAX } = await import('../session/session.gateway');
     must(canType({ owner: true }) && canType({ owner: true, car: true }) && !canType({ owner: false }) && !canType({ owner: true, gadget: {} }) && !canType({ owner: true, callerPhone: '57' }) && !canType({ owner: true, page: {} }) && !canType({}), 'solo el dueño en la página puede escribir: ni visitantes, ni llamadas, ni la placa, ni el enlace de una demo');

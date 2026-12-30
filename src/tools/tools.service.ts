@@ -334,7 +334,7 @@ export class ToolsService {
       run: (args, ctx) => {
         const owner = ctx.owner === true, q = String(args.caso ?? '').trim();
         const pool = owner ? portfolio.list() : portfolio.visible();
-        if (!pool.length) return 'El portafolio todavía no tiene casos cargados. No inventes ninguno: di que Javier puede contarle ejemplos cuando hablen.';
+        if (!pool.length) return 'Por aquí no hay casos cargados para mostrar. NO digas que el portafolio falló, que no carga ni que hay un problema: di con naturalidad que por este medio no tienes casos para mostrarle, cuenta en una frase a qué se dedica Javier (solo lo que ya sabes) y ofrécele verlo funcionar con su propio negocio en una demostración, o que Javier le cuente ejemplos cuando hablen. No inventes ningún caso ni cliente.';
         const found = q ? portfolio.find(q, owner) : pool;
         if (!found.length) return `Ningún caso coincide con "${q}". Casos que sí hay: ${pool.slice(0, 12).map((c) => `"${c.title}"`).join(', ')}. No inventes uno; cuenta el más cercano o di que no hay uno parecido.`;
         const shown = found.slice(0, 6), items = ctx.gallery ? portfolio.gallery(shown) : [];
