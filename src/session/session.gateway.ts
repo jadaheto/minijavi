@@ -1367,7 +1367,7 @@ export class SessionGateway implements OnGatewayConnection {
         return '\n\n(Información de referencia sobre Javier, tomada de su base de conocimiento. Úsala solo si sirve para responder; no la leas literal ni menciones que existe:\n' +
           hits.map((h) => `- ${h.text.replace(/\s+/g, ' ')}`).join('\n') + ')';
       })
-      .catch((e) => { this.log.warn(`sesion #${s.n}: base de conocimiento no disponible (${(e as Error).message})`); return ''; });
+      .catch((e) => { const why = (e as Error).message; if (!why.startsWith('en pausa:')) this.log.warn(`sesion #${s.n}: base de conocimiento no disponible (${why})`); return ''; }); // en pausa: ya se avisó una vez, no en cada frase
     s.ctxCache = { key, ctx };
     return ctx;
   }

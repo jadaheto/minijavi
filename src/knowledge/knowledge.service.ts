@@ -13,6 +13,9 @@ export interface Hit extends Chunk { score: number; }
  *  - Qdrant 1.20 por REST con cabecera "api-key". Una sola coleccion; cada punto lleva `scope` (publico | privado) y las
  *    sesiones publicas filtran por scope = publico, asi lo privado nunca llega a un visitante.
  */
+/** Comienzo del error cuando la búsqueda ni se intentó porque el proveedor viene fallando. */
+export const PAUSED = 'en pausa:';
+
 @Injectable()
 export class KnowledgeService {
   private readonly log = new Logger(KnowledgeService.name);
@@ -21,7 +24,21 @@ export class KnowledgeService {
 
   get enabled() { return !!(this.cfg.nvidiaApiKey && this.cfg.qdrantUrl); }
 
+  /**
+   * Cortacircuito de las CONSULTAS (2026-12-30): si el proveedor de embeddings rechaza dos veces seguidas (modelo degradado,
+   * retirado, clave), las búsquedas se pausan unos minutos: no se le pregunta en cada frase ni se hace esperar a la voz por
+   * algo que no va a llegar. Un corte por tiempo de quien llama no cuenta (puede ser solo lentitud). La carga de documentos no se pausa.
+   */
+  private brk = { fails: 0, until: 0, why: '' };
+  /** Para la vigilancia y el panel: si las búsquedas están pausadas y por qué. */
+  get paused(): { until: number; why: string } | null { return Date.now() < this.brk.until ? { until: this.brk.until, why: this.brk.why } : null; }
+  private failed(status: number, why: string) {
+    this.brk.fails++; this.brk.why = why;
+    if (this.brk.fails >= 2 || status === 410) { const first = Date.now() >= this.brk.until; this.brk.until = Date.now() + (status === 410 ? 60 : 5) * 60_000; if (first) this.log.warn(`búsquedas en pausa ${status === 410 ? 60 : 5} min: ${why}`); }
+  }
+
   async embed(texts: string[], type: 'query' | 'passage', signal?: AbortSignal): Promise<number[][]> {
+    if (type === 'query' && this.paused) throw new Error(`${PAUSED} ${this.brk.why}`);
     const res = await fetch('https://integrate.api.nvidia.com/v1/embeddings', {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.cfg.nvidiaApiKey}`, 'Content-Type': 'application/json' },
@@ -30,8 +47,9 @@ export class KnowledgeService {
     });
     this.usage?.add('nvidia_calls');
     const d: any = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(`embeddings: ${res.status} ${String(d.detail ?? d.title ?? '').slice(0, 120)}`);
+    if (!res.ok) { const why = `embeddings: ${res.status} ${String(d.detail ?? d.title ?? '').slice(0, 120)}`; this.failed(res.status, why); throw new Error(why); }
     if (!Array.isArray(d.data)) throw new Error('embeddings: respuesta sin datos');
+    this.brk.fails = 0; this.brk.until = 0;
     return d.data.map((x: any) => x.embedding);
   }
 

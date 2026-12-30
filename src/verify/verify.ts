@@ -7436,6 +7436,35 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'un rechazo de Deepgram al abrir (402 sin saldo, 401/403 clave) corta la sesión con su motivo; alerta inmediata a Telegram y a la placa, una sola vez, y otra al volver; la vigilancia abre la escucha en vivo de verdad; la página dice que no puede oír y espera un minuto antes de reintentar';
   });
 
+  await check('Base de conocimiento: si el proveedor de embeddings falla, las búsquedas se pausan, la voz no espera y Javier recibe la alerta', async () => {
+    const { KnowledgeService, PAUSED } = await import('../knowledge/knowledge.service'); const { OpsService } = await import('../ops/ops.service'); const { AlertsService } = await import('../ops/alerts.service');
+    const prevF = globalThis.fetch; let calls = 0, mode: 'degradado' | 'retirado' | 'bien' = 'degradado';
+    globalThis.fetch = (async (url: string) => { if (!String(url).includes('nvidia')) return new Response('{}', { status: 200 }); calls++;
+      if (mode === 'degradado') return new Response(JSON.stringify({ detail: "Function id 'x': DEGRADED function cannot be invoked" }), { status: 400 });
+      if (mode === 'retirado') return new Response(JSON.stringify({ detail: 'The model has reached its end of life' }), { status: 410 });
+      return new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2] }] }), { status: 200 }); }) as any;
+    try {
+      const k: any = new KnowledgeService({ nvidiaApiKey: 'k', qdrantUrl: 'https://q', embedModel: 'm', qdrantCollection: 'c', qdrantApiKey: '' } as any);
+      const tryQ = async () => { try { await k.embed(['hola'], 'query'); return 'ok'; } catch (e) { return (e as Error).message; } };
+      must(/400/.test(await tryQ()) && !k.paused && /400/.test(await tryQ()) && !!k.paused && calls === 2, 'tras dos rechazos seguidos las búsquedas quedan en pausa');
+      const m3 = await tryQ(); must(m3.startsWith(PAUSED) && /DEGRADED/.test(m3) && calls === 2, `en pausa no se vuelve a llamar al proveedor ni se espera: ${m3}`);
+      mode = 'bien'; must((await k.embed(['un documento'], 'passage')).length === 1 && calls === 3 && !k.paused, 'la carga de documentos no se pausa, y si responde bien se levanta la pausa');
+      mode = 'retirado'; must(/410/.test(await tryQ()) && !!k.paused && k.paused.until - Date.now() > 30 * 60_000, 'un modelo retirado pausa de una vez y por más tiempo');
+      const gw = readFileSync(join(process.cwd(), 'src/session/session.gateway.ts'), 'utf8');
+      must(/if \(!why\.startsWith\('en pausa:'\)\) this\.log\.warn/.test(gw) && PAUSED === 'en pausa:', 'en pausa no se llena el registro con un aviso por frase');
+      // Vigilancia: degradado o retirado avisa de una vez; no gasta una llamada en cada vuelta.
+      const al = new AlertsService({ telegramBotToken: '', telegramChatId: '' } as any), sent: string[] = []; (al as any).send = async (x: string) => { sent.push(x); return ''; };
+      const ops = new OpsService({ alertCheckMinutes: 0, deepgramApiKey: 'k', deepseekApiKey: 'k', ttsProvider: 'browser', timezone: 'America/Bogota', nvidiaApiKey: 'k', qdrantUrl: 'https://q', embedModel: 'nvidia/x' } as any, { query: async () => [{ ok: 1 }], kind: 'sqlite' } as any, {} as any, al);
+      mode = 'degradado'; calls = 0; await ops.check();
+      must(calls === 1 && sent.some((x) => /Base de conocimiento \(embeddings\) no está funcionando: el modelo nvidia\/x respondió 400.*DEGRADED.*responde sin lo que sabe/.test(x)), `el modelo degradado avisa en la primera vuelta: ${JSON.stringify(sent)}`);
+      for (let i = 0; i < 5; i++) await ops.check(); must(calls === 1, 'no se prueba en cada vuelta (cada 6)');
+      mode = 'bien'; await ops.check(); must(calls === 2 && sent.some((x) => /Base de conocimiento \(embeddings\) volvió a funcionar/.test(x)), 'y avisa cuando vuelve');
+      const off = new OpsService({ alertCheckMinutes: 0, deepgramApiKey: 'k', deepseekApiKey: 'k', ttsProvider: 'browser', timezone: 'America/Bogota', nvidiaApiKey: '', qdrantUrl: '' } as any, { query: async () => [{ ok: 1 }], kind: 'sqlite' } as any, {} as any, al);
+      calls = 0; await off.check(); must(calls === 0, 'sin base de conocimiento configurada no se prueba nada');
+    } finally { globalThis.fetch = prevF; }
+    return 'dos rechazos pausan las búsquedas 5 min (retirado: 60); en pausa no se llama ni se espera; la carga no se pausa; la vigilancia avisa de una vez y cuando vuelve';
+  });
+
   await check('Chat escrito: el dueño le escribe al avatar en la página y responde igual que por voz, aunque la escucha esté caída', async () => {
     const { SessionGateway, canType, TYPED_MAX } = await import('../session/session.gateway');
     must(canType({ owner: true }) && canType({ owner: true, car: true }) && !canType({ owner: false }) && !canType({ owner: true, gadget: {} }) && !canType({ owner: true, callerPhone: '57' }) && !canType({ owner: true, page: {} }) && !canType({}), 'solo el dueño en la página puede escribir: ni visitantes, ni llamadas, ni la placa, ni el enlace de una demo');

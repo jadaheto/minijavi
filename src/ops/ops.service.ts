@@ -25,6 +25,7 @@ export const BACKUP_TABLES = ['leads', 'conversations', 'visitors', 'uso', 'devi
 export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger(OpsService.name);
   private timers: NodeJS.Timeout[] = [];
+  private embedTurn = 0;
   constructor(private readonly cfg: ConfigService, private readonly db: DbService, private readonly leads: LeadsService, private readonly alerts: AlertsService, @Optional() private readonly stt?: DeepgramService) {}
 
   onApplicationBootstrap() {
@@ -84,6 +85,17 @@ export class OpsService implements OnApplicationBootstrap, OnModuleDestroy {
       // La escucha: se prueba de verdad quien está oyendo (Deepgram y, si no responde o se pidió otro, cada respaldo en orden).
       this.stt ? this.checkListening() :
       probe('Deepgram (escucha)', async () => { const r = await get('https://api.deepgram.com/v1/projects', { Authorization: `Token ${this.cfg.deepgramApiKey}` }); if (!r.ok) throw new Error(r.status === 401 ? 'la clave fue rechazada' : `respondió ${r.status}`); return ''; }),
+      // Base de conocimiento: el proveedor de embeddings (NVIDIA). Cada 6 vueltas (~30 min) para no gastar llamadas; un
+      // modelo retirado (410) o degradado avisa de una vez: sin esto el avatar responde sin lo que sabe y nadie se entera.
+      ...(this.cfg.nvidiaApiKey && this.cfg.qdrantUrl && this.embedTurn++ % 6 === 0 ? [(async () => {
+        const name = 'Base de conocimiento (embeddings)';
+        try {
+          const r = await fetch('https://integrate.api.nvidia.com/v1/embeddings', { method: 'POST', headers: { Authorization: `Bearer ${this.cfg.nvidiaApiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: this.cfg.embedModel, input: ['hola'], input_type: 'query', encoding_format: 'float', truncate: 'END' }), signal: AbortSignal.timeout(12_000) });
+          if (r.ok) { this.alerts.set(name, true); return; }
+          const d: any = await r.json().catch(() => ({})), why = `el modelo ${this.cfg.embedModel} respondió ${r.status} ${String(d.detail ?? d.title ?? '').slice(0, 140)}`.trim();
+          if (r.status === 410 || /degraded/i.test(why) || r.status === 401 || r.status === 403) this.alerts.failNow(name, `${why}: el avatar responde sin lo que sabe de Javier`); else this.alerts.set(name, false, why);
+        } catch (e) { this.alerts.set(name, false, (e as Error).message.slice(0, 160)); }
+      })()] : []),
       probe('DeepSeek (modelo)', async () => {
         const r = await get('https://api.deepseek.com/user/balance', { Authorization: `Bearer ${this.cfg.deepseekApiKey}` });
         if (!r.ok) throw new Error(r.status === 401 ? 'la clave fue rechazada' : `respondió ${r.status}`);
