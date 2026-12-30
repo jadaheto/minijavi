@@ -561,6 +561,13 @@ function ranking(msg) {
   };
   const WHY = { perdida: 'tocó el stop', ganancia: 'llegó a la ganancia', tiempo: 'se acabó el tiempo' };
   const sline = (x) => [usdSigned(x.pnl_usd || 0), `${x.name} · ${x.why === 'fusible' ? 'lo bloqueó el fusible' : `comité: ${x.detail}`} · ${WHY[x.exit_reason] || x.exit_reason} (${num(x.exit_pct || 0, 1)} %)`];
+  // Por color: qué habría pasado entrando con amarillo, con rojo o con lo que frenó el fusible.
+  if ((sh.colors || []).length) {
+    wrap.append(el('h4', 'pp-sub', 'Si se hubiera entrado, por color'));
+    const ul = el('ul', 'fz-log');
+    for (const c of sh.colors) { const li = el('li', !c.resolved ? '' : c.netUsd > 0 ? 'ok' : 'bad'); li.append(el('b', '', c.resolved ? usdSigned(c.netUsd) : '—'), el('span', '', c.resolved ? `${c.label} · ${c.resolved} con resultado: ${c.won} ganan, ${c.lost} pierden · promedio ${usdSigned(c.avgUsd || 0)}${c.pending ? ` · ${c.pending} esperando` : ''}${c.resolved < 30 ? ' · pocos todavía' : ''}` : `${c.label} · ${c.pending} esperando su plazo`)); ul.append(li); }
+    wrap.append(ul);
+  }
   list('Dijo que no y habría ganado', sh.missed || [], () => 'bad', sh.missedUsd || 0, sline);
   list('Dijo que no y habría perdido', sh.saved || [], () => 'ok', sh.savedUsd || 0, sline);
   list('Actuaste contra el comité', sh.contra || [], (x) => (x.pnl > 0 ? 'ok' : x.pnl < 0 ? 'bad' : ''), sh.contraUsd || 0, (x) => [x.pnl === null || x.pnl === undefined ? 'abierta' : usdSigned(x.pnl), `#${x.id} ${x.name} · ${num(x.usd, 2)} USD`]);

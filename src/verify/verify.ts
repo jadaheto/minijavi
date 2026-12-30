@@ -1864,6 +1864,16 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(bk[0].status === 'resuelto' && bk[0].exit_reason === 'perdida' && bk[0].exit_pct === -30 && bk[0].pnl_usd === -30 && bk[1].exit_reason === 'ganancia' && bk[1].pnl_usd === 50 && bk[2].exit_reason === 'tiempo' && bk[2].exit_pct === 20 && bk[2].pnl_usd === 20 && bk[2].hours_in === 40, `cómo habría terminado cada una: ${JSON.stringify(bk.map((x: any) => [x.exit_reason, x.exit_pct, x.pnl_usd, x.hours_in]))}`);
     const full = await svc.ranking(), sh = full.shadow;
     must(sh.missed.length === 2 && sh.saved.length === 1 && sh.missedUsd === 70 && sh.savedUsd === -30 && sh.resolved === 3 && sh.pending === 0 && sh.contra.length === 1 && sh.contra[0].id === req.id && sh.contra[0].pnl === -20 && sh.contraUsd === -20 && Array.isArray(full.rows), `las tres listas: ${JSON.stringify(sh).slice(0, 400)}`);
+    // Resumen por color: qué habría pasado entrando con amarillo, con rojo o con lo que frenó el fusible.
+    const { colorStats, colorLine } = await import('../cripto/shadow');
+    const sr = (why: string, detail: string, status: string, pnl: number | null, pct: number | null, exit = '') => ({ id: 1, at: '', mint: 'm', name: 'n', why, detail, size_usd: 100, status, exit_reason: exit, exit_pct: pct, pnl_usd: pnl }) as any;
+    const cs = colorStats([sr('comite', 'amarillo', 'resuelto', 50, 50, 'ganancia'), sr('comite', 'amarillo', 'resuelto', -30, -30, 'perdida'), sr('comite', 'amarillo', 'resuelto', 4, 4, 'tiempo'), sr('comite', 'amarillo', 'pendiente', null, null), sr('comite', 'rojo', 'resuelto', -30, -30, 'perdida'), sr('fusible', 'abiertas: x', 'pendiente', null, null), sr('comite', 'amarillo', 'sin_datos', null, null)]);
+    const am = cs.find((c) => c.key === 'amarillo')!, ro = cs.find((c) => c.key === 'rojo')!, fu = cs.find((c) => c.key === 'fusible')!;
+    must(am.resolved === 3 && am.won === 2 && am.lost === 1 && am.netUsd === 24 && am.avgUsd === 8 && am.avgPct === 8 && am.takes === 1 && am.stops === 1 && am.timeouts === 1 && am.pending === 1, `amarillo: ${JSON.stringify(am)}`);
+    must(ro.resolved === 1 && ro.netUsd === -30 && fu.resolved === 0 && fu.pending === 1 && fu.avgUsd === null && colorStats([]).length === 0, 'rojo y lo frenado por el fusible van aparte; sin filas no hay resumen');
+    must(/3 con resultado \(2 habrían ganado, 1 habrían perdido\), neto 24 USD/.test(colorLine(am)) && /Son pocos/.test(colorLine(am)) && /ninguno con resultado/.test(colorLine(fu)) && !/Son pocos/.test(colorLine({ ...am, resolved: 30 })), `la línea avisa que con menos de 30 dice poco: ${colorLine(am)}`);
+    must(Array.isArray(sh.colors) && sh.colors.some((c: any) => c.key === 'amarillo' || c.key === 'rojo' || c.key === 'fusible'), `el ranking trae el resumen por color: ${JSON.stringify(sh.colors)}`);
+    must(/Si se hubiera entrado, por color/.test(readFileSync(join(process.cwd(), 'public/js/panels.js'), 'utf8')) && /Si se hubiera entrado, por color/.test(readFileSync(join(process.cwd(), 'public/js/dueno.js'), 'utf8')), 'la página y el panel del dueño lo muestran');
     // Sin velas cae al precio de ahora; y una fila vieja sin nada queda «sin datos».
     await svc.save(A(M[4], 'rojo', '')); await svc.shadowResolve(later, 5); bk = await book();
     must(bk[3].status === 'resuelto' && bk[3].exit_reason === 'tiempo' && bk[3].exit_pct === 0, 'sin pool usa el precio del momento');
@@ -7349,7 +7359,24 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     const twice = healHistory(healHistory([sys, U('1'), A(['a']), U('2')])); must(shape(twice) === 's u a[a] t:a! u', 'repararlo dos veces da lo mismo');
     const gw = readFileSync(join(__dirname, '..', '..', 'src', 'session', 'session.gateway.ts'), 'utf8');
     must(/s\.history\.splice\(0, s\.history\.length, \.\.\.healHistory\(s\.history\)\)/.test(gw) && /\[\.\.\.healHistory\(s\.history\), \{ role: 'user'/.test(gw) && /la herramienta \$\{c\.name\} falló/.test(gw), 'la sesión repara el historial antes de cada frase y una herramienta que falla deja su resultado');
-    return 'resultado tardío a su sitio, relleno para la que no respondió, sueltos fuera; se repara antes de cada frase y una herramienta que lanza un error no deja la llamada sin respuesta';
+    // El caso que falló en una prueba real (2026-12-30): Javier escribe mientras una herramienta de la respuesta ANTERIOR sigue
+    // trabajando; su resultado llega tarde, en medio de la respuesta nueva, que también usa una herramienta.
+    const wellFormed = (ms: any[]) => ms.every((m, i) => { if (m.role !== 'tool') return true; let k = i - 1; while (k >= 0 && ms[k].role === 'tool') k--; return ms[k]?.role === 'assistant' && (ms[k].tool_calls ?? []).some((c: any) => c.id === m.tool_call_id); });
+    const bad: string[] = []; let callN = 0;
+    const defs2 = ['lenta', 'rapida'].map((n) => ({ type: 'function', function: { name: n, parameters: { type: 'object', properties: {} } } }));
+    const rr = voiceRig({ car: false }, { defs: defs2, llm: (ms) => { if (!wellFormed(ms)) bad.push(ms.map((m: any) => m.role[0] + (m.tool_calls ? '*' : '')).join(' ')); const last = ms.at(-1);
+      if (last?.role === 'tool') return [{ wait: 5 }, { type: 'text', delta: 'Listo, ya quedó.' }]; // la espera hace que el modelo de guion respete el corte, como el real
+      return [{ wait: 5 }, { type: 'tool_calls', calls: [{ id: `k${++callN}`, name: /segunda/.test(String(last?.content)) ? 'rapida' : 'lenta', arguments: '{}' }] }]; },
+      run: async (name) => { await wait(name === 'lenta' ? 260 : 120); return { text: `resultado de ${name}` }; } });
+    try {
+      await wait(250); rr.quiet(); rr.sess.lastSpoken = '';
+      rr.gw.onTyped(rr.client, rr.sess, 'primera pregunta'); await wait(80);
+      rr.gw.onTyped(rr.client, rr.sess, 'segunda pregunta'); await wait(700);
+      must(rr.ran.join() === 'lenta,rapida' && bad.length === 0, `ninguna petición al modelo puede llevar un resultado suelto: ${JSON.stringify(bad)} (corrieron ${rr.ran})`);
+      must(/Listo, ya quedó/.test(rr.said()) && wellFormed(rr.sess.history), 'la respuesta nueva termina bien y el historial queda sano');
+    } finally { rr.stop(); }
+    must(/if \(round > 0\) s\.history\.splice\(0, s\.history\.length, \.\.\.healHistory\(s\.history\)\)/.test(gw), 'el historial se repara antes de cada ronda del turno');
+    return 'resultado tardío a su sitio, relleno para la que no respondió, sueltos fuera; se repara antes de cada frase y de cada ronda, y una herramienta que lanza un error no deja la llamada sin respuesta';
   });
 
   await check('Escucha rechazada (sin saldo o clave mala): la sesión no queda sorda, Javier recibe la alerta de inmediato y la página lo dice', async () => {

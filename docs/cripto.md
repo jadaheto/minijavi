@@ -110,6 +110,11 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - Presupuesto de GeckoTerminal (tope propio de 8 consultas por minuto): cada vuelta usa 1 consulta para la lista, 2 por
   token revisado (máximo 2 tokens) y 2 por posición abierta. Si no alcanza, lo que falta queda para la vuelta siguiente.
 - `CRIPTO_ESCUCHA=0` apaga la escucha; `CRIPTO_PAPEL_AUTO=0` apaga el papel automático.
+- **Libro sombra por color** (2026-12-30): el ranking (voz, chat, panel de la página y panel del dueño → Cripto) resume
+  qué habría pasado entrando con cada color con el mismo plan del papel: amarillo, rojo y los verdes que frenó el fusible.
+  Por color: cuántos con resultado, cuántos habrían ganado o perdido, neto y promedio por operación, y cómo salieron (por
+  ganancia, stop o tiempo). Es hipotético: usa velas, no incluye los costos de entrar y salir, y NO cuenta para las 30 ni
+  las 50 cerradas. Con menos de 30 por color avisa que dice poco. El fusible no cambió: lo automático sigue abriendo solo con verde.
 - **Dato faltante no es riesgo** (2026-12-30): si GeckoTerminal no trae la autoridad de emisión, la de congelar o el top
   10, el token queda «sin dato» y se vuelve a mirar en una hora, hasta 3 veces en 24 h (antes se descartaba 24 h). Un
   riesgo visto (autoridad abierta, top 10 alto, honeypot, poca liquidez) sigue esperando 24 h. El criterio no se afloja:

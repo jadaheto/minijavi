@@ -26,7 +26,7 @@ import { NoticeInput, emitNotice } from '../notices/bus';
 import { emitPaperPanel } from './paper-bus';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ContraRow, fromPrice, planFor, ShadowRow, shadowLists, simulate } from './shadow';
+import { colorLine, ContraRow, fromPrice, planFor, ShadowRow, shadowLists, simulate } from './shadow';
 import { ExitRules, judge, loadStrategies, Verdict as TrialVerdict } from './strategies';
 import { balanceOf, canRaise, dropReason, LadderOp, LadderOrder, ladderOrder, LadderState, Level, LEVELS, nextLevel, prevLevel, raisesRisk } from './ladder';
 import { StopWord, stopWord } from './stop-words';
@@ -349,7 +349,8 @@ export class CriptoService implements OnModuleInit {
           const book = sh.resolved || sh.pending || sh.contra.length
             ? `Libro sombra (cuenta hipotética, nada se abrió): dijo que no y habría ganado ${sh.missed.length} (${sh.missedUsd} USD que se dejaron de ganar); dijo que no y habría perdido ${sh.saved.length} (${Math.abs(sh.savedUsd)} USD que se evitaron); ${sh.pending} esperando su plazo. Contra el comité, Javier abrió ${sh.contra.length}${sh.contra.length ? ` (${sh.contraUsd} USD en las ya cerradas)` : ''}.`
             : 'El libro sombra todavía está vacío.';
-          const text = asData('Ranking del comité cripto', `${rank}\n${book}`);
+          const colors = sh.colors.length ? `Por color, si se hubiera entrado con el mismo plan del papel (hipotético: con velas y sin los costos de entrar y salir; no cuenta para las cerradas en papel):\n${sh.colors.map((c) => `- ${colorLine(c)}`).join('\n')}` : '';
+          const text = asData('Ranking del comité cripto', `${rank}\n${book}${colors ? `\n${colors}` : ''}`);
           if (!ctx.show || isChat(ctx)) return { text, untrusted: true };
           return { text: `${text}\n(En la pantalla quedó el panel con el ranking y las tres listas del libro sombra: dilo en una frase y resume.)`, untrusted: true, panel: { kind: 'ranking', title: 'Ranking y libro sombra', evaluated: k.evaluated, pending: k.pending, enough: k.enough, rows: k.rows, shadow: sh } };
         }
@@ -568,7 +569,7 @@ export class CriptoService implements OnModuleInit {
   /** Las tres listas: dijo que no y habría ganado, dijo que no y habría perdido, y lo que Javier abrió contra el comité. */
   async shadow() {
     if (!this.db) return shadowLists([], []);
-    const rows = await this.db.query<ShadowRow>('SELECT id, at, mint, name, why, detail, size_usd, status, exit_reason, exit_pct, pnl_usd FROM shadow_book WHERE business = $1 ORDER BY id DESC LIMIT 500', [this.cfg.businessId]);
+    const rows = await this.db.query<ShadowRow>('SELECT id, at, mint, name, why, detail, size_usd, status, exit_reason, exit_pct, pnl_usd FROM shadow_book WHERE business = $1 ORDER BY id DESC LIMIT 2000', [this.cfg.businessId]);
     const mine = await this.db.query<{ id: number; name: string; mint: string; usd: number; status: string; price_in: number | null; price_out: number | null }>("SELECT id, name, mint, usd, status, price_in, price_out FROM cripto_paper WHERE business = $1 AND contra = 1 AND status IN ('abierta', 'cierre_pendiente', 'cerrada') ORDER BY id DESC LIMIT 50", [this.cfg.businessId]);
     const contra: ContraRow[] = mine.map((m) => ({ id: m.id, name: m.name || `${m.mint.slice(0, 6)}…`, usd: Number(m.usd), status: m.status, pnl: m.status === 'cerrada' ? paperPnl(Number(m.usd), m.price_in, m.price_out)?.pnl ?? null : null }));
     return shadowLists(rows.map((r) => ({ ...r, name: r.name || `${r.mint.slice(0, 6)}…` })), contra);

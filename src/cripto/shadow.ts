@@ -48,10 +48,33 @@ export interface ShadowLists {
   /** Posiciones que Javier abrió contra lo que dijo el comité. */
   contra: ContraRow[];
   pending: number; resolved: number; missedUsd: number; savedUsd: number; contraUsd: number;
+  /** Resumen por color: «si se hubiera entrado con amarillo (o rojo, o lo que frenó el fusible), ¿cómo habría salido?». */
+  colors: ColorStat[];
+}
+/** Lo que habría pasado con todo lo de un color, con el mismo plan del papel. Cuenta hipotética: velas, sin costos de entrar y salir. */
+export interface ColorStat { key: 'amarillo' | 'rojo' | 'fusible'; label: string; resolved: number; pending: number; won: number; lost: number; netUsd: number; avgUsd: number | null; avgPct: number | null; stops: number; takes: number; timeouts: number }
+const COLORS: [ColorStat['key'], string][] = [['amarillo', 'Amarillo del comité'], ['rojo', 'Rojo del comité'], ['fusible', 'Verde que frenó el fusible']];
+export function colorStats(rows: ShadowRow[]): ColorStat[] {
+  const r2 = (n: number) => Math.round(n * 100) / 100, out: ColorStat[] = [];
+  for (const [key, label] of COLORS) {
+    const mine = rows.filter((r) => (key === 'fusible' ? r.why === 'fusible' : r.why === 'comite' && r.detail === key));
+    const done = mine.filter((r) => r.status === 'resuelto' && typeof r.pnl_usd === 'number');
+    if (!mine.length) continue;
+    const net = done.reduce((s, x) => s + Number(x.pnl_usd), 0), pcts = done.filter((x) => typeof x.exit_pct === 'number');
+    out.push({ key, label, resolved: done.length, pending: mine.filter((r) => r.status === 'pendiente').length, won: done.filter((x) => x.pnl_usd! > 0).length, lost: done.filter((x) => x.pnl_usd! <= 0).length,
+      netUsd: r2(net), avgUsd: done.length ? r2(net / done.length) : null, avgPct: pcts.length ? r2(pcts.reduce((s, x) => s + Number(x.exit_pct), 0) / pcts.length) : null,
+      stops: done.filter((x) => x.exit_reason === 'perdida').length, takes: done.filter((x) => x.exit_reason === 'ganancia').length, timeouts: done.filter((x) => x.exit_reason === 'tiempo').length });
+  }
+  return out;
+}
+/** Una línea por color, para decirla o mostrarla. Con menos de 30 resueltos avisa que es pronto. */
+export function colorLine(c: ColorStat, need = 30): string {
+  if (!c.resolved) return `${c.label}: ${c.pending} esperando su plazo, ninguno con resultado todavía.`;
+  return `${c.label}: ${c.resolved} con resultado (${c.won} habrían ganado, ${c.lost} habrían perdido), neto ${c.netUsd} USD, promedio ${c.avgUsd} USD por operación${c.avgPct === null ? '' : ` (${c.avgPct} %)`}; salidas: ${c.takes} por ganancia, ${c.stops} por stop, ${c.timeouts} por tiempo${c.pending ? `; ${c.pending} esperando` : ''}.${c.resolved < need ? ` Son pocos (menos de ${need}): todavía no dice mucho.` : ''}`;
 }
 export function shadowLists(rows: ShadowRow[], contra: ContraRow[], max = 12): ShadowLists {
   const done = rows.filter((r) => r.status === 'resuelto' && typeof r.pnl_usd === 'number');
   const missed = done.filter((r) => r.pnl_usd! > 0), saved = done.filter((r) => r.pnl_usd! <= 0);
   const sum = (l: { pnl_usd?: number | null; pnl?: number | null }[]) => Math.round(l.reduce((s, x) => s + Number(x.pnl_usd ?? x.pnl ?? 0), 0) * 100) / 100;
-  return { missed: missed.slice(0, max), saved: saved.slice(0, max), contra: contra.slice(0, max), pending: rows.filter((r) => r.status === 'pendiente').length, resolved: done.length, missedUsd: sum(missed), savedUsd: sum(saved), contraUsd: sum(contra) };
+  return { missed: missed.slice(0, max), saved: saved.slice(0, max), contra: contra.slice(0, max), pending: rows.filter((r) => r.status === 'pendiente').length, resolved: done.length, missedUsd: sum(missed), savedUsd: sum(saved), contraUsd: sum(contra), colors: colorStats(rows) };
 }

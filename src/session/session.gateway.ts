@@ -1540,6 +1540,9 @@ export class SessionGateway implements OnGatewayConnection {
       let buffer = '';
       let demoCtx: string | undefined; // fragmentos del documento de la demo: se buscan una vez por turno y sirven en todas sus rondas
       for (let round = 0; round < (s.owner ? 6 : 4); round++) {
+        // Una herramienta de la respuesta ANTERIOR (cortada al escribir o hablar encima) puede terminar ahora y dejar su resultado
+        // suelto al final del historial: el modelo rechaza la petición siguiente (400). Se repara antes de cada ronda, no solo al empezar el turno.
+        if (round > 0) s.history.splice(0, s.history.length, ...healHistory(s.history));
         let toolCalls: { id: string; name: string; arguments: string }[] = [];
         let text = '';
         let source: AsyncGenerator<LlmEvent>;
