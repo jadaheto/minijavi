@@ -460,8 +460,11 @@ function onMessage(msg) {
     case 'state': // VOZ_ESTADOS: el servidor es el único que cambia el estado; llega con su hora y su motivo
       if (srvStates && SERVER_STATE[msg.state]) { setState(SERVER_STATE[msg.state], true); $('status').title = typeof msg.why === 'string' ? msg.why : ''; }
       break;
-    case 'interrupt': // el usuario hablo encima: se corta el audio y la boca vuelve a reposo
-      stopSpeech(); setSub('sub-avatar', ''); backdrop.show(restScene()); setState(restState()); break;
+    case 'interrupt': { // el usuario hablo encima: se corta el audio y la boca vuelve a reposo
+      // VOZ_INTERRUPCION: el servidor quiere saber hasta qué segundo sonó (para guardar solo lo oído) y cuánto tardó el corte.
+      const t = msg.id !== undefined && msg.id === speechId && player === serverPlayer ? player.time() : undefined; // la voz del navegador no tiene reloj: el servidor estima
+      stopSpeech(); if (msg.id !== undefined) socket?.send({ type: 'heard', id: msg.id, ...(typeof t === 'number' && t >= 0 ? { t: Math.round(t * 100) / 100 } : {}) }); setSub('sub-avatar', ''); backdrop.show(restScene()); setState(restState()); break;
+    }
   }
 }
 

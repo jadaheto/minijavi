@@ -3335,7 +3335,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
 
   // ---------- Voz en tiempo real (2026-12-30): estados, interrupción y arranque anticipado ----------
   /** Una sesión del dueño con modelo y herramientas de guion, y las variables de voz que se pidan (se devuelven al cerrar). */
-  const voiceRig = (flags: { states?: boolean; interrupt?: boolean; ahead?: boolean }, script: { llm: (messages: any[], n: number) => any[]; defs?: any[]; run?: (name: string, args: string, ctx: any) => Promise<any> | any }, base: any = noJev) => {
+  const voiceRig = (flags: { states?: boolean; interrupt?: boolean; ahead?: boolean; car?: boolean }, script: { llm: (messages: any[], n: number) => any[]; defs?: any[]; run?: (name: string, args: string, ctx: any) => Promise<any> | any }, base: any = noJev) => {
     const noop = () => undefined, b = base, cfg = b.cfg as any;
     const before = { voiceStates: cfg.voiceStates, voiceInterrupt: cfg.voiceInterrupt, voiceAhead: cfg.voiceAhead };
     Object.assign(cfg, { voiceStates: !!flags.states, voiceInterrupt: !!flags.interrupt, voiceAhead: !!flags.ahead });
@@ -3349,8 +3349,8 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       { enabled: false }, { enabled: false, onDone: noop, onAudit: noop, onProgress: noop, busy: () => undefined, unseen: () => [], pendingAudits: () => [], defaultModel: { label: '' } }, { enabled: false }, usage, { get: async () => undefined, logConversation: noop }, { enabled: false, canGenerate: false, newState: () => ({ title: '', kind: '', items: [], index: 0 }) },
       alerts, { prompt: () => '' }, { add: async () => undefined, analyze: async () => ({}) }, b.optout, b.guard, b.capable, b.catalog);
     const client = { readyState: 1, OPEN: 1, send: (raw: string) => msgs.push(JSON.parse(raw)), on: noop, close: noop };
-    const sess: any = { n: 1, ready: false, owner: true, car: true, history: [], finals: [], turnId: 0, clientPlaying: false, lastActivity: Date.now(), leads: 0, userTurns: 0, langs: [], lastLang: 'es', timers: [], notes: [], startedAt: Date.now(), lastTurnEnd: 0, lastStatus: 0, imageSearches: 0, leadIds: [], demos: 0, cases: 0, demo: { on: false, business: '', kind: '', turns: 0 }, suspended: false, suspendedAt: 0, waking: false, canSuspend: true, browserTts: true, lastSpoken: '', lastPlayEnd: 0, origin: '' };
-    gw.start(client, sess, null); // modo carro: no saluda; cada frase de la prueba lleva el nombre
+    const sess: any = { n: 1, ready: false, owner: true, car: flags.car !== false, history: [], finals: [], turnId: 0, clientPlaying: false, lastActivity: Date.now(), leads: 0, userTurns: 0, langs: [], lastLang: 'es', timers: [], notes: [], startedAt: Date.now(), lastTurnEnd: 0, lastStatus: 0, imageSearches: 0, leadIds: [], demos: 0, cases: 0, demo: { on: false, business: '', kind: '', turns: 0 }, suspended: false, suspendedAt: 0, waking: false, canSuspend: true, browserTts: true, lastSpoken: '', lastPlayEnd: 0, origin: '' };
+    gw.start(client, sess, null); // en modo carro no saluda y cada frase de la prueba lleva el nombre; con car: false saluda al abrir
     const partial = (text: string) => gw.onTranscript(client, sess, text, false, false, 'es');
     const hear = async (text: string, ms = 200) => { gw.onTranscript(client, sess, text, true, true, 'es'); await wait(ms); };
     const quiet = () => gw.onPlayback(client, sess, false); // el navegador terminó de sonar
@@ -3406,6 +3406,95 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const av = readFileSync(join(process.cwd(), 'public/js/avatar.js'), 'utf8');
     must(["state === 'working'", "state === 'paused'", "state === 'error'"].every((x) => av.includes(x)), 'faltan los gestos de trabajando, en pausa o error en el avatar');
     return 'tabla de transiciones; turno con herramienta; error; suspensión; apagada no existe; un solo punto cambia el estado';
+  });
+
+  await check('Voz en tiempo real: interrumpir corta el turno, deja en pausa con «para», guarda solo lo oído y no empieza ni espera consultas', async () => {
+    const { heardText, cutNote } = await import('../session/heard');
+    const { isReadTool, READ_TOOL_NAMES } = await import('../session/read-tools');
+    const { isPauseOrder } = await import('../session/session.gateway');
+    // --- Qué alcanzó a sonar
+    const segs = [{ text: 'El proyecto va bien.', from: 0, to: 2 }, { text: 'Faltan tres tareas por cerrar esta semana.', from: 2, to: 6 }, { text: 'Esto nunca sonó.', from: 6, to: 6 }];
+    must(heardText(segs, 0) === '' && heardText(segs, -1) === '' && heardText(segs, 1.99) === 'El proyecto va bien.', `frase completa: «${heardText(segs, 1.99)}»`);
+    must(heardText(segs, 4) === 'El proyecto va bien. Faltan tres tareas', `a mitad de frase se corta en palabra entera: «${heardText(segs, 4)}»`);
+    must(heardText(segs, 99) === 'El proyecto va bien. Faltan tres tareas por cerrar esta semana.', 'lo que no salió del servidor no pudo sonar');
+    must(/INTERRUMPIDA/.test(cutNote('El proyecto va bien.', 'El proyecto va bien. Faltan tres.')) && /va bien\.»/.test(cutNote('El proyecto va bien.', 'El proyecto va bien. Faltan tres.')) && /no oyó nada/.test(cutNote('', 'Hola.')) && cutNote('Hola.', 'Hola.') === '' && cutNote('', '') === '', 'nota de corte');
+    // --- Lista cerrada de consultas y órdenes de pausa
+    must(isReadTool('clima', '{"ciudad":"Sincelejo"}') && isReadTool('agenda') && !isReadTool('correo') && !isReadTool('programar') && !isReadTool('constructor') && !isReadTool('clima', '[1]') && !isReadTool('clima', '{mal'), 'lista de consultas');
+    must(['programar', 'registrar_interesado', 'musica', 'mac', 'correo', 'drive', 'buscar_web', 'leer_pagina', 'noticias', 'memoria', 'rutinas', 'generar_imagen', 'actualizar_interesado', 'tesla', 'crear_documento', 'flujo_n8n', 'cripto_papel', 'billetera'].every((n) => !READ_TOOL_NAMES.includes(n)), 'en la lista de lectura hay algo que escribe, cobra o lee texto de terceros');
+    const names = noJev.cfg.wakeWords;
+    must(isPauseOrder('para', names) && isPauseOrder('Javi, detente por favor', names) && isPauseOrder('silencio', names) && !isPauseOrder('silénciate', names) && !isPauseOrder('duérmete', names) && !isPauseOrder('para mañana tengo una cita', names), 'órdenes de pausa');
+    // --- Corte: 2 palabras bastan, su propio eco no, el historial guarda lo oído y el modelo se entera
+    const long = (msgs2: any[]) => /hora/.test(String(msgs2.at(-1)?.content)) ? [{ type: 'text', delta: 'Son las tres.' }] : [{ type: 'text', delta: 'El proyecto va muy bien encaminado. ' }, { wait: 400 }, { type: 'text', delta: 'Esta frase nunca debió salir. ' }];
+    const r = voiceRig({ interrupt: true, states: true, car: false }, { llm: long });
+    try {
+      await wait(250); r.quiet(); r.sess.lastSpoken = ''; const h0 = r.sess.history.length;
+      r.gw.onTranscript(r.client, r.sess, 'cuéntame cómo va el proyecto', true, true, 'es'); await wait(120);
+      must(/muy bien encaminado/.test(r.said()) && r.sess.turn, 'debía estar hablando');
+      r.partial('bien encaminado'); must(!r.msgs.some((x) => x.type === 'interrupt'), 'dos palabras de su propia voz no lo cortan');
+      r.partial('oye espera');
+      const cut = r.msgs.find((x) => x.type === 'interrupt');
+      must(cut && typeof cut.id === 'number' && !r.sess.turn && r.states().at(-1) === 'escuchando', `con 2 palabras debía cortar y avisar qué respuesta: ${JSON.stringify(cut)}`);
+      await wait(450);
+      must(!/nunca debió salir/.test(r.said()), 'tras el corte no se dice nada más de esa respuesta');
+      r.gw.onHeard(r.sess, cut.id, 1.2);
+      const kept = r.sess.history.slice(h0).filter((x: any) => x.role === 'assistant').map((x: any) => x.content).join('|');
+      must(/El proyecto va$/.test(kept) && !/muy/.test(kept) && !/nunca/.test(kept), `en el historial solo lo que alcanzó a sonar: «${kept}»`);
+      r.gw.onTranscript(r.client, r.sess, 'oye espera mejor dime la hora', true, true, 'es'); await wait(200);
+      const u = String(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content);
+      must(/INTERRUMPIDA/.test(u) && /proyecto va»/.test(u) && /Son las tres/.test(r.said()), `la frase siguiente debía decirle al modelo qué se oyó: ${u.slice(-200)}`);
+      r.quiet(); r.gw.onTranscript(r.client, r.sess, 'y ahora cuéntame otra vez del proyecto completo', true, true, 'es'); await wait(120);
+      must(!/INTERRUMPIDA/.test(String(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content)), 'la nota del corte se dice una sola vez');
+      // --- «para»: se detiene y queda en pausa (no suspendido); no habla por su cuenta hasta que le digan algo
+      r.gw.onTranscript(r.client, r.sess, 'para', true, false, 'es');
+      must(!r.sess.turn && r.sess.paused && !r.sess.suspended && r.states().at(-1) === 'pausado', `«para» encima debía dejarlo en pausa: ${r.states().slice(-3)}`);
+      r.gw.onTranscript(r.client, r.sess, '', true, true, 'es'); await wait(50);
+      must(!r.sess.suspended && r.sess.paused, 'el fin de frase de «para» no debía suspenderlo');
+      const n = r.msgs.filter((x) => x.type === 'say').length; r.sess.notes.push({ text: '(Aviso del taller: terminó.)' }); r.gw.pumpNotes(r.client, r.sess); await wait(150);
+      must(r.msgs.filter((x) => x.type === 'say').length === n && r.sess.notes.length === 1, 'en pausa no debía contar avisos');
+      r.partial('oye'); must(r.states().at(-1) === 'escuchando', 'al volver a hablar sale de la pausa a escuchar');
+      r.gw.onTranscript(r.client, r.sess, 'oye dime la hora', true, true, 'es'); await wait(200);
+      must(!r.sess.paused && r.msgs.filter((x) => x.type === 'say').length > n, 'con una frase nueva debía seguir');
+      // «silénciate» sigue suspendiendo
+      r.quiet(); await wait(1100); r.quiet(); r.sess.notes = []; r.gw.onTranscript(r.client, r.sess, 'cuéntame del proyecto', true, true, 'es'); await wait(100);
+      r.gw.onTranscript(r.client, r.sess, 'silénciate', true, false, 'es');
+      must(r.sess.suspended && r.states().at(-1) === 'suspendido', '«silénciate» debía seguir suspendiéndolo');
+    } finally { r.stop(); }
+    // --- Consultas: la de lectura se deja de esperar, lo que no empezó no empieza y lo que escribe termina
+    const defs = ['clima', 'guardar_nota', 'hora_actual'].map((n) => ({ type: 'function', function: { name: n, parameters: { type: 'object', properties: {} } } }));
+    const mkTools = (order: string[]) => voiceRig({ interrupt: true, car: false }, { defs, llm: (m2) => m2.at(-1)?.role === 'tool' ? [{ type: 'text', delta: 'Listo.' }] : [{ type: 'tool_calls', calls: order.map((n, i) => ({ id: `c${i}`, name: n, arguments: '{}' })) }], run: async (name) => { await wait(300); return { text: `resultado de ${name}` }; } });
+    const a = mkTools(['clima', 'guardar_nota', 'hora_actual']);
+    try {
+      await wait(250); a.quiet(); a.sess.lastSpoken = '';
+      a.gw.onTranscript(a.client, a.sess, 'mira el clima y guarda una nota', true, true, 'es'); await wait(100);
+      a.partial('no espera'); await wait(500);
+      const toolMsgs = a.sess.history.filter((x: any) => x.role === 'tool').map((x: any) => x.content);
+      must(a.ran.join() === 'clima' && /Cancelada/.test(toolMsgs[0]) && /NO se ejecutó: la persona interrumpió/.test(toolMsgs[1]) && /NO se ejecutó/.test(toolMsgs[2]) && !/Listo/.test(a.said()), `consulta en curso cancelada y las demás sin empezar: ${a.ran} ${JSON.stringify(toolMsgs)}`);
+    } finally { a.stop(); }
+    const w = mkTools(['guardar_nota', 'clima']);
+    try {
+      await wait(250); w.quiet(); w.sess.lastSpoken = '';
+      w.gw.onTranscript(w.client, w.sess, 'guarda una nota y mira el clima', true, true, 'es'); await wait(100);
+      w.partial('no espera'); await wait(500);
+      const toolMsgs = w.sess.history.filter((x: any) => x.role === 'tool').map((x: any) => x.content);
+      must(w.ran.join() === 'guardar_nota' && toolMsgs[0] === 'resultado de guardar_nota' && /NO se ejecutó/.test(toolMsgs[1]) && !/Listo/.test(w.said()), `lo que escribe termina y queda con su resultado real, pero no se dice: ${w.ran} ${JSON.stringify(toolMsgs)}`);
+    } finally { w.stop(); }
+    // --- Apagada: como siempre (3 palabras, «para» suspende, el mensaje no lleva id, el historial guarda todo lo enviado)
+    const off = voiceRig({ car: false }, { llm: long });
+    try {
+      await wait(250); off.quiet(); off.sess.lastSpoken = '';
+      off.gw.onTranscript(off.client, off.sess, 'cuéntame cómo va el proyecto', true, true, 'es'); await wait(120);
+      off.partial('oye espera'); must(!off.msgs.some((x) => x.type === 'interrupt'), 'apagada, 2 palabras no cortan');
+      off.partial('oye espera un momento'); const c2 = off.msgs.find((x) => x.type === 'interrupt');
+      must(c2 && c2.id === undefined && off.sess.cut === undefined, 'apagada, el corte es el de siempre');
+      await wait(450); must(/encaminado/.test(off.sess.history.filter((x: any) => x.role === 'assistant').at(-1)?.content ?? ''), 'apagada, el historial guarda lo enviado, como antes');
+      off.gw.onTranscript(off.client, off.sess, '', true, true, 'es'); await wait(30); off.quiet();
+      off.gw.onTranscript(off.client, off.sess, 'cuéntame del proyecto otra vez', true, true, 'es'); await wait(100);
+      off.gw.onTranscript(off.client, off.sess, 'para', true, false, 'es');
+      must(off.sess.suspended && !off.sess.paused, 'apagada, «para» suspende como siempre');
+    } finally { off.stop(); }
+    const page = readFileSync(join(process.cwd(), 'public/js/main.js'), 'utf8'), mic = readFileSync(join(process.cwd(), 'public/js/mic.js'), 'utf8');
+    must(/type: 'heard', id: msg\.id/.test(page) && /player\.time\(\)/.test(page) && /echoCancellation: true/.test(mic), 'la página debe confirmar el corte con lo que sonó, y el micrófono pedir cancelación de eco');
+    return 'qué alcanzó a sonar; 2 palabras y eco propio; nota al modelo; «para» = pausa; avisos en espera; consultas canceladas o sin empezar; lo que escribe termina; apagada igual que antes';
   });
 
   await check('Tesla: solo lectura, sin despertar el carro, con el token rotado guardado y tope diario', async () => {

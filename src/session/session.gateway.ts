@@ -51,6 +51,8 @@ import { VisitsService } from '../visits/visits.service';
 import { UsageService } from '../usage/usage.service';
 import { ElevenLabsService, TTS_SAMPLE_RATE, TtsChunk } from '../tts/elevenlabs.service';
 import { VoiceMachine, VoiceState } from './voice-state';
+import { CHARS_PER_SECOND, Seg, cutNote, heardText } from './heard';
+import { isReadTool } from './read-tools';
 
 interface Turn {
   id: number;
@@ -61,6 +63,8 @@ interface Turn {
   samples: number;       // muestras de audio ya enviadas en este turno (para encadenar los tiempos de cada frase)
   chain: Promise<void>;  // emision en orden de las frases
   spoken: string;
+  segs?: Seg[];          // VOZ_INTERRUPCION: en qué segundos suena cada frase, para saber qué alcanzó a oírse si lo cortan
+  cutAt?: number; heardT?: number; // cuándo lo cortaron y hasta qué segundo dijo el navegador que sonó
   ttsActive: number; ttsWaiters: (() => void)[]; // control de peticiones de voz simultaneas
   lang: string;          // idioma de la respuesta (el de la ultima frase del usuario)
   sceneLocked?: boolean; // una herramienta ya puso el fondo de este turno (el del clima manda sobre el del modelo)
@@ -99,6 +103,9 @@ interface Session {
   convLang?: string;     // idioma en que va la conversacion (lo fijan las frases de 3 palabras o mas)
   spec?: Spec;
   vm?: VoiceMachine;     // VOZ_ESTADOS: la unica que cambia el estado de la conversacion
+  paused?: boolean;      // VOZ_INTERRUPCION: le pidieron parar; no habla por su cuenta hasta que la persona diga algo
+  /** Última respuesta cortada: su turno, cuándo, lo que quedó en el historial y si falta decirle al modelo que no se oyó entera. */
+  cut?: { turn: Turn; at: number; entry?: { role: string; content: string }; done?: boolean; told?: boolean; measured?: boolean };
   ctxCache?: { key: string; ctx: Promise<string> }; // contexto de la base de conocimiento para la frase en curso
   specTimer?: NodeJS.Timeout;
   leads: number;         // interesados guardados en esta sesion (tope contra abuso)
@@ -172,6 +179,12 @@ const plainWords = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0
 const SUSPEND_FILLERS = new Set(['javi', 'javier', 'por', 'favor', 'ya', 'oye', 'un', 'momento', 'rato', 'ahora', 'porfa']);
 const SUSPEND_ORDERS = new Set(['silenciate', 'silencio', 'hazsilencio', 'guardasilencio', 'callate', 'para', 'parale', 'detente', 'suspendete', 'suspension',
   'modosuspension', 'entraensuspension', 'ponteensuspension', 'duermete', 'aduermete', 'adormir', 'descansa', 'pausa', 'ponteenpausa', 'dejadeescuchar', 'noescuches', 'nomeescuches']);
+/**
+ * VOZ_INTERRUPCION: dichas ENCIMA de una respuesta, estas órdenes solo la detienen y lo dejan en pausa (sigue oyendo).
+ * «silénciate», «duérmete» y las demás siguen suspendiéndolo. Fuera de una respuesta, todas se comportan como siempre.
+ */
+const PAUSE_ORDERS = new Set(['para', 'parale', 'detente', 'silencio', 'hazsilencio', 'guardasilencio', 'pausa', 'ponteenpausa', 'espera', 'esperate', 'alto']);
+export const isPauseOrder = (text: string, names: string[]) => { const w = plainWords(text); return w.length <= 6 && PAUSE_ORDERS.has(w.filter((x) => !SUSPEND_FILLERS.has(x) && !names.includes(x)).join('')); };
 const isSuspendOrder = (text: string, names: string[]) => { const w = plainWords(text); return w.length <= 6 && SUSPEND_ORDERS.has(w.filter((x) => !SUSPEND_FILLERS.has(x) && !names.includes(x)).join('')); };
 
 /** Como captar interesados. Va en sesiones publicas: el avatar existe para conseguirle clientes a Javier. */
@@ -602,7 +615,7 @@ export class SessionGateway implements OnGatewayConnection {
   /** Cuenta el siguiente aviso cuando nadie esta hablando (ni Javier ni el avatar). */
   private pumpNotes(client: WebSocket, s: Session) {
     clearTimeout(s.noteTimer);
-    if (!s.ready || !s.notes.length || s.suspended) return; // suspendido: se cuentan al despertar
+    if (!s.ready || !s.notes.length || s.suspended || s.paused) return; // suspendido: se cuentan al despertar; en pausa: cuando la persona vuelva a hablar
     if (s.turn || s.clientPlaying || s.finals.length) { s.noteTimer = setTimeout(() => this.pumpNotes(client, s), 1000); return; }
     const note = s.notes.shift()!;
     if (note.images?.length && s.gallery) { Object.assign(s.gallery, { title: 'Imágenes generadas', kind: 'generadas', items: note.images.slice(0, 8), index: 0 }); this.sendGallery(client, s, 'show'); } // tanda nueva: reemplaza a la anterior
@@ -719,6 +732,7 @@ export class SessionGateway implements OnGatewayConnection {
       // La placa de bolsillo corta lo que el avatar esta diciendo con un toque (no tiene cancelacion de eco para hacerlo con la voz).
       if (msg?.type === 'stop') { if (s.gadget && (s.turn || s.clientPlaying)) { s.clientPlaying = false; this.interrupt(client, s); } return; }
       if (msg?.type === 'wake') { if (s.suspended) { this.wake(client, s); this.greetAwake(client, s); } return; } // toque en la pantalla
+      if (msg?.type === 'heard') { this.onHeard(s, msg.id, msg.t); return; }
       if (msg?.type === 'playback') this.onPlayback(client, s, !!msg.playing);
     });
     client.on('close', () => { clearTimeout(authTimer); this.end(s); });
@@ -933,11 +947,15 @@ export class SessionGateway implements OnGatewayConnection {
       const busy = !!s.turn || s.clientPlaying;
       if (busy) {
         // El avatar esta respondiendo. Solo se interrumpe si se reconocen varias palabras (evita cortes por eco o ruido).
+        const vi = this.cfg.voiceInterrupt;
+        if (vi && isFinal && isPauseOrder(current, this.cfg.wakeWords) && !this.isEcho(s, current, true)) { this.pause(client, s); return; } // "para", "detente": solo se detiene
         if (isFinal && s.canSuspend && isSuspendOrder(current, this.cfg.wakeWords) && !this.isEcho(s, current)) { this.suspend(client, s); return; } // "para", "silénciate"
-        if (words(current) >= this.cfg.bargeInWords && !this.isEcho(s, current)) this.interrupt(client, s);
+        // Con la interrupción afinada bastan 2 palabras, pero SIEMPRE se descarta lo que suena a su propia voz por el parlante.
+        if (vi ? words(current) >= Math.min(2, this.cfg.bargeInWords) && !this.isEcho(s, current, true) : words(current) >= this.cfg.bargeInWords && !this.isEcho(s, current)) this.interrupt(client, s);
       }
       if (!(s.turn || s.clientPlaying)) {
         this.send(client, { type: 'user_partial', text: current });
+        if (s.vm?.state === 'pausado') this.mark(client, s, 'escuchando', 'volvió a hablar');
         // Arranque anticipado: si pasan 150 ms sin texto nuevo, se le pide la respuesta al modelo con lo que hay.
         // Si al confirmarse el fin de frase el texto es el mismo, esa respuesta ya va adelantada; si no, se descarta.
         clearTimeout(s.specTimer);
@@ -1017,6 +1035,8 @@ export class SessionGateway implements OnGatewayConnection {
       if (rest.length < 2) { this.greetAwake(client, s); return; }
     }
     if (s.turn || s.clientPlaying) return; // palabras sueltas mientras el avatar habla: se descartan
+    // La misma frase que lo cortó era «para» o «detente» (el corte llegó con el parcial y la orden con el final): queda en pausa.
+    if (this.cfg.voiceInterrupt && isPauseOrder(text, this.cfg.wakeWords) && s.cut && Date.now() - s.cut.at < 4000) { this.pause(client, s); return; }
     if (s.canSuspend && isSuspendOrder(text, this.cfg.wakeWords)) { this.suspend(client, s); return; }
     if (this.isEcho(s, text) && Date.now() - Math.max(s.lastTurnEnd, s.lastPlayEnd) < 6000) return; // el microfono oyo la cola de la voz del navegador
     void this.respond(client, s, text, lang).then(() => this.pumpNotes(client, s));
@@ -1244,11 +1264,58 @@ export class SessionGateway implements OnGatewayConnection {
     if (!playing && !s.turn && s.vm?.state === 'hablando') this.mark(client, s, 'escuchando', 'terminó de sonar');
   }
 
-  private interrupt(client: WebSocket, s: Session) {
+  private interrupt(client: WebSocket, s: Session, to: VoiceState = 'escuchando', why = 'interrupción') {
     this.log.log(`sesion #${s.n}: interrupcion del usuario`);
+    const turn = s.turn;
+    if (turn && this.cfg.voiceInterrupt) { turn.cutAt = Date.now(); s.cut = { turn, at: turn.cutAt }; }
     s.turn?.ctrl.abort(); s.turn = undefined; s.clientPlaying = false;
-    this.send(client, { type: 'interrupt' });
-    this.mark(client, s, 'escuchando', 'interrupción');
+    this.send(client, turn && this.cfg.voiceInterrupt ? { type: 'interrupt', id: turn.id } : { type: 'interrupt' });
+    this.mark(client, s, to, why);
+  }
+
+  /**
+   * VOZ_INTERRUPCION: «para», «detente» o «silencio» dichos encima de una respuesta. Se calla y queda en pausa: sigue
+   * oyendo (no hace falta llamarlo por su nombre), pero no cuenta avisos ni habla por su cuenta hasta que le digan algo.
+   */
+  private pause(client: WebSocket, s: Session) {
+    this.log.log(`sesion #${s.n}: en pausa`);
+    if (s.turn || s.clientPlaying) this.interrupt(client, s, 'pausado', 'pidió parar');
+    s.spec?.ctrl.abort(); s.spec = undefined; clearTimeout(s.specTimer); clearTimeout(s.noteTimer); s.finals = []; s.langs = []; s.carHeard = false; s.carDirty = false;
+    s.paused = true; s.lastActivity = Date.now();
+    this.mark(client, s, 'pausado', 'pidió parar');
+    this.usage.add('voz_pausas');
+  }
+
+  /**
+   * El navegador dice hasta qué segundo sonó la respuesta que se cortó. Con eso el historial guarda solo lo oído, y se
+   * mide cuánto tardó el corte (desde que el servidor lo ordenó hasta que el navegador confirma silencio: incluye la ida
+   * y la vuelta por la red, así que es un tope por arriba).
+   */
+  private onHeard(s: Session, id: unknown, t: unknown) {
+    const cut = s.cut;
+    if (!cut || cut.turn.id !== Number(id) || cut.measured) return;
+    cut.measured = true;
+    const ms = Date.now() - cut.at;
+    this.usage.add('voz_cortes'); this.usage.add('voz_corte_ms', ms);
+    const secs = typeof t === 'number' && Number.isFinite(t) && t >= 0 && t < 3600 ? t : undefined;
+    this.log.log(`sesion #${s.n} turno #${cut.turn.id}: corte confirmado en ${ms} ms${secs === undefined ? '' : ` (había sonado ${secs.toFixed(1)} s)`}`);
+    if (secs === undefined) return; // voz del navegador: no hay reloj; queda la estimación del servidor
+    cut.turn.heardT = secs;
+    if (cut.done) this.applyHeard(s, cut); // el turno ya había cerrado con la estimación: se corrige con el dato real
+  }
+
+  /** Deja en el historial solo lo que alcanzó a sonar de la respuesta cortada (o nada, si no sonó nada). */
+  private applyHeard(s: Session, cut: NonNullable<Session['cut']>) {
+    const turn = cut.turn, segs = turn.segs ?? [];
+    // Sin dato del navegador: lo que pudo sonar desde el primer audio hasta el corte (menos el margen con que se programa).
+    const t = turn.heardT ?? (turn.tAudio && turn.cutAt ? Math.max(0, (turn.cutAt - turn.tAudio) / 1000 - 0.15) : 0);
+    const heard = heardText(segs, t), tags = turn.tags ? turn.tags + ' ' : '';
+    if (cut.entry) {
+      if (heard) cut.entry.content = tags + heard;
+      else { const i = s.history.indexOf(cut.entry); if (i >= 0) s.history.splice(i, 1); cut.entry = undefined; }
+    } else if (heard) { cut.entry = { role: 'assistant', content: tags + heard }; s.history.push(cut.entry); }
+    cut.done = true;
+    return heard;
   }
 
   /**
@@ -1357,6 +1424,10 @@ export class SessionGateway implements OnGatewayConnection {
     const turn = this.newTurn(s);
     turn.lang = lang; if (!auto) s.userTurns++;
     this.mark(client, s, 'pensando', auto ? 'aviso automático' : 'terminó la frase');
+    if (!auto) s.paused = false;
+    // La respuesta anterior se cortó: el modelo debe saber qué alcanzó a oír la persona y qué no.
+    let cutInfo = '';
+    if (!auto && s.cut && !s.cut.told && s.cut.turn !== turn) { s.cut.told = true; if (!s.cut.done) this.applyHeard(s, s.cut); cutInfo = cutNote(s.cut.entry ? String(s.cut.entry.content).replace(TAG_ANY, ' ').replace(/\s+/g, ' ').trim() : '', s.cut.turn.spoken); }
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
     if (!auto && s.owner && !s.gadget && (!s.car || s.byName) && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
     if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: (extra.shown ?? userText).slice(0, 4000) });
@@ -1397,7 +1468,7 @@ export class SessionGateway implements OnGatewayConnection {
     // Sesion de ideas: lo que dice Javier queda anotado en la idea, y una nota recuerda el papel en cada turno.
     let ideaNote = '';
     if (!auto && s.owner && s.idea?.id && this.ideas) { void this.ideas.note(s.idea.id, 'javier', userText); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${s.idea.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si pide ordenar, organizar o estructurar lo hablado, llama ideas con accion ordenar (la sesión sigue). Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
-    const userEntry = { role: 'user', content: auto ? userText : userMsg(userText, lang) + demoNote + ideaNote + (extra.note ?? '') };
+    const userEntry = { role: 'user', content: auto ? userText : userMsg(userText, lang) + demoNote + ideaNote + (extra.note ?? '') + cutInfo };
     s.history.push(userEntry);
     // Lo mas viejo sale del historial; con el resumen encendido, lo que sale se resume en segundo plano (la voz no espera).
     const dropped = trimHistory(s.history, this.cfg.historyDigest);
@@ -1446,6 +1517,8 @@ export class SessionGateway implements OnGatewayConnection {
         for (const c of toolCalls) {
           toolsUsed.push(c.name);
           let result: string;
+          // Javier cortó la respuesta: lo que aún no empezó ya no se ejecuta (queda dicho en el historial).
+          if (this.cfg.voiceInterrupt && turn.ctrl.signal.aborted) { s.history.push({ role: 'tool', tool_call_id: c.id, content: 'NO se ejecutó: la persona interrumpió antes de que empezara.' }); continue; }
           try { // pase lo que pase, esta llamada queda con su resultado en el historial
           if (c.name === 'mirar_pantalla') result = await this.screenTool(client, s, turn, c.arguments, auto);
           else if (c.name === 'reunion') result = await this.meetingTool(client, s, turn, c.arguments, auto);
@@ -1473,9 +1546,11 @@ export class SessionGateway implements OnGatewayConnection {
           }
           else {
             if (s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'N', text: `consultó ${c.name}` });
-            const out = await this.tools.run(c.name, c.arguments, s.owner, { leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
+            const running = this.tools.run(c.name, c.arguments, s.owner, { signal: turn.ctrl.signal, leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
+            // Una consulta de solo lectura no se espera si Javier interrumpe: su resultado se descarta. Lo que cambia algo termina siempre.
+            const out = this.cfg.voiceInterrupt && isReadTool(c.name, c.arguments) ? await untilAbort(running, turn.ctrl.signal) : await running;
             if (c.name === 'buscar_imagenes' && out.gallery) s.imageSearches++;
             if (out.gallery) this.sendGallery(client, s, out.gallery);
             if (out.demo !== undefined) {
@@ -1504,7 +1579,10 @@ export class SessionGateway implements OnGatewayConnection {
             if (out.panel && !turn.ctrl.signal.aborted) this.send(client, { type: 'panel', ...out.panel });
             if (out.panel || out.tesla || out.news || out.markets) turn.sceneLocked = true; // el panel trae su propio fondo: una etiqueta [f:...] de la respuesta no lo cambia
           }
-          } catch (e) { this.log.error(`sesion #${s.n}: la herramienta ${c.name} falló: ${(e as Error).message}`); result = 'NO se pudo: la herramienta falló por un error interno. Díselo así y no inventes el resultado.'; }
+          } catch (e) {
+            if (e instanceof Cancelled) { this.usage.add('voz_consultas_canceladas'); result = 'Cancelada: la persona interrumpió antes de que terminara la consulta; el resultado no se usó.'; }
+            else { this.log.error(`sesion #${s.n}: la herramienta ${c.name} falló: ${(e as Error).message}`); result = 'NO se pudo: la herramienta falló por un error interno. Díselo así y no inventes el resultado.'; }
+          }
           this.log.log(`sesion #${s.n}: herramienta ${c.name} -> ${result.slice(0, 80)}`);
           s.history.push({ role: 'tool', tool_call_id: c.id, content: result });
         }
@@ -1553,8 +1631,9 @@ export class SessionGateway implements OnGatewayConnection {
     if (!text || turn.ctrl.signal.aborted) return;
     const first = !turn.spoken;
     turn.spoken += (turn.spoken ? ' ' : '') + text;
+    const seg: Seg = { text, from: 0, to: 0 }; (turn.segs ??= []).push(seg);
     if (s.browserTts) { // habla el navegador: va el texto y el lo dice con su propia voz
-      turn.chain = turn.chain.then(() => { if (turn.ctrl.signal.aborted) return; turn.tAudio ??= Date.now(); this.speaking(client, s); this.send(client, { type: 'say', id: turn.id, text, lang: turn.lang }); });
+      turn.chain = turn.chain.then(() => { if (turn.ctrl.signal.aborted) return; turn.tAudio ??= Date.now(); this.speaking(client, s); const i = turn.segs!.indexOf(seg); seg.from = i > 0 ? turn.segs![i - 1].to : 0; seg.to = seg.from + text.length / CHARS_PER_SECOND; this.send(client, { type: 'say', id: turn.id, text, lang: turn.lang }); });
       return;
     }
     const buf: TtsChunk[] = [];
@@ -1576,12 +1655,13 @@ export class SessionGateway implements OnGatewayConnection {
       .finally(() => { done = true; wake?.(); });
     turn.chain = turn.chain.then(async () => {
       const offset = turn.samples / TTS_SAMPLE_RATE; // los tiempos de ElevenLabs son relativos a cada frase
+      seg.from = seg.to = offset;
       for (;;) {
         while (buf.length) {
           const c = buf.shift()!;
           if (turn.ctrl.signal.aborted) return;
           turn.tAudio ??= Date.now(); this.speaking(client, s);
-          turn.samples += Buffer.byteLength(c.audio, 'base64') / 2;
+          turn.samples += Buffer.byteLength(c.audio, 'base64') / 2; seg.to = turn.samples / TTS_SAMPLE_RATE;
           const align = c.align && { chars: [...c.align.chars], starts: c.align.starts.map((t) => t + offset), ends: c.align.ends.map((t) => t + offset) };
           if (align && align.chars.length && !spaced) { spaced = true; align.chars.unshift(' '); align.starts.unshift(align.starts[0]); align.ends.unshift(align.starts[0]); }
           if (s.gadget) { if (!(await this.sayGadget(client, turn, c.audio, align, s.gadgetRate ?? TTS_SAMPLE_RATE))) return; continue; }
@@ -1598,7 +1678,9 @@ export class SessionGateway implements OnGatewayConnection {
     const aborted = turn.ctrl.signal.aborted;
     if (!aborted && turn.mouth) { const keys = turn.mouth.close(turn.samples / TTS_SAMPLE_RATE); if (keys.length) this.send(client, { type: 'mouth', id: turn.id, k: keys }); } // la boca vuelve a reposo
     if (!aborted) this.send(client, { type: 'speech_end', id: turn.id });
-    if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
+    const cut = aborted && this.cfg.voiceInterrupt && s.cut?.turn === turn ? s.cut : undefined;
+    if (cut) { const heard = this.applyHeard(s, cut); this.log.log(`sesion #${s.n} turno #${turn.id}: cortado; en el historial queda lo que sonó (${heard.length} de ${turn.spoken.length} caracteres)`); }
+    else if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
     if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
     if (turn.spoken && canType(s)) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
     if (s.turn === turn) { s.turn = undefined; const st = s.vm?.state; if (!aborted && (st === 'pensando' || st === 'trabajando' || (st === 'hablando' && !turn.tAudio))) this.mark(client, s, 'escuchando', 'no hubo nada que decir'); }
@@ -1724,6 +1806,18 @@ export class SessionGateway implements OnGatewayConnection {
       if (tiles.length) client.send(JSON.stringify({ type: 'mini', tiles, seconds: MINI_SECONDS }));
     }
   }
+}
+
+/** Javier interrumpió mientras se esperaba una consulta de solo lectura. */
+class Cancelled extends Error { constructor() { super('cancelada'); } }
+/** Espera `p`, pero deja de esperar (y falla con Cancelled) si la señal se corta antes. Lo que `p` estuviera haciendo termina solo. */
+function untilAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) { p.catch(() => undefined); return Promise.reject(new Cancelled()); }
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => { p.catch(() => undefined); reject(new Cancelled()); };
+    signal.addEventListener('abort', stop, { once: true });
+    p.then((v) => { signal.removeEventListener('abort', stop); resolve(v); }, (e) => { signal.removeEventListener('abort', stop); reject(e); });
+  });
 }
 
 /** Mensajes de panel que la app de Mac recibe también resumidos en tarjetas, y cuánto duran en pantalla. */

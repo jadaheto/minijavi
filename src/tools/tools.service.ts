@@ -107,6 +107,8 @@ export interface AttachItem { n: number; id: string; name: string; bytes: number
 /** La conversación es un chat escrito sin pantalla (Telegram o el WhatsApp del dueño). */
 export const isChat = (ctx: { source?: string }) => ctx.source === 'telegram' || ctx.source === 'whatsapp';
 export interface ToolContext { /** Interesados registrados en esta conversacion (para anotarles algo, como que pidieron precio). */ leadIds?: number[];
+  /** Se corta si la persona interrumpe la respuesta (VOZ_INTERRUPCION): una herramienta larga puede mirarla para no seguir. */
+  signal?: AbortSignal;
   origin: string; music?: MusicState; gallery?: GalleryState;
   /** En esta conversacion se puede ofrecer subir el documento del negocio a la demo (hay pantalla y la funcion esta activa). */
   canUpload?: boolean;
