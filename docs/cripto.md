@@ -110,6 +110,13 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - Presupuesto de GeckoTerminal (tope propio de 8 consultas por minuto): cada vuelta usa 1 consulta para la lista, 2 por
   token revisado (máximo 2 tokens) y 2 por posición abierta. Si no alcanza, lo que falta queda para la vuelta siguiente.
 - `CRIPTO_ESCUCHA=0` apaga la escucha; `CRIPTO_PAPEL_AUTO=0` apaga el papel automático.
+- **«¿Por qué no analiza nada?»** (2026-12-30): el estado de la escucha dice el motivo. «Hoy» se cuenta desde la base
+  (día del negocio), así que un despliegue no lo pone en cero: vueltas, descartados al revisar su ficha agrupados por
+  motivo, analizados por color, abiertas y cerradas. Y la **última vuelta** se desglosa: cuántos tokens traía la lista,
+  cuántos ya estaban vistos (uno analizado no se repite en 7 días; uno descartado, en 24 h), cuántos cayeron en el primer
+  filtro y por qué (liquidez, muy nuevo, más de `CRIPTO_ESCUCHA_MAX_DIAS`), cuántas fichas se revisaron (máximo 2 por
+  vuelta) y cuántos quedaron en espera. También avisa si ya se llegó al tope de análisis del día. Los topes del fusible
+  (pool, costo de entrar y salir) NO filtran qué se analiza: solo actúan al abrir una posición tras un verde.
 - **Panel «Posiciones en papel»** (en la página, al decir «muéstrame mis posiciones en papel»): resumen (abiertas,
   cerradas, neto en papel, % con ganancia, avance hacia las 50 cerradas), una tarjeta por posición abierta con la gráfica
   del precio desde la entrada (velas de GeckoTerminal cada 15 min o cada hora; la línea punteada es el precio de entrada;

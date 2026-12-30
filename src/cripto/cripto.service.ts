@@ -35,7 +35,7 @@ import { DEFAULT_STRATEGY, LimitsState, LimitsStore } from './limits.store';
 import { Jupiter } from './jupiter.client';
 import { FirmanteClient } from './firmante.client';
 import * as QRCode from 'qrcode';
-import { EXIT_TEXT, ExitReason, PaperStats, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
+import { EXIT_TEXT, ExitReason, PaperStats, PoolLite, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
 export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number; candles: Partial<Record<'1h' | '24h' | '7d', Candle[]>> }
@@ -698,6 +698,28 @@ export class CriptoService implements OnModuleInit {
   private misses = new Map<number, number>();
   private today = { key: '', rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} as Record<string, number> };
   private lastRound = ''; private lastError = '';
+  /**
+   * Vueltas del día y el desglose de la ÚLTIMA vuelta. Van a `meta` para que un despliegue no los borre (antes todo el
+   * «hoy» vivía en memoria: tras desplegar decía «0 analizados» aunque hubiera analizado). El día es el del negocio.
+   */
+  private rounds: { day: string; n: number; last: ListenRound | null } = { day: '', n: 0, last: null };
+  private roundsLoaded = false;
+  private localDay(at = new Date()) { return new Intl.DateTimeFormat('en-CA', { timeZone: this.cfg.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at); }
+  /** La medianoche de hoy en la hora del negocio, como instante ISO (para contar «hoy» en la base). */
+  private dayStart(at = new Date()): string {
+    const [h, m, s] = new Intl.DateTimeFormat('en-GB', { timeZone: this.cfg.timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(at).split(':').map(Number);
+    return new Date(Math.floor(at.getTime() / 1000) * 1000 - ((h * 60 + m) * 60 + s) * 1000).toISOString();
+  }
+  private get roundsKey() { return `cripto_escucha_vueltas:${this.cfg.businessId}`; }
+  private async loadRounds() {
+    if (this.roundsLoaded || !this.db) return; this.roundsLoaded = true;
+    try { const v = JSON.parse((await this.db.query<{ value: string }>('SELECT value FROM meta WHERE key = $1', [this.roundsKey]))[0]?.value ?? 'null'); if (v && typeof v.day === 'string' && Number.isFinite(v.n)) this.rounds = { day: v.day, n: Number(v.n), last: v.last ?? null }; } catch { /* sin dato guardado: empieza en cero */ }
+  }
+  private async saveRound(r: ListenRound) {
+    const day = this.localDay(new Date(r.at));
+    this.rounds = { day, n: (this.rounds.day === day ? this.rounds.n : 0) + 1, last: r };
+    try { await this.db?.query('INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [this.roundsKey, JSON.stringify(this.rounds)]); } catch { /* el conteo no puede tumbar la escucha */ }
+  }
 
   private quiet(at = new Date()): boolean {
     const [from, to] = this.cfg.noticesQuiet; if (from === to) return false;
@@ -736,21 +758,34 @@ export class CriptoService implements OnModuleInit {
     if (this.cfg.criptoListenPerDay <= 0 || (this.autoDay.key === new Date(now).toISOString().slice(0, 10) && this.autoDay.n >= this.cfg.criptoListenPerDay)) return { checked: 0 };
     if (this.gecko.room() < 4) return { checked: 0 };
     this.count('rounds');
+    await this.loadRounds();
     const pools = readPools(await this.gecko.trending(this.round++ % 2 ? '6h' : '1h'), now);
     this.count('pools', pools.length);
+    const round: ListenRound = { at: new Date(now).toISOString(), list: pools.length, seen: 0, pre: {}, checked: 0, filtered: 0, analyzed: 0, waiting: 0 };
+    try { return await this.listenRound(pools, round, now); } finally { await this.saveRound(round); }
+  }
+  private async listenRound(pools: PoolLite[], round: ListenRound, now: number): Promise<{ analyzed?: Analysis; checked: number }> {
+    if (!this.db) return { checked: 0 };
     const seen = new Set((await this.db.query<{ mint: string }>("SELECT mint FROM cripto_seen WHERE business = $1 AND ((stage = 'analizado' AND at >= $2) OR at >= $3)",
       [this.cfg.businessId, new Date(now - 7 * 86_400_000).toISOString(), new Date(now - 86_400_000).toISOString()])).map((r) => r.mint));
-    const fresh = pools.filter((p) => !seen.has(p.mint) && !prefilter(p, this.cfg.criptoListenRules));
+    // Cada pool de la lista: ya visto (no se repite), fuera por el primer filtro (con su motivo) o candidato de esta vuelta.
+    const fresh: PoolLite[] = [];
+    for (const p of pools) {
+      if (seen.has(p.mint)) { round.seen++; continue; }
+      const why = prefilter(p, this.cfg.criptoListenRules);
+      if (why) round.pre[why] = (round.pre[why] ?? 0) + 1; else fresh.push(p);
+    }
+    round.waiting = fresh.length;
     let checked = 0;
     for (const p of fresh) {
       if (checked >= 2 || this.gecko.room() < 2) break;
-      checked++;
+      checked++; round.checked++; round.waiting--;
       const snap = await this.gecko.snapshot(p.mint);
       const why = tokenFilter(snap, this.cfg.criptoListenRules);
-      if (why) { this.count('filtered'); await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason) VALUES ($1, $2, $3, $4, 'filtrado', $5)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), snap?.name ?? p.name, why]); continue; }
+      if (why) { this.count('filtered'); round.filtered++; await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason) VALUES ($1, $2, $3, $4, 'filtrado', $5)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), snap?.name ?? p.name, why]); continue; }
       this.count('passed');
       const a = await this.analyze(p.mint, undefined, { auto: true });
-      this.count('analyzed'); this.today.lights[a.verdict.light] = (this.today.lights[a.verdict.light] ?? 0) + 1;
+      this.count('analyzed'); round.analyzed++; this.today.lights[a.verdict.light] = (this.today.lights[a.verdict.light] ?? 0) + 1;
       await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason, analysis_id) VALUES ($1, $2, $3, $4, 'analizado', $5, $6)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), a.evidence.gecko?.name ?? p.name, a.verdict.light, a.row ?? null]);
       await this.afterListen(a);
       return { analyzed: a, checked };
@@ -891,9 +926,19 @@ ${a.mint}${link}`,
   async listenStatus() {
     const recent = this.db ? await this.db.query<{ at: string; mint: string; name: string; stage: string; reason: string; analysis_id: number | null }>(
       'SELECT at, mint, name, stage, reason, analysis_id FROM cripto_seen WHERE business = $1 ORDER BY at DESC, id DESC LIMIT 15', [this.cfg.businessId]) : [];
-    const key = new Date().toISOString().slice(0, 10);
+    // «Hoy» sale de la base (día del negocio), no de la memoria: sobrevive a los despliegues.
+    await this.loadRounds();
+    const day = this.localDay(), since = this.dayStart();
+    const seenToday = this.db ? await this.db.query<{ stage: string; reason: string }>('SELECT stage, reason FROM cripto_seen WHERE business = $1 AND at >= $2 LIMIT 2000', [this.cfg.businessId, since]) : [];
+    const paperToday = this.db ? await this.db.query<{ at_in: string | null; at_out: string | null; status: string }>("SELECT at_in, at_out, status FROM cripto_paper WHERE business = $1 AND origin = 'auto' AND (at_in >= $2 OR at_out >= $3) LIMIT 500", [this.cfg.businessId, since, since]) : [];
+    const lights: Record<string, number> = {}, why: Record<string, number> = {};
+    for (const r of seenToday) { if (r.stage === 'analizado') lights[r.reason] = (lights[r.reason] ?? 0) + 1; else { const k = filterBucket(r.reason); why[k] = (why[k] ?? 0) + 1; } }
+    const today = { key: day, rounds: this.rounds.day === day ? this.rounds.n : 0, pools: this.today.pools, passed: this.today.passed,
+      filtered: seenToday.filter((r) => r.stage !== 'analizado').length, analyzed: seenToday.filter((r) => r.stage === 'analizado').length,
+      opened: paperToday.filter((x) => !!x.at_in && x.at_in >= since).length, closed: paperToday.filter((x) => x.status === 'cerrada' && !!x.at_out && x.at_out >= since).length,
+      lights, why, last: this.rounds.last, capped: this.autoDay.key === new Date().toISOString().slice(0, 10) && this.autoDay.n >= this.cfg.criptoListenPerDay };
     return { on: this.cfg.criptoListen, paused: await this.paused(), paperAuto: this.cfg.criptoPaperAuto, everyMin: this.cfg.criptoListenMin, perDay: this.cfg.criptoListenPerDay,
-      rules: this.cfg.criptoListenRules, paperRules: this.cfg.criptoPaperRules, today: this.today.key === key ? this.today : { ...this.today, key, rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} },
+      rules: this.cfg.criptoListenRules, paperRules: this.cfg.criptoPaperRules, today,
       lastRound: this.lastRound, lastError: this.lastError, recent, paper: await this.autoStats(), fast: { everyS: this.cfg.criptoWatchS > 0 && this.cfg.criptoQuotes ? this.cfg.criptoWatchS : 0, ...this.fastStats } };
   }
 
@@ -914,7 +959,8 @@ ${a.mint}${link}`,
     const t = st.today, p = st.paper;
     const state = !st.on ? 'La escucha está apagada (CRIPTO_ESCUCHA=0).' : st.paused ? 'La escucha está EN PAUSA.' : `La escucha está encendida: mira cada ${st.everyMin} min, hasta ${st.perDay} análisis al día.`;
     const lights = Object.entries(t.lights).map(([k, v]) => `${v} ${k}`).join(', ');
-    const today = `Hoy: ${t.rounds} vueltas, ${t.filtered} descartados por el filtro, ${t.analyzed} analizados${lights ? ` (${lights})` : ''}, ${t.opened} abiertas y ${t.closed} cerradas en papel.`;
+    const whys = Object.entries(t.why).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} por ${k}`).join(', ');
+    const today = `Hoy: ${t.rounds} vueltas, ${t.filtered} descartados al revisar su ficha${whys ? ` (${whys})` : ''}, ${t.analyzed} analizados${lights ? ` (${lights})` : ''}, ${t.opened} abiertas y ${t.closed} cerradas en papel.${t.capped ? ' Ya se llegó al tope de análisis de hoy: no analiza más hasta mañana.' : ''} ${roundText(t.last, this.cfg.timezone)}`;
     const paper = p.closed || p.open
       ? `Papel automático: ${p.open} abiertas, ${p.closed} cerradas, ganancia neta en papel ${p.net} USD${p.realCount ? ` (con cotizaciones reales de Jupiter: ${p.realNet} USD en ${p.realCount})` : ''}, ${p.winRate ?? 0} % con ganancia, peor racha ${p.worstStreak} pérdidas seguidas. ${p.ready ? `Ya cumple la condición acordada (${p.need} cerradas con ganancia neta positiva): se puede conversar la etapa de dinero real, que necesita su propio plan.` : `Condición para pensar en dinero real: ${p.need} cerradas con ganancia neta positiva (van ${p.closed}).`}`
       : 'Papel automático: todavía ninguna posición.';
@@ -1105,4 +1151,40 @@ ${a.mint}${link}`,
     this.running.set(clean, job);
     return job;
   }
+}
+
+/** Qué pasó con la lista de tendencias en una vuelta de la escucha. */
+export interface ListenRound {
+  at: string;
+  /** Pools que traía la lista. */
+  list: number;
+  /** Ya vistos antes (analizados en 7 días o descartados en 24 h): no se repiten. */
+  seen: number;
+  /** Fuera por el primer filtro, por motivo. */
+  pre: Record<string, number>;
+  /** Fichas revisadas en esta vuelta (máximo 2), y de esas cuántas se descartaron o se analizaron. */
+  checked: number; filtered: number; analyzed: number;
+  /** Candidatos que pasaron el primer filtro y quedaron para la vuelta siguiente. */
+  waiting: number;
+}
+
+/** Agrupa el motivo de un descarte (trae cifras que cambian) en pocas clases, para contarlos. */
+export function filterBucket(reason: string): string {
+  const r = reason.toLowerCase();
+  if (/emisi[oó]n/.test(r)) return 'autoridad de emisión abierta o sin dato';
+  if (/congelar/.test(r)) return 'autoridad de congelar abierta o sin dato';
+  if (/10 mayores/.test(r)) return 'los 10 mayores concentran demasiado o sin dato';
+  if (/honeypot/.test(r)) return 'marcado como honeypot';
+  if (/liquidez/.test(r)) return 'poca liquidez';
+  if (/no conoce/.test(r)) return 'sin ficha en GeckoTerminal';
+  return reason.slice(0, 60) || 'otro motivo';
+}
+
+/** La última vuelta, dicha para una persona. */
+export function roundText(r: ListenRound | null | undefined, tz = 'America/Bogota'): string {
+  if (!r) return 'Aún no hay ninguna vuelta registrada.';
+  const pre = Object.entries(r.pre).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} fuera porque ${k}`).join(', ');
+  const hour = new Date(r.at).toLocaleTimeString('es-CO', { timeZone: tz, hour: '2-digit', minute: '2-digit' });
+  const done = r.checked ? `${r.checked} con la ficha revisada (${r.analyzed} analizados, ${r.filtered} descartados)` : 'ninguno nuevo por revisar';
+  return `Última vuelta (${hour}): ${r.list} tokens en tendencia: ${r.seen} ya vistos antes${pre ? `, ${pre}` : ''}; ${done}${r.waiting ? `, ${r.waiting} en espera para la vuelta siguiente` : ''}.`;
 }

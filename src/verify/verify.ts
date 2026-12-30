@@ -1312,6 +1312,17 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must(sent.length === 1 && /VERDE/.test(sent[0]) && /no una recomendación/.test(sent[0]) && /Abrí en PAPEL/.test(sent[0]) && notices.some((n) => n.title === 'Escucha: verde' && n.untrusted), 'aviso por Telegram y al centro de avisos');
       const r2 = await svc.listen();
       must(!r2.analyzed, 'lo ya mirado no se repite');
+      // El estado sale de la base y de lo guardado en `meta`: dice por qué no se analizó cada cosa y sobrevive a un despliegue.
+      const st1 = await svc.listenStatus(), tx1 = svc.listenText(st1);
+      must(st1.today.rounds === 2 && st1.today.analyzed === 1 && st1.today.filtered === 1 && st1.today.lights.verde === 1 && st1.today.opened === 1 && Object.keys(st1.today.why).some((k: string) => /10 mayores/.test(k)), `el «hoy» cuenta desde la base: ${JSON.stringify(st1.today)}`);
+      must(st1.today.last && st1.today.last.seen === 2 && st1.today.last.checked === 0 && Object.keys(st1.today.last.pre).some((k: string) => /menos de 6 horas/.test(k)), `la última vuelta dice cuántos ya estaban vistos y cuántos cayeron en el primer filtro: ${JSON.stringify(st1.today.last)}`);
+      must(/2 vueltas/.test(tx1) && /1 analizados \(1 verde\)/.test(tx1) && /Última vuelta/.test(tx1) && /2 ya vistos antes/.test(tx1) && /ninguno nuevo por revisar/.test(tx1), `el texto para Javier lo explica: ${tx1.slice(0, 400)}`);
+      const { roundText, filterBucket } = await import('../cripto/cripto.service');
+      must(/Aún no hay/.test(roundText(null)) && filterBucket('los 10 mayores tienen 55 % (tope 40 %)') === filterBucket('los 10 mayores tienen 71 % (tope 40 %)') && filterBucket('liquidez menor a 20000 USD') === 'poca liquidez', 'los motivos se agrupan aunque traigan cifras distintas');
+      // Tras un «despliegue» (memoria en blanco), el conteo sigue.
+      svc.today = { key: '', rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} }; svc.rounds = { day: '', n: 0, last: null }; svc.roundsLoaded = false;
+      const st2 = await svc.listenStatus();
+      must(st2.today.rounds === 2 && st2.today.analyzed === 1 && st2.today.filtered === 1 && st2.today.last?.seen === 2, `con la memoria en blanco el «hoy» no vuelve a cero: ${JSON.stringify(st2.today).slice(0, 300)}`);
       // 3) Vigilancia: la liquidez cae → un aviso, una sola vez; luego −35 % → se cierra sola.
       state.liq = 20000; await svc.watchOpen(); await svc.watchOpen();
       must(sent.filter((t) => /liquidez cayó/.test(t)).length === 1, 'la caída de liquidez se avisa una vez');
