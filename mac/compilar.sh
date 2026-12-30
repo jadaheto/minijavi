@@ -22,4 +22,4 @@ iconutil -c icns "$SET" -o "$APP/Contents/Resources/Javi.icns"; rm -rf "$SET"
 # sin él, macOS le entrega SILENCIO a la página aunque el permiso figure concedido (visto el 2026-12-22).
 codesign --force --options runtime --entitlements Javi.entitlements --sign - "$APP"
 echo "Lista: $(pwd)/$APP  →  $URL"
-if [ "$1" = "instalar" ]; then mkdir -p "$HOME/Applications"; rm -rf "$HOME/Applications/Javi.app"; cp -R "$APP" "$HOME/Applications/"; echo "Instalada en ~/Applications/Javi.app"; fi
+if [ "$1" = "instalar" ]; then mkdir -p "$HOME/Applications"; rm -rf "$HOME/Applications/Javi.app"; cp -R "$APP" "$HOME/Applications/"; rm -rf "$APP"; echo "Instalada en ~/Applications/Javi.app (sin dejar otra copia en build/)"; fi # una sola «Javi» en el Mac: dos copias iguales y el sistema abre cualquiera
