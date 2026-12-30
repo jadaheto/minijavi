@@ -35,7 +35,7 @@ import { DEFAULT_STRATEGY, LimitsState, LimitsStore } from './limits.store';
 import { Jupiter } from './jupiter.client';
 import { FirmanteClient } from './firmante.client';
 import * as QRCode from 'qrcode';
-import { EXIT_TEXT, ExitReason, PaperStats, PoolLite, exitFor, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
+import { EXIT_TEXT, ExitReason, PaperStats, PoolLite, RETRY_MAX, exitFor, missingData, seenSet, paperStats, prefilter, readPools, tokenFilter, watchAlerts } from './listen';
 import { Ballot, EVIDENCE_TOOLS, Evidence, VoterId, ballotsText, buildEvidence, parseVote, tally, votePrompt } from './committee';
 
 export interface Analysis { id: string; mint: string; at: string; seconds: number; evidence: Evidence; ballots: Ballot[]; verdict: Verdict; text: string; row?: number; candles: Partial<Record<'1h' | '24h' | '7d', Candle[]>> }
@@ -766,8 +766,8 @@ export class CriptoService implements OnModuleInit {
   }
   private async listenRound(pools: PoolLite[], round: ListenRound, now: number): Promise<{ analyzed?: Analysis; checked: number }> {
     if (!this.db) return { checked: 0 };
-    const seen = new Set((await this.db.query<{ mint: string }>("SELECT mint FROM cripto_seen WHERE business = $1 AND ((stage = 'analizado' AND at >= $2) OR at >= $3)",
-      [this.cfg.businessId, new Date(now - 7 * 86_400_000).toISOString(), new Date(now - 86_400_000).toISOString()])).map((r) => r.mint));
+    const seen = seenSet(await this.db.query<{ mint: string; stage: string; at: string; reason: string }>('SELECT mint, stage, at, reason FROM cripto_seen WHERE business = $1 AND at >= $2 LIMIT 5000',
+      [this.cfg.businessId, new Date(now - 7 * 86_400_000).toISOString()]), now);
     // Cada pool de la lista: ya visto (no se repite), fuera por el primer filtro (con su motivo) o candidato de esta vuelta.
     const fresh: PoolLite[] = [];
     for (const p of pools) {
@@ -782,7 +782,8 @@ export class CriptoService implements OnModuleInit {
       checked++; round.checked++; round.waiting--;
       const snap = await this.gecko.snapshot(p.mint);
       const why = tokenFilter(snap, this.cfg.criptoListenRules);
-      if (why) { this.count('filtered'); round.filtered++; await this.db.query("INSERT INTO cripto_seen (business, mint, at, name, stage, reason) VALUES ($1, $2, $3, $4, 'filtrado', $5)", [this.cfg.businessId, p.mint, new Date(now).toISOString(), snap?.name ?? p.name, why]); continue; }
+      // Un dato que falta no es un riesgo visto: queda «sin dato» y se vuelve a mirar en una hora (hasta 3 veces al día).
+      if (why) { this.count('filtered'); round.filtered++; await this.db.query('INSERT INTO cripto_seen (business, mint, at, name, stage, reason) VALUES ($1, $2, $3, $4, $5, $6)', [this.cfg.businessId, p.mint, new Date(now).toISOString(), snap?.name ?? p.name, missingData(why) ? 'sin_dato' : 'filtrado', why]); continue; }
       this.count('passed');
       const a = await this.analyze(p.mint, undefined, { auto: true });
       this.count('analyzed'); round.analyzed++; this.today.lights[a.verdict.light] = (this.today.lights[a.verdict.light] ?? 0) + 1;
@@ -932,7 +933,7 @@ ${a.mint}${link}`,
     const seenToday = this.db ? await this.db.query<{ stage: string; reason: string }>('SELECT stage, reason FROM cripto_seen WHERE business = $1 AND at >= $2 LIMIT 2000', [this.cfg.businessId, since]) : [];
     const paperToday = this.db ? await this.db.query<{ at_in: string | null; at_out: string | null; status: string }>("SELECT at_in, at_out, status FROM cripto_paper WHERE business = $1 AND origin = 'auto' AND (at_in >= $2 OR at_out >= $3) LIMIT 500", [this.cfg.businessId, since, since]) : [];
     const lights: Record<string, number> = {}, why: Record<string, number> = {};
-    for (const r of seenToday) { if (r.stage === 'analizado') lights[r.reason] = (lights[r.reason] ?? 0) + 1; else { const k = filterBucket(r.reason); why[k] = (why[k] ?? 0) + 1; } }
+    for (const r of seenToday) { if (r.stage === 'analizado') lights[r.reason] = (lights[r.reason] ?? 0) + 1; else { const k = r.stage === 'sin_dato' ? `dato faltante en GeckoTerminal (se reintenta hasta ${RETRY_MAX} veces)` : filterBucket(r.reason); why[k] = (why[k] ?? 0) + 1; } }
     const today = { key: day, rounds: this.rounds.day === day ? this.rounds.n : 0, pools: this.today.pools, passed: this.today.passed,
       filtered: seenToday.filter((r) => r.stage !== 'analizado').length, analyzed: seenToday.filter((r) => r.stage === 'analizado').length,
       opened: paperToday.filter((x) => !!x.at_in && x.at_in >= since).length, closed: paperToday.filter((x) => x.status === 'cerrada' && !!x.at_out && x.at_out >= since).length,
@@ -1158,7 +1159,7 @@ export interface ListenRound {
   at: string;
   /** Pools que traía la lista. */
   list: number;
-  /** Ya vistos antes (analizados en 7 días o descartados en 24 h): no se repiten. */
+  /** Ya vistos antes (analizados en 7 días, descartados en 24 h o sin dato hace menos de una hora): no se repiten. */
   seen: number;
   /** Fuera por el primer filtro, por motivo. */
   pre: Record<string, number>;

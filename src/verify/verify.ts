@@ -1318,6 +1318,17 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       must(st1.today.last && st1.today.last.seen === 2 && st1.today.last.checked === 0 && Object.keys(st1.today.last.pre).some((k: string) => /menos de 6 horas/.test(k)), `la última vuelta dice cuántos ya estaban vistos y cuántos cayeron en el primer filtro: ${JSON.stringify(st1.today.last)}`);
       must(/2 vueltas/.test(tx1) && /1 analizados \(1 verde\)/.test(tx1) && /Última vuelta/.test(tx1) && /2 ya vistos antes/.test(tx1) && /ninguno nuevo por revisar/.test(tx1), `el texto para Javier lo explica: ${tx1.slice(0, 400)}`);
       const { roundText, filterBucket } = await import('../cripto/cripto.service');
+      // Un dato que falta no es un riesgo: se reintenta en una hora, hasta 3 veces al día; un riesgo visto espera 24 h; lo analizado, 7 días.
+      const { seenSet, missingData, RETRY_MAX } = await import('../cripto/listen');
+      must(missingData('no se sabe cuánto tienen los 10 mayores') && missingData('no se sabe si la autoridad de emisión está cerrada') && missingData('GeckoTerminal no conoce el token') && !missingData('la autoridad de emisión sigue abierta') && !missingData('los 10 mayores tienen 64 % (tope 40 %)'), 'distingue dato faltante de riesgo visto');
+      const T0 = Date.parse('2026-12-30T12:00:00Z'), ago = (min: number) => new Date(T0 - min * 60_000).toISOString();
+      const ss = (rows: any[]) => seenSet(rows, T0);
+      must(ss([{ mint: 'A', stage: 'sin_dato', at: ago(30) }]).has('A') && !ss([{ mint: 'A', stage: 'sin_dato', at: ago(61) }]).has('A'), 'sin dato: se salta la primera hora y luego se vuelve a mirar');
+      must(RETRY_MAX === 3 && ss([{ mint: 'A', stage: 'sin_dato', at: ago(400) }, { mint: 'A', stage: 'sin_dato', at: ago(300) }, { mint: 'A', stage: 'sin_dato', at: ago(200) }]).has('A') && !ss([{ mint: 'A', stage: 'sin_dato', at: ago(1500) }, { mint: 'A', stage: 'sin_dato', at: ago(300) }, { mint: 'A', stage: 'sin_dato', at: ago(200) }]).has('A'), 'tras 3 intentos en 24 h se deja hasta que pasen');
+      must(ss([{ mint: 'B', stage: 'filtrado', at: ago(600) }]).has('B') && !ss([{ mint: 'B', stage: 'filtrado', at: ago(1500) }]).has('B') && ss([{ mint: 'C', stage: 'analizado', at: ago(6 * 1440) }]).has('C') && !ss([{ mint: 'C', stage: 'analizado', at: ago(8 * 1440) }]).has('C'), 'un riesgo visto espera 24 h y lo analizado 7 días, como antes');
+      must(!ss([{ mint: 'D', stage: 'filtrado', reason: 'no se sabe cuánto tienen los 10 mayores', at: ago(120) }]).has('D'), 'los «no se sabe» guardados antes de este cambio también se reintentan');
+      const lsrc = readFileSync(join(process.cwd(), 'src/cripto/cripto.service.ts'), 'utf8');
+      must(/missingData\(why\) \? 'sin_dato' : 'filtrado'/.test(lsrc) && /seenSet\(await this\.db\.query/.test(lsrc), 'la escucha guarda «sin dato» aparte y decide lo ya visto con esa regla');
       must(/Aún no hay/.test(roundText(null)) && filterBucket('los 10 mayores tienen 55 % (tope 40 %)') === filterBucket('los 10 mayores tienen 71 % (tope 40 %)') && filterBucket('liquidez menor a 20000 USD') === 'poca liquidez', 'los motivos se agrupan aunque traigan cifras distintas');
       // Tras un «despliegue» (memoria en blanco), el conteo sigue.
       svc.today = { key: '', rounds: 0, pools: 0, passed: 0, filtered: 0, analyzed: 0, opened: 0, closed: 0, lights: {} }; svc.rounds = { day: '', n: 0, last: null }; svc.roundsLoaded = false;

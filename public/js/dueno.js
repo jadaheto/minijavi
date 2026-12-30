@@ -1028,9 +1028,9 @@ async function loadCripto(keep) {
       + (L.lastError ? ` Último error: ${L.lastError}` : '');
     const tog = async (accion) => { $('cr-msg').textContent = 'Un momento…'; const x = await api('cripto/escucha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion }) }); await loadCripto(true); $('cr-msg').textContent = x.ok ? (accion === 'pausar' ? 'Escucha en pausa. Las posiciones abiertas se siguen vigilando.' : 'Escucha reanudada.') : `No se pudo (${x.status}).`; };
     $('cr-listen-actions').replaceChildren(...(L.on ? [b(L.paused ? 'Reanudar la escucha' : 'Pausar la escucha', () => tog(L.paused ? 'reanudar' : 'pausar'), L.paused ? 'small primary' : 'small')] : []));
-    const STAGE = { analizado: 'analizado', filtrado: 'descartado' };
+    const STAGE = { analizado: 'analizado', filtrado: 'descartado', sin_dato: 'sin dato, se reintenta' };
     $('cr-listen-recent').replaceChildren(...(L.recent || []).slice(0, 8).map((x) => el('li', {}, el('div', { className: 'row between' }, el('strong', { textContent: x.name || `${x.mint.slice(0, 6)}…` }), el('span', { className: `chip ${x.reason === 'verde' ? 'ok' : x.reason === 'amarillo' ? 'warn' : x.reason === 'rojo' ? 'bad' : ''}`, textContent: x.stage === 'analizado' ? x.reason : STAGE[x.stage] || x.stage })),
-      el('small', { className: 'muted', textContent: [fecha(x.at), x.stage === 'filtrado' ? x.reason : ''].filter(Boolean).join(' · ') }))));
+      el('small', { className: 'muted', textContent: [fecha(x.at), x.stage !== 'analizado' ? x.reason : ''].filter(Boolean).join(' · ') }))));
   }
   // X3b: billetera del bot. La llave está en el firmante; aquí solo se ve y se manda apagar, encender, retirar o probar.
   const W = await json('cripto/billetera').catch(() => null);

@@ -62,6 +62,31 @@ export function tokenFilter(s: TokenSnapshot | null, r: ListenRules): string {
   return '';
 }
 
+/**
+ * ¿El descarte fue por un DATO QUE FALTA (GeckoTerminal no trajo la autoridad o el top 10) y no por un riesgo visto?
+ * Esos no se dan por descartados 24 h: se vuelven a mirar (el dato suele aparecer más tarde).
+ */
+export const missingData = (why: string) => /^no se sabe|no conoce el token/i.test(why);
+/** Cada cuánto se reintenta un token sin dato, y cuántas veces en 24 h antes de dejarlo hasta mañana. */
+export const RETRY_MS = 60 * 60_000, RETRY_MAX = 3;
+/**
+ * Qué tokens se saltan en esta vuelta, a partir de las filas de `cripto_seen` de los últimos 7 días:
+ * analizado → 7 días; descartado por un riesgo → 24 h; sin dato → 1 h, y tras 3 intentos en 24 h, hasta que pasen.
+ */
+export function seenSet(rows: { mint: string; stage: string; at: string; reason?: string }[], now = Date.now()): Set<string> {
+  const out = new Set<string>(), tries = new Map<string, number>();
+  for (const r of rows) {
+    const age = now - Date.parse(r.at); if (!Number.isFinite(age)) continue;
+    if (r.stage === 'analizado') { if (age < 7 * 86_400_000) out.add(r.mint); continue; }
+    if (age >= 86_400_000) continue;
+    if (r.stage !== 'sin_dato' && !missingData(r.reason ?? '')) { out.add(r.mint); continue; } // también los «no se sabe…» guardados antes de este cambio
+    if (age < RETRY_MS) out.add(r.mint);
+    tries.set(r.mint, (tries.get(r.mint) ?? 0) + 1);
+  }
+  for (const [mint, n] of tries) if (n >= RETRY_MAX) out.add(mint);
+  return out;
+}
+
 export type ExitReason = '' | 'perdida' | 'ganancia' | 'tiempo' | 'desaparecio' | 'parada';
 export const EXIT_TEXT: Record<Exclude<ExitReason, ''>, string> = { parada: 'la cerraste con «cierra todo»', perdida: 'tocó el límite de pérdida', ganancia: 'llegó a la ganancia objetivo', tiempo: 'se cumplió el tiempo máximo', desaparecio: 'el pool desapareció de GeckoTerminal' };
 

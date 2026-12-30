@@ -110,6 +110,10 @@ las llena la fase 5). Rutas del panel: `GET /owner/cripto/analisis` (`?revisar=1
 - Presupuesto de GeckoTerminal (tope propio de 8 consultas por minuto): cada vuelta usa 1 consulta para la lista, 2 por
   token revisado (máximo 2 tokens) y 2 por posición abierta. Si no alcanza, lo que falta queda para la vuelta siguiente.
 - `CRIPTO_ESCUCHA=0` apaga la escucha; `CRIPTO_PAPEL_AUTO=0` apaga el papel automático.
+- **Dato faltante no es riesgo** (2026-12-30): si GeckoTerminal no trae la autoridad de emisión, la de congelar o el top
+  10, el token queda «sin dato» y se vuelve a mirar en una hora, hasta 3 veces en 24 h (antes se descartaba 24 h). Un
+  riesgo visto (autoridad abierta, top 10 alto, honeypot, poca liquidez) sigue esperando 24 h. El criterio no se afloja:
+  sin el dato, sigue sin pasar.
 - **«¿Por qué no analiza nada?»** (2026-12-30): el estado de la escucha dice el motivo. «Hoy» se cuenta desde la base
   (día del negocio), así que un despliegue no lo pone en cero: vueltas, descartados al revisar su ficha agrupados por
   motivo, analizados por color, abiertas y cerradas. Y la **última vuelta** se desglosa: cuántos tokens traía la lista,
