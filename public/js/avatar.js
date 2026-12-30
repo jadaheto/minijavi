@@ -88,6 +88,7 @@ export async function createAvatar(canvas, model = '', tint = null) {
   const phones = new THREE.Group(); phones.visible = false;
   // Actividades del modo suspension: dormir, leer, musica, juego (en el juego solo sigue la pelota con la mirada).
   let act = null, actT = 0, sleepK = 0, musicK = 0, readK = 0;
+  let workK = 0, pauseK = 0, errK = 0; // gestos de los estados trabajando, en pausa y error
   const LENS_COLORS = ['#8fe3ff', '#b6ffb0', '#ffe08a', '#d7c2ff', '#ffffff'];
   function drawLens(dt) {
     const c = lens.ctx, W = 256, H = 192, lh = 15;
@@ -161,7 +162,9 @@ export async function createAvatar(canvas, model = '', tint = null) {
     // Mirada: hacia la camara, con pequenos saltos; al pensar se va hacia arriba y a un lado.
     if (clock >= gazeAt) {
       gazeAt = clock + rnd(0.7, 2.6);
-      if (state === 'thinking') { gazeGoal.x = rnd(-0.22, -0.12); gazeGoal.y = rnd(0.18, 0.3) * (Math.random() < 0.5 ? -1 : 1); }
+      if (state === 'working') { gazeGoal.x = rnd(0.07, 0.13); gazeGoal.y = rnd(-0.14, 0.14); } // trabajando: mira hacia abajo, como a una pantalla
+      else if (state === 'paused') { gazeGoal.x = rnd(-0.01, 0.01); gazeGoal.y = rnd(-0.015, 0.015); } // en pausa: quieto, mirando al frente
+      else if (state === 'thinking') { gazeGoal.x = rnd(-0.22, -0.12); gazeGoal.y = rnd(0.18, 0.3) * (Math.random() < 0.5 ? -1 : 1); }
       else if (state === 'idle') { gazeGoal.x = rnd(-0.08, 0.06); gazeGoal.y = rnd(-0.3, 0.3); } // en espera: mira alrededor
       else { gazeGoal.x = rnd(-0.025, 0.025); gazeGoal.y = rnd(-0.04, 0.04); }
     }
@@ -175,6 +178,12 @@ export async function createAvatar(canvas, model = '', tint = null) {
       z: Math.sin(clock * 0.31) * 0.012 + (listening ? 0.03 : 0) + (thinking ? -0.035 : 0),
     };
     if (state === 'idle') { goal.y += Math.sin(clock * 0.23) * 0.2; goal.x += Math.sin(clock * 0.17) * 0.04; } // en espera: gira despacio buscando a alguien
+    // Estados que manda el servidor (VOZ_ESTADOS). Usan morphs que el modelo ya trae: no hizo falta tocar el GLB.
+    const st = (v, on, tau = 0.25) => v + ((on ? 1 : 0) - v) * (1 - Math.exp(-dt / tau));
+    workK = st(workK, state === 'working'); pauseK = st(pauseK, state === 'paused', 0.4); errK = st(errK, state === 'error');
+    if (workK > 0.01) { goal.x += (0.075 + Math.sin(clock * 5.2) * 0.008) * workK; goal.y += Math.sin(clock * 0.8) * 0.05 * workK; }   // cabeza abajo, concentrado, con un vaivén corto
+    if (pauseK > 0.01) { goal.x = goal.x * (1 - 0.7 * pauseK) + 0.02 * pauseK; goal.y *= 1 - 0.8 * pauseK; goal.z = goal.z * (1 - 0.7 * pauseK) + 0.07 * pauseK; } // casi quieto, la cabeza ladeada: espera
+    if (errK > 0.01) { goal.x += 0.08 * errK; goal.y += Math.sin(clock * 6.5) * 0.035 * errK; }                                        // baja la cabeza y niega despacio
     // Actividades de la suspension: cada una entra y sale con un fundido.
     actT += dt;
     const ease = (v, to, tau) => v + (to - v) * (1 - Math.exp(-dt / tau));
@@ -205,7 +214,7 @@ export async function createAvatar(canvas, model = '', tint = null) {
     else if (e === 'pena') { exSad = 1; exBlink = 0.22; goal.x += 0.11 * k; goal.z += -0.05 * k; }
     else if (e === 'pensativo') { exFrown = 0.35; exBrow = 0.3; goal.z += 0.08 * k; goal.y += 0.1 * k; gazeGoal.x = -0.2; gazeGoal.y = 0.22; }
     pivot.position.set(0, lift * k, -back * k);
-    setMorph('mouthSad', exSad * k); setMorph('browSad', exSad * k); setMorph('browDown', exFrown * k); // expresiones agregadas al modelo
+    setMorph('mouthSad', Math.max(exSad * k, errK * 0.55)); setMorph('browSad', Math.max(exSad * k, errK * 0.7)); setMorph('browDown', Math.max(exFrown * k, workK * 0.3)); // expresiones agregadas al modelo
     const kh = 1 - Math.exp(-dt / 0.14);
     head.x += (goal.x - head.x) * kh; head.y += (goal.y - head.y) * kh; head.z += (goal.z - head.z) * kh;
     pivot.rotation.set(head.x, head.y, head.z);
@@ -216,9 +225,9 @@ export async function createAvatar(canvas, model = '', tint = null) {
     browPulse = Math.max(0, browPulse - dt / 0.6);
     const browGoal = Math.max(browPulse > 0 ? Math.sin(Math.min(1, browPulse) * Math.PI) * 0.8 : 0, listening ? 0.22 : 0, thinking ? 0.12 : 0);
     brow += (browGoal - brow) * (1 - Math.exp(-dt / 0.08)); setMorph('browUp', Math.max(brow, exBrow * k));
-    setMorph('eyeBlink', Math.min(1, Math.max(blink * 1.05, exBlink * k, sleepK, musicK * 0.3)));
+    setMorph('eyeBlink', Math.min(1, Math.max(blink * 1.05, exBlink * k, sleepK, musicK * 0.3, pauseK * 0.28)));
     exprMouth.viseme_aa = 0.1 * sleepK; // duerme con la boca un poco abierta
-    const smileGoal = listening ? 0.25 : (state === 'idle' ? 0.15 : 0);
+    const smileGoal = listening ? 0.25 : (state === 'idle' ? 0.15 : state === 'paused' ? 0.2 : 0);
     smile += (smileGoal - smile) * (1 - Math.exp(-dt / 0.3)); setMorph('mouthSmile', Math.max(smile * (1 - exSad * k), exSmile * k, musicK * 0.5));
 
     if (lens.mat) { // el reflejo entra y sale con un fundido

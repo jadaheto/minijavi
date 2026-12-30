@@ -359,6 +359,8 @@ export class ConfigService {
   readonly ownerTalksSummaryDays: number;
   /** Conversaciones largas: resumir lo mas viejo en segundo plano en vez de solo cortarlo. */
   readonly historyDigest: boolean;
+  /** Voz en tiempo real (2026-12-30): tres mejoras, cada una con su variable y apagada de fábrica. */
+  readonly voiceStates: boolean; readonly voiceInterrupt: boolean; readonly voiceAhead: boolean;
   readonly routinesMax: number;
   readonly routinesDaily: number;
   /** Hablarle al avatar por Telegram en modo dueño: activo, respuestas por hora y dias que se guarda el hilo. */
@@ -662,6 +664,7 @@ export class ConfigService {
     this.ownerTalksDays = int('MIS_CONVERSACIONES_DIAS', 90, 0);
     this.ownerTalksSummaryDays = int('MIS_CONVERSACIONES_RESUMEN_DIAS', 365, 0);
     this.historyDigest = str('HISTORIAL_RESUMEN', '1') !== '0';
+    this.voiceStates = str('VOZ_ESTADOS', '0') === '1'; this.voiceInterrupt = str('VOZ_INTERRUPCION', '0') === '1'; this.voiceAhead = str('VOZ_ANTICIPADO', '0') === '1';
     this.routinesMax = Math.min(100, int('RUTINAS_MAX', 20, 1));
     this.routinesDaily = int('RUTINAS_DIA', 40, 0);
     this.telegramChat = str('TELEGRAM_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('TELEGRAM_BOT_TOKEN') && !!str('TELEGRAM_CHAT_ID');

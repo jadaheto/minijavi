@@ -25,7 +25,10 @@ import { createCarEar } from './oido-carro.js';
 import { createDeskNotices } from './avisos-mac.js';
 
 const $ = (id) => document.getElementById(id);
-const STATE_TEXT = { idle: 'En espera', listening: 'Escuchando', thinking: 'Pensando', speaking: 'Hablando', away: 'Suspendido' };
+const STATE_TEXT = { idle: 'En espera', listening: 'Escuchando', thinking: 'Pensando', speaking: 'Hablando', away: 'Suspendido', working: 'Trabajando', paused: 'En pausa', error: 'Algo falló' };
+// VOZ_ESTADOS: con la conversación abierta, el estado lo manda el servidor (mensaje `state`) y la página solo lo dibuja.
+const SERVER_STATE = { reposo: 'idle', escuchando: 'listening', pensando: 'thinking', trabajando: 'working', hablando: 'speaking', pausado: 'paused', suspendido: 'away', error: 'error' };
+let srvStates = false, browsId = -2;
 const REQUIRED = [...VISEMES, 'mouthSmile', 'eyeBlink', 'browUp'];
 const STANDBY_TEXT = 'Háblame o toca la pantalla para conversar';
 const ERRORS = {
@@ -309,7 +312,8 @@ function showGallery(msg) {
 }
 function hideGallery() { gallery = null; document.body.classList.remove('showing'); $('gallery').hidden = true; $('gallery-items').replaceChildren(); $('photo-bg').classList.remove('on'); setTimeout(() => { if (!gallery) $('photo-bg').replaceChildren(); }, 900); }
 
-function setState(s) {
+function setState(s, fromServer = false) {
+  if (srvStates && live && !fromServer) return; // con la máquina del servidor, nadie más cambia el estado
   if (s === state) return;
   state = s; avatar.setState(s);
   $('status').dataset.state = s; $('status-text').textContent = car && live && s === 'listening' ? `Di «${wakeWord}…»` : STATE_TEXT[s];
@@ -347,6 +351,7 @@ function onMessage(msg) {
       keepHold = false; ear?.pause(); carEar?.pause(); tellApp({ tipo: 'conversacion', viva: true }); // mientras hay conversación, la app deja de oír el nombre (no se oye a sí mismo)
       if (msg.wake) wakeWord = msg.wake[0].toUpperCase() + msg.wake.slice(1);
       car = !!msg.car; if (car) setState('listening'); // modo carro: el letrero dice como llamarlo
+      srvStates = !!msg.states; // desde aquí el estado lo manda el servidor
       if (car && msg.owner && !msg.byName) sendLocation(); // en el carro el permiso se pide al abrir, no a mitad de una pregunta; si el navegador no la da, el servidor usa la del Tesla
       ownerLive = !!msg.owner;
       $('owner').hidden = !msg.owner; // aviso visible de que esta sesion tiene las herramientas privadas
@@ -381,12 +386,14 @@ function onMessage(msg) {
     case 'audio':
       if (msg.id !== speechId) break;
       if (msg.align) { lips.add(msg.align.chars, msg.align.starts, msg.align.ends); for (let i = 0; i < msg.align.chars.length; i++) subChars.push({ c: msg.align.chars[i], t: msg.align.starts[i] }); }
-      if (state !== 'speaking') { setState('speaking'); avatar.raiseBrows(); }
+      if (srvStates) { if (browsId !== speechId) { browsId = speechId; avatar.raiseBrows(); } }
+      else if (state !== 'speaking') { setState('speaking'); avatar.raiseBrows(); }
       player.push(base64ToBytes(msg.audio));
       break;
     case 'say': // frase para decir con la voz del navegador
       if (msg.id !== speechId) break;
-      if (state !== 'speaking') { setState('speaking'); avatar.raiseBrows(); }
+      if (srvStates) { if (browsId !== speechId) { browsId = speechId; avatar.raiseBrows(); } }
+      else if (state !== 'speaking') { setState('speaking'); avatar.raiseBrows(); }
       browserVoice.speak(msg.text, msg.lang);
       break;
     case 'speech_end':
@@ -450,6 +457,9 @@ function onMessage(msg) {
       workStrip.paint(msg); break;
     case 'suspend': // entra o sale del modo suspension
       setSuspended(msg.on, msg.notice); break;
+    case 'state': // VOZ_ESTADOS: el servidor es el único que cambia el estado; llega con su hora y su motivo
+      if (srvStates && SERVER_STATE[msg.state]) { setState(SERVER_STATE[msg.state], true); $('status').title = typeof msg.why === 'string' ? msg.why : ''; }
+      break;
     case 'interrupt': // el usuario hablo encima: se corta el audio y la boca vuelve a reposo
       stopSpeech(); setSub('sub-avatar', ''); backdrop.show(restScene()); setState(restState()); break;
   }
@@ -464,7 +474,7 @@ function shutdown(message, keepPanels = false) {
   else if (shortMode() && !dormant) { armed = false; try { mic?.stop(); } catch { /* ya estaba suelto */ } mic = null; }
   ear?.resume(); carEar?.resume(); // el navegador vuelve a oír el nombre
   tellApp({ tipo: 'conversacion', viva: false }); // la app vuelve a oír el nombre por su cuenta
-  live = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
+  live = false; srvStates = false; ownerLive = false; connecting = false; prebuffer.length = 0; loud = 0; call.show(false);
   retryAt = Math.max(retryAt, performance.now() + 2500);
   suspended = false; awayNotice = ''; $('away').hidden = true;
   // Cierre corto tras un llamado por nombre: lo que quedó en pantalla (noticias, un panel) se queda para leerlo.
@@ -691,7 +701,7 @@ function onMicChunk(buffer) {
   if (micMuted) return; // en silencio: no sale nada del microfono
   if (live) {
     const now = performance.now();
-    if (state === 'speaking' || state === 'thinking') lastTalk = now;
+    if (state === 'speaking' || state === 'thinking' || state === 'working') lastTalk = now;
     if (shortMode()) {
       if (state !== 'listening' || suspended || work || music.active || !mini.quiet) macQuiet = now; // hablando, pensando, con encargo, música o una tarjeta en pantalla: no se cierra
       else if (now - macQuiet > quietMs()) { armed = false; closeReason = ''; keepHold = true; socket?.close(); shutdown('', true); return; }
@@ -760,8 +770,9 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   const playing = !!player && player.active;
-  if (wasPlaying !== playing) { wasPlaying = playing; socket?.send({ type: 'playback', playing }); } // el servidor sabe cuando termina de sonar
-  if (state === 'speaking' && !playing) { lips.reset(); setState(restState()); if (state === 'away') setSub('sub-avatar', ''); sceneHold = now + 2500; } // el fondo que pidio la respuesta se queda un momento antes de volver al de reposo
+  if (wasPlaying !== playing) { wasPlaying = playing; socket?.send({ type: 'playback', playing }); if (srvStates && live && !playing) { lips.reset(); sceneHold = now + 2500; } } // el servidor sabe cuando termina de sonar
+  const talking = srvStates && live ? playing : state === 'speaking'; // con la máquina del servidor la boca sigue al audio, no al estado (puede sonar una frase mientras trabaja)
+  if (!(srvStates && live) && state === 'speaking' && !playing) { lips.reset(); setState(restState()); if (state === 'away') setSub('sub-avatar', ''); sceneHold = now + 2500; } // el fondo que pidio la respuesta se queda un momento antes de volver al de reposo
   // En reposo, el fondo sigue a lo que haya en pantalla: aparece con el panel y se va cuando este se cierra (solo o a mano).
   // Con un panel en pantalla, su fondo sale DE UNA VEZ, aunque el avatar este hablando (antes salia primero el fondo que
   // pedia la respuesta, como la red neuronal, y el del panel llegaba al terminar de hablar).
@@ -771,14 +782,14 @@ function frame(now) {
   if (forced) { if (backdrop.current !== forced) backdrop.show(forced); }
   else if ((state === 'listening' || state === 'idle' || state === 'away') && now > sceneHold) { const want = restScene(); if (backdrop.current !== want) backdrop.show(want); }
   const t = playing ? player.time() : -1;
-  const w = lips.update(state === 'speaking' ? t : -1, dt);
+  const w = lips.update(talking ? t : -1, dt);
   for (const v of VISEMES) avatar.setMorph(v, Math.max(w[v], avatar.exprMouth[v] || 0));
-  if (state === 'speaking' && subChars.length) { // subtitulos que avanzan con la voz
+  if (talking && subChars.length) { // subtitulos que avanzan con la voz
     let n = subShown;
     while (n < subChars.length && subChars[n].t <= t + 0.25) n++;
     if (n !== subShown) { subShown = n; setSub('sub-avatar', subChars.slice(0, n).map((x) => x.c).join('')); }
   }
-  if (music.active) music.duck(playing || state === 'speaking' || state === 'thinking' || now < duckUntil);
+  if (music.active) music.duck(playing || state === 'speaking' || state === 'thinking' || state === 'working' || now < duckUntil);
   runActivities(now);
   avatar.update(dt);
   requestAnimationFrame(frame);

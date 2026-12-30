@@ -9,6 +9,9 @@ html, body { margin: 0; height: 100%; background: radial-gradient(120% 90% at 50
 .status[data-state="listening"] .dot { background: var(--ok); animation: pulse 1.2s infinite; }
 .status[data-state="thinking"] .dot { background: var(--warn); animation: pulse .7s infinite; }
 .status[data-state="speaking"] .dot { background: var(--speak); animation: pulse .45s infinite; }
+.status[data-state="working"] .dot { background: #4aa3ff; animation: pulse .9s infinite; }
+.status[data-state="paused"] .dot { background: var(--muted); animation: none; }
+.status[data-state="error"] .dot { background: #ef5350; animation: none; }
 .mic-dot { background: #ff4d4d; animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
 .subtitles { position: fixed; left: 16px; right: 16px; bottom: calc(28px + env(safe-area-inset-bottom)); text-align: center; pointer-events: none; }

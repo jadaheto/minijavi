@@ -3333,6 +3333,81 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     return 'charla ignorada; "Javi, …" responde; ventana de seguimiento; sin ventana con música; nombre a mitad de frase; eco propio ignorado; sin saludo';
   });
 
+  // ---------- Voz en tiempo real (2026-12-30): estados, interrupción y arranque anticipado ----------
+  /** Una sesión del dueño con modelo y herramientas de guion, y las variables de voz que se pidan (se devuelven al cerrar). */
+  const voiceRig = (flags: { states?: boolean; interrupt?: boolean; ahead?: boolean }, script: { llm: (messages: any[], n: number) => any[]; defs?: any[]; run?: (name: string, args: string, ctx: any) => Promise<any> | any }, base: any = noJev) => {
+    const noop = () => undefined, b = base, cfg = b.cfg as any;
+    const before = { voiceStates: cfg.voiceStates, voiceInterrupt: cfg.voiceInterrupt, voiceAhead: cfg.voiceAhead };
+    Object.assign(cfg, { voiceStates: !!flags.states, voiceInterrupt: !!flags.interrupt, voiceAhead: !!flags.ahead });
+    const msgs: any[] = [], ran: string[] = [];
+    const llm: any = { calls: 0, asked: [] as string[], chat: async function* (messages: any[], _defs: any[], signal?: AbortSignal) {
+      const n = llm.calls++; llm.asked.push(String(messages.filter((m) => m.role === 'user').at(-1)?.content ?? '').split('\n')[0]);
+      for (const ev of script.llm(messages, n)) { if (ev.wait) { await wait(ev.wait); if (signal?.aborted) throw new Error('cancelado'); continue; } if (ev.fail) throw new Error(ev.fail); yield ev; }
+    }, complete: async () => '{}', json: async () => ({}) };
+    const tools = { definitions: async () => script.defs ?? [], run: async (name: string, args: string, _owner: boolean, ctx: any) => { ran.push(name); return (await script.run?.(name, args, ctx)) ?? { text: 'hecho' }; } } as any;
+    const gw = new (SessionGateway as any)(b.cfg, {}, { open: () => ({ send: noop, close: noop }) }, llm, tools, { verify: () => null }, { get: noop, ids: () => [] }, { get: async () => null, valid: () => false, save: async () => undefined },
+      { enabled: false }, { enabled: false, onDone: noop, onAudit: noop, onProgress: noop, busy: () => undefined, unseen: () => [], pendingAudits: () => [], defaultModel: { label: '' } }, { enabled: false }, usage, { get: async () => undefined, logConversation: noop }, { enabled: false, canGenerate: false, newState: () => ({ title: '', kind: '', items: [], index: 0 }) },
+      alerts, { prompt: () => '' }, { add: async () => undefined, analyze: async () => ({}) }, b.optout, b.guard, b.capable, b.catalog);
+    const client = { readyState: 1, OPEN: 1, send: (raw: string) => msgs.push(JSON.parse(raw)), on: noop, close: noop };
+    const sess: any = { n: 1, ready: false, owner: true, car: true, history: [], finals: [], turnId: 0, clientPlaying: false, lastActivity: Date.now(), leads: 0, userTurns: 0, langs: [], lastLang: 'es', timers: [], notes: [], startedAt: Date.now(), lastTurnEnd: 0, lastStatus: 0, imageSearches: 0, leadIds: [], demos: 0, cases: 0, demo: { on: false, business: '', kind: '', turns: 0 }, suspended: false, suspendedAt: 0, waking: false, canSuspend: true, browserTts: true, lastSpoken: '', lastPlayEnd: 0, origin: '' };
+    gw.start(client, sess, null); // modo carro: no saluda; cada frase de la prueba lleva el nombre
+    const partial = (text: string) => gw.onTranscript(client, sess, text, false, false, 'es');
+    const hear = async (text: string, ms = 200) => { gw.onTranscript(client, sess, text, true, true, 'es'); await wait(ms); };
+    const quiet = () => gw.onPlayback(client, sess, false); // el navegador terminó de sonar
+    const states = () => msgs.filter((m) => m.type === 'state').map((m) => m.state as string);
+    const said = () => msgs.filter((m) => m.type === 'say').map((m) => m.text as string).join(' ');
+    const stop = () => { for (const t of sess.timers) { clearInterval(t); clearTimeout(t); } clearTimeout(sess.specTimer); sess.spec?.ctrl.abort(); sess.turn?.ctrl.abort(); sess.ready = false; Object.assign(cfg, before); };
+    return { gw, sess, client, msgs, ran, llm, partial, hear, quiet, states, said, stop };
+  };
+
+  await check('Voz en tiempo real: una sola máquina de estados en el servidor, con hora y motivo, y apagada no existe', async () => {
+    const { VoiceMachine, NEXT, VOICE_STATES } = await import('../session/voice-state');
+    // --- La máquina sola
+    const seen: any[] = []; const m = new VoiceMachine((c) => seen.push(c));
+    must(m.state === 'reposo' && !m.to('hablando', 'x') && m.rejected === 1 && seen.length === 0, 'de reposo no se puede pasar a hablar');
+    must(m.to('escuchando', 'abrió') && seen[0].from === 'reposo' && seen[0].state === 'escuchando' && typeof seen[0].at === 'number' && seen[0].why === 'abrió', `cambio mal anotado: ${JSON.stringify(seen[0])}`);
+    must(!m.to('escuchando', 'otra vez') && m.rejected === 1 && seen.length === 1, 'pedir el mismo estado no es un cambio ni un rechazo');
+    must(m.to('pensando', 'a') && m.to('trabajando', 'b') && m.to('hablando', 'c') && m.to('pausado', 'd'), 'el camino normal de un turno debía valer');
+    must(!m.to('hablando', 'x') && !m.to('trabajando', 'x') && m.state === 'pausado', 'en pausa no puede ponerse a hablar ni a trabajar por su cuenta');
+    must(m.to('suspendido', 'e') && !m.to('hablando', 'x') && !m.to('pensando', 'x') && m.to('escuchando', 'lo llamaron'), 'suspendido solo sale al despertarlo');
+    for (const s of VOICE_STATES) must(Array.isArray(NEXT[s]) && !NEXT[s].includes(s) && NEXT[s].every((n) => VOICE_STATES.includes(n)), `tabla mal para ${s}`);
+    must(VOICE_STATES.filter((s) => s !== 'reposo').every((s) => NEXT[s].includes('reposo')), 'toda conversación debe poder cerrarse desde cualquier estado');
+    // --- En la sesión: un turno con herramienta, un fallo del modelo y la suspensión
+    const tool = [{ type: 'function', function: { name: 'hora_actual', parameters: { type: 'object', properties: {} } } }];
+    let fail = false;
+    const r = voiceRig({ states: true }, { defs: tool, llm: (msgs2) => fail ? [{ fail: 'se cayó' }] : msgs2.at(-1)?.role === 'tool' ? [{ type: 'text', delta: 'Son las tres de la tarde.' }] : [{ type: 'tool_calls', calls: [{ id: 'c1', name: 'hora_actual', arguments: '{}' }] }], run: async () => { await wait(60); return { text: '15:00' }; } });
+    try {
+      await wait(50);
+      must(r.msgs.find((x) => x.type === 'ready')?.states === true, 'ready debía avisar que el estado lo manda el servidor');
+      must(r.states().join() === 'escuchando', `al abrir: ${r.states()}`);
+      await r.hear('Javi, ¿qué hora es?', 400);
+      must(r.states().join() === 'escuchando,pensando,trabajando,pensando,hablando', `turno con herramienta: ${r.states()}`);
+      r.quiet(); must(r.states().at(-1) === 'escuchando', 'al terminar de sonar debía volver a escuchar');
+      const all = r.msgs.filter((x) => x.type === 'state');
+      must(all.every((x) => typeof x.at === 'number' && typeof x.why === 'string' && x.why && typeof x.from === 'string'), 'cada cambio lleva hora, motivo y de dónde venía');
+      must(/herramienta hora_actual/.test(all.find((x) => x.state === 'trabajando').why), 'el motivo de trabajar debía nombrar la herramienta');
+      fail = true; await r.hear('Javi, cuéntame algo', 300);
+      must(r.states().includes('error'), `un fallo del modelo debía dejar el estado de error: ${r.states()}`);
+      r.quiet(); r.sess.vm.to('escuchando', 'prueba'); fail = false;
+      await r.hear('Javi, silénciate', 300);
+      must(r.states().at(-1) === 'suspendido' && r.sess.suspended, `suspensión: ${r.states()}`);
+      const n = r.states().length; r.quiet(); await r.hear('qué calor está haciendo hoy', 200);
+      must(r.states().length === n, 'suspendido, nada cambia el estado (ni su despedida ni la charla)');
+      r.sess.suspendedAt = Date.now() - 5000; r.gw.onTranscript(r.client, r.sess, 'Javi', true, false, 'es');
+      must(r.states().at(-1) === 'escuchando' && !r.sess.suspended, 'al llamarlo debía volver a escuchar');
+    } finally { r.stop(); }
+    // --- Apagada: ni un mensaje de estado, ni aviso en ready
+    const off = voiceRig({}, { llm: () => [{ type: 'text', delta: 'Hola.' }] });
+    try { await wait(30); await off.hear('Javi, hola', 250); must(!off.msgs.some((x) => x.type === 'state') && off.sess.vm === undefined && off.msgs.find((x) => x.type === 'ready')?.states === undefined, 'con VOZ_ESTADOS apagada no debía existir la máquina'); } finally { off.stop(); }
+    // --- Nadie más cambia el estado: un solo punto en el servidor y la página no lo toca con la conversación abierta
+    const gwSrc = readFileSync(join(process.cwd(), 'src/session/session.gateway.ts'), 'utf8'), page = readFileSync(join(process.cwd(), 'public/js/main.js'), 'utf8');
+    must((gwSrc.match(/type: 'state'/g) ?? []).length === 1 && /new VoiceMachine\(/.test(gwSrc) && (gwSrc.match(/new VoiceMachine\(/g) ?? []).length === 1, 'el estado solo debe salir de mark()');
+    must(/if \(srvStates && live && !fromServer\) return;/.test(page) && /case 'state':/.test(page), 'la página debe ignorar sus propios cambios de estado con la máquina del servidor');
+    const av = readFileSync(join(process.cwd(), 'public/js/avatar.js'), 'utf8');
+    must(["state === 'working'", "state === 'paused'", "state === 'error'"].every((x) => av.includes(x)), 'faltan los gestos de trabajando, en pausa o error en el avatar');
+    return 'tabla de transiciones; turno con herramienta; error; suspensión; apagada no existe; un solo punto cambia el estado';
+  });
+
   await check('Tesla: solo lectura, sin despertar el carro, con el token rotado guardado y tope diario', async () => {
     const { TeslaService, describeTesla } = await import('../tesla/tesla.service');
     Object.assign(process.env, { TESLA_CLIENT_ID: 'id-tesla', TESLA_CLIENT_SECRET: 'secreto-tesla', TESLA_REDIRECT_URI: 'https://avatar.invalid/api/tesla/callback', TESLA_CONSULTAS_DIA: '14' });
@@ -3764,6 +3839,7 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     must(rows[0].ended_at && rows[0].note === 'Avancé la i introducción /i y dos tablas' && svc.active() === null && done.panel.active === null && done.panel.items[0].note === rows[0].note && /No se cambió nada en Plane/.test(done.text), `cierra con la nota limpia y sin tocar Plane: ${rows[0].note}`);
     must(/No hay ninguna sesión/.test(String(await tool.run({ accion: 'terminar' }, { turn: 5 }))) && (await tool.run({ accion: 'estado' }, { auto: true })).panel.kind === 'trabajo', 'sin sesión se dice; el estado se puede ver siempre');
     // Tras un reinicio la sesión en curso sigue; una olvidada 12 horas se cierra sola.
+    await wait(5); // la sesión se identifica por su hora de inicio: que no caiga en el mismo milisegundo que la anterior
     await tool.run({ accion: 'empezar', tema: 'Informe', minutos: 10 }, { turn: 6 });
     const again = new WorkSessionsService(wcfg, fake, undefined, undefined, undefined); await again.onModuleInit();
     must(again.active()?.title === 'Informe', 'la sesión en curso sobrevive a un reinicio');

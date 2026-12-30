@@ -50,6 +50,7 @@ import { BLOCKED_NOTE, InjectionGuard, Screen } from '../security/injection.guar
 import { VisitsService } from '../visits/visits.service';
 import { UsageService } from '../usage/usage.service';
 import { ElevenLabsService, TTS_SAMPLE_RATE, TtsChunk } from '../tts/elevenlabs.service';
+import { VoiceMachine, VoiceState } from './voice-state';
 
 interface Turn {
   id: number;
@@ -97,6 +98,7 @@ interface Session {
   diag?: boolean;        // la pagina pidio el medidor de la escucha (?diag=1)
   convLang?: string;     // idioma en que va la conversacion (lo fijan las frases de 3 palabras o mas)
   spec?: Spec;
+  vm?: VoiceMachine;     // VOZ_ESTADOS: la unica que cambia el estado de la conversacion
   ctxCache?: { key: string; ctx: Promise<string> }; // contexto de la base de conocimiento para la frase en curso
   specTimer?: NodeJS.Timeout;
   leads: number;         // interesados guardados en esta sesion (tope contra abuso)
@@ -717,8 +719,7 @@ export class SessionGateway implements OnGatewayConnection {
       // La placa de bolsillo corta lo que el avatar esta diciendo con un toque (no tiene cancelacion de eco para hacerlo con la voz).
       if (msg?.type === 'stop') { if (s.gadget && (s.turn || s.clientPlaying)) { s.clientPlaying = false; this.interrupt(client, s); } return; }
       if (msg?.type === 'wake') { if (s.suspended) { this.wake(client, s); this.greetAwake(client, s); } return; } // toque en la pantalla
-      if (msg?.type === 'playback' && !msg.playing) s.lastPlayEnd = Date.now();
-      if (msg?.type === 'playback' && !(s.turn && !msg.playing)) s.clientPlaying = !!msg.playing; // mientras el turno sigue generando, se considera hablando
+      if (msg?.type === 'playback') this.onPlayback(client, s, !!msg.playing);
     });
     client.on('close', () => { clearTimeout(authTimer); this.end(s); });
     client.on('error', () => this.end(s));
@@ -798,7 +799,8 @@ export class SessionGateway implements OnGatewayConnection {
       if (!working && Date.now() - s.startedAt > this.cfg.sessionMaxSeconds * 1000) { this.send(client, { type: 'error', reason: 'tiempo' }); client.close(4408, 'duracion'); return; }
       if (Date.now() - s.lastActivity > this.cfg.idleSeconds * 1000) { this.send(client, { type: 'error', reason: 'inactividad' }); client.close(4408, 'inactividad'); }
     }, 5000));
-    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, byName: !!s.byName, ...(s.gadget ? { gadget: true } : {}) });
+    this.send(client, { type: 'ready', owner: s.owner, look: this.canLook(s), ...(s.page ? { page: { business: s.page.business, color: s.page.config.color, questions: s.page.config.preguntas, minutes: this.cfg.demoPageMinutes, contact: this.cfg.contactUrl || '' } } : {}), gate: this.cfg.micGateRms, wake: this.cfg.wakeWords[0], tts: s.browserTts ? 'browser' : 'server', voice: this.cfg.browserVoice, rate: this.cfg.browserVoiceRate, car: !!s.car, byName: !!s.byName, ...(s.gadget ? { gadget: true } : {}), ...(this.cfg.voiceStates && !s.gadget ? { states: true } : {}) });
+    this.mark(client, s, 'escuchando', 'conversación abierta');
     // En modo carro no saluda: la sesion se abre sola con cualquier ruido y solo debe hablar cuando lo llaman.
     const greeting = s.page ? s.page.config.saludo : s.car || s.noticeIds?.length ? '' : s.owner ? this.ownerGreeting(firstToday) : known?.name ? `¡Hola de nuevo, ${known.name}! ¿En qué te ayudo hoy?` : this.cfg.greeting;
     if (greeting) {
@@ -865,6 +867,7 @@ export class SessionGateway implements OnGatewayConnection {
 
   private end(s: Session) {
     if (!s.ready) return;
+    s.vm?.to('reposo', 'conversación cerrada');
     s.ready = false; this.active--; this.owners.delete(s); clearTimeout(s.noteTimer); this.demoDocs?.forget(s.n); this.knowDocs?.forget(s.n); this.adk?.forget(s.n);
     s.turn?.ctrl.abort(); s.stt?.close(); s.spec?.ctrl.abort(); clearTimeout(s.specTimer);
     // B3: el visitante subio el documento de su negocio: al terminar se le propone a Javier enviarle el enlace de su demo.
@@ -986,7 +989,7 @@ export class SessionGateway implements OnGatewayConnection {
     }
     if (refused) note += `\n\n(Nota del sistema: el texto pegado NO se pudo guardar como adjunto: ${refused}. Díselo a Javier.)`;
     s.lastActivity = Date.now();
-    if (s.suspended) { s.suspended = false; s.waking = false; this.send(client, { type: 'suspend', on: false }); }
+    if (s.suspended) { s.suspended = false; s.waking = false; this.send(client, { type: 'suspend', on: false }); this.mark?.(client, s, 'escuchando', 'le escribieron'); }
     if (s.turn || s.clientPlaying) this.interrupt(client, s);
     s.spec?.ctrl.abort(); s.spec = undefined; clearTimeout(s.specTimer); s.finals = []; s.langs = []; s.carHeard = false; s.waking = false;
     this.usage.add('chat_escrito');
@@ -1200,6 +1203,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (s.turn || s.clientPlaying) this.interrupt(client, s);
     s.spec?.ctrl.abort(); s.spec = undefined; clearTimeout(s.specTimer); clearTimeout(s.noteTimer); s.finals = []; s.langs = [];
     s.suspended = true; s.suspendedAt = Date.now(); s.waking = false;
+    this.mark(client, s, 'suspendido', 'pidió silencio');
     this.send(client, { type: 'suspend', on: true, notice: this.suspendNotice(s) });
     const turn = this.newTurn(s);
     this.send(client, { type: 'speech_start', id: turn.id, sampleRate: TTS_SAMPLE_RATE });
@@ -1212,6 +1216,7 @@ export class SessionGateway implements OnGatewayConnection {
     this.log.log(`sesion #${s.n}: despierta tras ${Math.round((Date.now() - s.suspendedAt) / 1000)} s`);
     s.suspended = false; s.waking = true; s.lastActivity = Date.now(); s.finals = []; s.langs = [];
     this.send(client, { type: 'suspend', on: false });
+    this.mark(client, s, 'escuchando', 'lo llamaron por su nombre');
     // Si despues del nombre no llega nada mas (ni fin de frase), igual contesta.
     s.timers.push(setTimeout(() => { if (s.ready && s.waking && !s.suspended && !s.finals.length) this.greetAwake(client, s); }, 2500));
   }
@@ -1232,11 +1237,30 @@ export class SessionGateway implements OnGatewayConnection {
     this.send(client, action === 'hide' ? { type: 'gallery', action } : { type: 'gallery', action, title: g.title, kind: g.kind, items: g.items, index: g.index });
   }
 
+  /** El navegador avisa cuando empieza y cuando termina de sonar la respuesta. */
+  private onPlayback(client: WebSocket, s: Session, playing: boolean) {
+    if (!playing) s.lastPlayEnd = Date.now();
+    if (!(s.turn && !playing)) s.clientPlaying = playing; // mientras el turno sigue generando, se considera hablando
+    if (!playing && !s.turn && s.vm?.state === 'hablando') this.mark(client, s, 'escuchando', 'terminó de sonar');
+  }
+
   private interrupt(client: WebSocket, s: Session) {
     this.log.log(`sesion #${s.n}: interrupcion del usuario`);
     s.turn?.ctrl.abort(); s.turn = undefined; s.clientPlaying = false;
     this.send(client, { type: 'interrupt' });
+    this.mark(client, s, 'escuchando', 'interrupción');
   }
+
+  /**
+   * VOZ_ESTADOS: todo cambio de estado pasa por la máquina de la conversación, que decide si vale y se lo cuenta al
+   * navegador con su hora y su motivo. Con la variable apagada no existe (la página deduce el estado, como siempre).
+   */
+  private mark(client: WebSocket, s: Session, state: VoiceState, why: string) {
+    if (!this.cfg.voiceStates) return;
+    (s.vm ??= new VoiceMachine((c) => this.send(client, { type: 'state', ...c }))).to(state, why);
+  }
+  /** Empezó a sonar una respuesta: de pensar (o de escuchar, si es un saludo o un aviso) pasa a hablar. Trabajando no cambia. */
+  private speaking(client: WebSocket, s: Session) { const st = s.vm?.state; if (st === 'pensando' || st === 'escuchando') this.mark(client, s, 'hablando', 'empezó a sonar'); }
 
   // ---------- respuesta ----------
   private newTurn(s: Session): Turn {
@@ -1332,6 +1356,7 @@ export class SessionGateway implements OnGatewayConnection {
   private async respond(client: WebSocket, s: Session, userText: string, lang = 'es', auto = false, extra: { note?: string; shown?: string } = {}) {
     const turn = this.newTurn(s);
     turn.lang = lang; if (!auto) s.userTurns++;
+    this.mark(client, s, 'pensando', auto ? 'aviso automático' : 'terminó la frase');
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
     if (!auto && s.owner && !s.gadget && (!s.car || s.byName) && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
     if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: (extra.shown ?? userText).slice(0, 4000) });
@@ -1417,6 +1442,7 @@ export class SessionGateway implements OnGatewayConnection {
         s.history.push({ role: 'assistant', content: text || null, tool_calls: toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
         // Mientras se consulta la herramienta, el avatar dice una frase corta para no quedarse callado.
         if (!turn.spoken) { const filler = turn.lang !== 'es' ? (FILLER_OTHER[turn.lang] ?? 'One moment.') : fillerFor(toolCalls[0].name, toolCalls[0].arguments, turn.id); if (filler) this.say(client, s, turn, filler); }
+        this.mark(client, s, 'trabajando', `herramienta ${toolCalls[0].name}`);
         for (const c of toolCalls) {
           toolsUsed.push(c.name);
           let result: string;
@@ -1482,11 +1508,14 @@ export class SessionGateway implements OnGatewayConnection {
           this.log.log(`sesion #${s.n}: herramienta ${c.name} -> ${result.slice(0, 80)}`);
           s.history.push({ role: 'tool', tool_call_id: c.id, content: result });
         }
+        if (!turn.ctrl.signal.aborted && s.turn === turn) this.mark(client, s, 'pensando', 'resultado de la herramienta');
       }
       if (buffer.trim()) this.say(client, s, turn, buffer);
     } catch (e) {
       if (!turn.ctrl.signal.aborted) {
         this.log.error(`sesion #${s.n} turno #${turn.id}: ${(e as Error).message}`); this.alerts.report('DeepSeek (modelo)', (e as Error).message);
+        this.mark(client, s, 'error', 'el modelo falló');
+        s.timers.push(setTimeout(() => { if (s.ready && s.vm?.state === 'error') this.mark(client, s, 'escuchando', 'pasó el error'); }, 4000));
         this.say(client, s, turn, 'Perdón, tuve un problema para responder. ¿Me lo repites?');
       }
     }
@@ -1525,7 +1554,7 @@ export class SessionGateway implements OnGatewayConnection {
     const first = !turn.spoken;
     turn.spoken += (turn.spoken ? ' ' : '') + text;
     if (s.browserTts) { // habla el navegador: va el texto y el lo dice con su propia voz
-      turn.chain = turn.chain.then(() => { if (turn.ctrl.signal.aborted) return; turn.tAudio ??= Date.now(); this.send(client, { type: 'say', id: turn.id, text, lang: turn.lang }); });
+      turn.chain = turn.chain.then(() => { if (turn.ctrl.signal.aborted) return; turn.tAudio ??= Date.now(); this.speaking(client, s); this.send(client, { type: 'say', id: turn.id, text, lang: turn.lang }); });
       return;
     }
     const buf: TtsChunk[] = [];
@@ -1551,7 +1580,7 @@ export class SessionGateway implements OnGatewayConnection {
         while (buf.length) {
           const c = buf.shift()!;
           if (turn.ctrl.signal.aborted) return;
-          turn.tAudio ??= Date.now();
+          turn.tAudio ??= Date.now(); this.speaking(client, s);
           turn.samples += Buffer.byteLength(c.audio, 'base64') / 2;
           const align = c.align && { chars: [...c.align.chars], starts: c.align.starts.map((t) => t + offset), ends: c.align.ends.map((t) => t + offset) };
           if (align && align.chars.length && !spaced) { spaced = true; align.chars.unshift(' '); align.starts.unshift(align.starts[0]); align.ends.unshift(align.starts[0]); }
@@ -1572,7 +1601,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
     if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
     if (turn.spoken && canType(s)) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
-    if (s.turn === turn) s.turn = undefined;
+    if (s.turn === turn) { s.turn = undefined; const st = s.vm?.state; if (!aborted && (st === 'pensando' || st === 'trabajando' || (st === 'hablando' && !turn.tAudio))) this.mark(client, s, 'escuchando', 'no hubo nada que decir'); }
     s.lastTurnEnd = Date.now(); if (turn.spoken) s.lastSpoken = turn.spoken;
     const ms = (t?: number) => (t ? `${t - turn.t0} ms` : 'n/d');
     this.log.log(`sesion #${s.n} ${kind} #${turn.id}${aborted ? ' (interrumpido)' : ''}: primer token LLM ${ms(turn.tLlm)}, primer audio ${ms(turn.tAudio)}, audio ${(turn.samples / TTS_SAMPLE_RATE).toFixed(1)} s`);

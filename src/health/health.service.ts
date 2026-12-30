@@ -73,7 +73,7 @@ export class HealthService implements OnModuleInit, OnModuleDestroy {
 
   /** Los ultimos `n` dias con datos (hasta 90). */
   async days(n = 30): Promise<DayData[]> {
-    const from = new Date(Date.now() - Math.max(1, Math.min(90, n)) * 86_400_000).toISOString().slice(0, 10);
+    const from = new Date(Date.parse(`${this.today()}T12:00:00Z`) - Math.max(1, Math.min(90, n)) * 86_400_000).toISOString().slice(0, 10); // contado desde «hoy» del negocio, no desde el reloj del servidor
     const rows = await this.db.query<{ day: string; key: string; value: number }>('SELECT day, key, value FROM health_days WHERE day >= $1 ORDER BY day', [from]);
     const notes = await this.db.query<{ day: string; kind: string; text: string }>('SELECT day, kind, text FROM health_notes WHERE day >= $1 ORDER BY id', [from]);
     const map = new Map<string, DayData>(), get = (day: string) => { let d = map.get(day); if (!d) { d = { day, metrics: {}, notes: [] }; map.set(day, d); } return d; };
