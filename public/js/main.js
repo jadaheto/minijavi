@@ -804,6 +804,7 @@ window.addEventListener('pointerdown', () => { if (live && suspended) socket?.se
 $('stage').addEventListener('click', () => { if (gallery) { hideGallery(); socket?.send({ type: 'gallery', hide: true }); } });
 window.__avatarDebug = {
   react: (n) => { avatar.react(n); emojiBurst($('fx'), n); }, scene: (n) => backdrop.show(n), card: showCard, know: (m) => demoDoc.knowledge(m), knowDoc: (m) => demoDoc.update(m), gallery: showGallery, work: setWork, paint: (m) => workStrip.paint(m), music: onMusic, tesla: (d) => tesla.show(d), news: (d) => news.show(d), markets: showMarkets, panel: (d) => dataPanel.show(d), message: onMessage,
+  pose: (s) => avatar.setState(s), // ver el gesto de un estado (working, paused, error…) sin conversación
   standby: () => { armed = true; shutdown(''); }, suspend: setSuspended, activity: (n) => { setActivity(n); actUntil = performance.now() + 600000; },
   get weights() { return { ...lips.weights }; }, get state() { return state; }, get time() { return player ? player.time() : -1; }, morphNames: avatar.morphNames, missing,
 };

@@ -36,7 +36,7 @@ import { INTERESTS, LeadsService } from '../leads/leads.service';
 import { GalleryItem, GalleryState, ImagesService } from '../images/images.service';
 import { DeepgramService, SttStream } from '../stt/deepgram.service';
 import { heardDrop } from '../stt/filter';
-import { asData, demoTurns, DemoState, ToolsService } from '../tools/tools.service';
+import { asData, demoTurns, DemoState, ToolResult, ToolsService } from '../tools/tools.service';
 import { DemoDocsService, DemoPage, DocUpdate } from '../demo/demo-docs.service';
 import { DemoSendService } from '../demo/demo-send.service';
 import { BusinessService } from '../business/business.service';
@@ -53,6 +53,7 @@ import { ElevenLabsService, TTS_SAMPLE_RATE, TtsChunk } from '../tts/elevenlabs.
 import { VoiceMachine, VoiceState } from './voice-state';
 import { CHARS_PER_SECOND, Seg, cutNote, heardText } from './heard';
 import { isReadTool } from './read-tools';
+import { sameIntent } from './anticipate';
 
 interface Turn {
   id: number;
@@ -65,6 +66,7 @@ interface Turn {
   spoken: string;
   segs?: Seg[];          // VOZ_INTERRUPCION: en qué segundos suena cada frase, para saber qué alcanzó a oírse si lo cortan
   cutAt?: number; heardT?: number; // cuándo lo cortaron y hasta qué segundo dijo el navegador que sonó
+  entry?: { role: string; content: string }; // lo que quedó en el historial como dicho en este turno
   ttsActive: number; ttsWaiters: (() => void)[]; // control de peticiones de voz simultaneas
   lang: string;          // idioma de la respuesta (el de la ultima frase del usuario)
   sceneLocked?: boolean; // una herramienta ya puso el fondo de este turno (el del clima manda sobre el del modelo)
@@ -73,12 +75,15 @@ interface Turn {
   tainted?: boolean;     // en este turno el modelo ya leyo texto de terceros: no puede ejecutar acciones (GATED)
   looked?: boolean;      // en este turno el avatar miro por la camara: a un visitante no se le ejecuta nada mas en esta respuesta
   sources?: Set<string>; // de donde vino ese texto: 'cx:<conexion>' o el nombre de la herramienta
+  ahead?: 'reutilizado' | 'mismo sentido' | 'descartado'; // qué pasó con el trabajo adelantado de este turno (para la medición)
   tags: string;         // etiquetas de reaccion que uso el modelo (se guardan en el historial para que las siga usando)
   // Javi de bolsillo: bocas de esta respuesta, byte suelto entre tramos de audio y ritmo de envio (la placa guarda poco).
   mouth?: MouthTrack; carry?: Buffer; paced?: number; paceT0?: number; down?: Downsampler;
 }
 /** Respuesta del modelo pedida por adelantado, antes de confirmar el fin de frase (baja la latencia). */
-interface Spec { text: string; lang: string; ctrl: AbortController; events: LlmEvent[]; done: boolean; err?: Error; wake?: () => void; tFirst?: number; }
+interface Spec { text: string; lang: string; ctrl: AbortController; events: LlmEvent[]; done: boolean; err?: Error; wake?: () => void; tFirst?: number;
+  /** VOZ_ANTICIPADO: consultas de SOLO LECTURA que el modelo pidió y ya se están ejecutando (por id de la llamada). */
+  pre?: Map<string, { run: Promise<ToolResult>; settled: boolean }>; }
 interface Session {
   n: number;
   ready: boolean;
@@ -103,9 +108,10 @@ interface Session {
   convLang?: string;     // idioma en que va la conversacion (lo fijan las frases de 3 palabras o mas)
   spec?: Spec;
   vm?: VoiceMachine;     // VOZ_ESTADOS: la unica que cambia el estado de la conversacion
+  lastSaid?: Turn;       // VOZ_INTERRUPCION: la última respuesta ya generada, que puede seguir sonando en el navegador
   paused?: boolean;      // VOZ_INTERRUPCION: le pidieron parar; no habla por su cuenta hasta que la persona diga algo
   /** Última respuesta cortada: su turno, cuándo, lo que quedó en el historial y si falta decirle al modelo que no se oyó entera. */
-  cut?: { turn: Turn; at: number; entry?: { role: string; content: string }; done?: boolean; told?: boolean; measured?: boolean };
+  cut?: { turn: Turn; at: number; entry?: { role: string; content: string }; done?: boolean; told?: boolean; measured?: boolean; mid?: boolean };
   ctxCache?: { key: string; ctx: Promise<string> }; // contexto de la base de conocimiento para la frase en curso
   specTimer?: NodeJS.Timeout;
   leads: number;         // interesados guardados en esta sesion (tope contra abuso)
@@ -959,7 +965,8 @@ export class SessionGateway implements OnGatewayConnection {
         // Arranque anticipado: si pasan 150 ms sin texto nuevo, se le pide la respuesta al modelo con lo que hay.
         // Si al confirmarse el fin de frase el texto es el mismo, esa respuesta ya va adelantada; si no, se descarta.
         clearTimeout(s.specTimer);
-        if (!speechFinal && words(current) >= 2) s.specTimer = setTimeout(() => this.speculate(s, current), 150);
+        // Con VOZ_ANTICIPADO, un tramo que la escucha ya dio por definitivo y trae 4 palabras o más no espera: es texto estable.
+        if (!speechFinal && words(current) >= 2) s.specTimer = setTimeout(() => this.speculate(s, current), this.cfg.voiceAhead && isFinal && words(current) >= 4 ? 0 : 150);
       }
     }
     if (speechFinal) this.commit(client, s);
@@ -1266,8 +1273,12 @@ export class SessionGateway implements OnGatewayConnection {
 
   private interrupt(client: WebSocket, s: Session, to: VoiceState = 'escuchando', why = 'interrupción') {
     this.log.log(`sesion #${s.n}: interrupcion del usuario`);
-    const turn = s.turn;
-    if (turn && this.cfg.voiceInterrupt) { turn.cutAt = Date.now(); s.cut = { turn, at: turn.cutAt }; }
+    // Lo que se corta: el turno en curso o, si el modelo ya había terminado, la respuesta que seguía sonando en el navegador.
+    const turn = s.turn ?? (s.clientPlaying && s.lastSaid && !s.lastSaid.cutAt ? s.lastSaid : undefined);
+    if (turn && this.cfg.voiceInterrupt) {
+      turn.cutAt = Date.now(); s.cut = { turn, at: turn.cutAt, entry: turn.entry, mid: turn === s.turn };
+      if (turn !== s.turn) this.applyHeard(s, s.cut); // ya estaba en el historial entera: se recorta ya con la estimación y se afina cuando el navegador confirme
+    }
     s.turn?.ctrl.abort(); s.turn = undefined; s.clientPlaying = false;
     this.send(client, turn && this.cfg.voiceInterrupt ? { type: 'interrupt', id: turn.id } : { type: 'interrupt' });
     this.mark(client, s, to, why);
@@ -1380,14 +1391,34 @@ export class SessionGateway implements OnGatewayConnection {
     s.spec?.ctrl.abort();
     const spec: Spec = { text, lang, ctrl: new AbortController(), events: [], done: false };
     s.spec = spec;
+    this.usage.add('voz_anticipo_lanzado');
+    if (this.cfg.voiceAhead) this.guard.voiceSignals?.(text); // con Jev: queda registrado si le hablaban a él y si la frase estaba completa (sin efecto)
     (async () => {
       const [tools, ctx] = await Promise.all([this.biz?.on ? this.desk?.definitions() ?? [] : this.tools.definitions(s.owner), this.context(s, text)]);
       for await (const ev of this.llm.chat([...healHistory(s.history), { role: 'user', content: userMsg(text, lang) + ctx }], this.extraTools(s, tools as any[]), spec.ctrl.signal, s.owner ? 2000 : 400)) {
         if (ev.type === 'text') spec.tFirst ??= Date.now();
+        if (ev.type === 'tool_calls') this.prefetch(s, spec, ev.calls);
         spec.events.push(ev); spec.wake?.();
       }
     })().catch((e) => { spec.err = e as Error; }).finally(() => { spec.done = true; spec.wake?.(); });
   }
+  /**
+   * VOZ_ANTICIPADO: el modelo, con la frase aún sin confirmar, pidió consultas. Se ejecutan YA solo las de la lista cerrada
+   * de lectura (read-tools.ts); todo lo demás espera a la frase definitiva. Nada sale a la pantalla ni a la voz desde aquí:
+   * el resultado queda guardado y lo usa el turno si la frase resultó ser la misma.
+   */
+  private prefetch(s: Session, spec: Spec, calls: { id: string; name: string; arguments: string }[]) {
+    if (!this.cfg.voiceAhead || this.biz?.on || s.demo.on || spec.ctrl.signal.aborted) return;
+    for (const c of calls) {
+      if (!isReadTool(c.name, c.arguments)) continue;
+      const entry = { run: this.tools.run(c.name, c.arguments, s.owner, { origin: s.origin, session: s.n, source: s.callerPhone ? 'llamada' : 'voz', signal: spec.ctrl.signal } as any), settled: false };
+      entry.run.then(() => { entry.settled = true; }, () => { entry.settled = true; }); // un fallo se ve al usarlo, no aquí
+      (spec.pre ??= new Map()).set(c.id, entry);
+      this.usage.add('voz_consultas_adelantadas');
+      this.log.debug?.(`sesion #${s.n}: consulta ${c.name} por adelantado`);
+    }
+  }
+
   /**
    * El turno lo responde el modelo capaz. Si falla ANTES de empezar a responder (clave mala, proveedor caido, peticion
    * rechazada), ese turno sigue con el modelo de siempre: un modelo opcional no puede dejar al avatar sin responder.
@@ -1427,7 +1458,7 @@ export class SessionGateway implements OnGatewayConnection {
     if (!auto) s.paused = false;
     // La respuesta anterior se cortó: el modelo debe saber qué alcanzó a oír la persona y qué no.
     let cutInfo = '';
-    if (!auto && s.cut && !s.cut.told && s.cut.turn !== turn) { s.cut.told = true; if (!s.cut.done) this.applyHeard(s, s.cut); cutInfo = cutNote(s.cut.entry ? String(s.cut.entry.content).replace(TAG_ANY, ' ').replace(/\s+/g, ' ').trim() : '', s.cut.turn.spoken); }
+    if (!auto && s.cut && !s.cut.told && s.cut.turn !== turn) { s.cut.told = true; if (!s.cut.done) this.applyHeard(s, s.cut); cutInfo = cutNote(s.cut.entry ? String(s.cut.entry.content).replace(TAG_ANY, ' ').replace(/\s+/g, ' ').trim() : '', s.cut.turn.spoken, !!s.cut.mid); }
     // Lo que dijo Javier, tal cual (sin notas del sistema ni contexto pegado): es lo unico que ve el repaso de la memoria.
     if (!auto && s.owner && !s.gadget && (!s.car || s.byName) && (s.ownerSaid ??= []).length < 80) s.ownerSaid.push(userText.slice(0, 400));
     if (!auto && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'J', text: (extra.shown ?? userText).slice(0, 4000) });
@@ -1446,13 +1477,20 @@ export class SessionGateway implements OnGatewayConnection {
       return;
     }
     // Respuesta adelantada: sirve solo si se pidio con el mismo texto que quedo como definitivo.
-    const spec = s.spec && norm(s.spec.text) === norm(userText) && s.spec.lang === lang && !s.spec.err ? s.spec : undefined;
-    if (!spec) s.spec?.ctrl.abort();
-    s.spec = undefined;
-    if (spec) turn.ctrl.signal.addEventListener('abort', () => spec.ctrl.abort());
-    let hit = !!spec;
     if (!auto) this.send(client, { type: 'user_final', text: extra.shown ?? userText }); // un aviso del sistema no se muestra como dicho por la persona
     this.send(client, { type: 'speech_start', id: turn.id, sampleRate: TTS_SAMPLE_RATE });
+    const had = s.spec; s.spec = undefined;
+    let spec = had && norm(had.text) === norm(userText) && had.lang === lang && !had.err ? had : undefined;
+    if (spec) turn.ahead = 'reutilizado';
+    // VOZ_ANTICIPADO: el texto cambió pero puede pedir lo mismo (una muletilla, una palabra corregida). La regla simple
+    // decide lo claro; la duda la resuelve Jev en 250 ms como mucho, y si no hay respuesta el trabajo se descarta.
+    else if (had && this.cfg.voiceAhead && !auto && had.lang === lang && !had.err && !had.ctrl.signal.aborted) {
+      const same = sameIntent(had.text, userText);
+      if (same === 'igual' || (same === 'duda' && (await this.guard.sameIntent(had.text, userText)) && !turn.ctrl.signal.aborted)) { spec = had; turn.ahead = 'mismo sentido'; this.usage.add('voz_anticipo_mismo_sentido'); }
+    }
+    if (had && !spec) { had.ctrl.abort(); turn.ahead = 'descartado'; }
+    if (spec) { const mine = spec; this.usage.add('voz_anticipo_reutilizado'); turn.ctrl.signal.addEventListener('abort', () => mine.ctrl.abort()); }
+    let hit = !!spec;
     // Demostracion en curso: cada frase de la persona es de un "cliente"; el sistema recuerda el papel y avisa cuando cerrar.
     let demoNote = '';
     if (s.demo.on && !auto) {
@@ -1512,7 +1550,8 @@ export class SessionGateway implements OnGatewayConnection {
         if (!toolCalls.length) break;
         s.history.push({ role: 'assistant', content: text || null, tool_calls: toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
         // Mientras se consulta la herramienta, el avatar dice una frase corta para no quedarse callado.
-        if (!turn.spoken) { const filler = turn.lang !== 'es' ? (FILLER_OTHER[turn.lang] ?? 'One moment.') : fillerFor(toolCalls[0].name, toolCalls[0].arguments, turn.id); if (filler) this.say(client, s, turn, filler); }
+        const ready = round === 0 && !!spec?.pre && toolCalls.every((c) => spec!.pre!.get(c.id)?.settled); // lo consultado por adelantado ya llegó: no hace falta la frase de espera
+        if (!turn.spoken && !ready) { const filler = turn.lang !== 'es' ? (FILLER_OTHER[turn.lang] ?? 'One moment.') : fillerFor(toolCalls[0].name, toolCalls[0].arguments, turn.id); if (filler) this.say(client, s, turn, filler); }
         this.mark(client, s, 'trabajando', `herramienta ${toolCalls[0].name}`);
         for (const c of toolCalls) {
           toolsUsed.push(c.name);
@@ -1546,7 +1585,9 @@ export class SessionGateway implements OnGatewayConnection {
           }
           else {
             if (s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'N', text: `consultó ${c.name}` });
-            const running = this.tools.run(c.name, c.arguments, s.owner, { signal: turn.ctrl.signal, leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
+            const pre = round === 0 ? spec?.pre?.get(c.id) : undefined; // esta consulta ya se hizo (o va en camino) con la frase anticipada
+            if (pre) this.usage.add('voz_consultas_reutilizadas');
+            const running = pre ? pre.run : this.tools.run(c.name, c.arguments, s.owner, { signal: turn.ctrl.signal, leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
             // Una consulta de solo lectura no se espera si Javier interrumpe: su resultado se descarta. Lo que cambia algo termina siempre.
@@ -1680,13 +1721,14 @@ export class SessionGateway implements OnGatewayConnection {
     if (!aborted) this.send(client, { type: 'speech_end', id: turn.id });
     const cut = aborted && this.cfg.voiceInterrupt && s.cut?.turn === turn ? s.cut : undefined;
     if (cut) { const heard = this.applyHeard(s, cut); this.log.log(`sesion #${s.n} turno #${turn.id}: cortado; en el historial queda lo que sonó (${heard.length} de ${turn.spoken.length} caracteres)`); }
-    else if (turn.spoken) s.history.push({ role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken });
+    else if (turn.spoken) { turn.entry = { role: 'assistant', content: (turn.tags ? turn.tags + ' ' : '') + turn.spoken }; s.history.push(turn.entry); if (this.cfg.voiceInterrupt) s.lastSaid = turn; }
     if (turn.spoken && s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'A', text: turn.spoken });
     if (turn.spoken && canType(s)) this.send(client, { type: 'reply', id: turn.id, text: turn.spoken }); // lo dicho, entero, para el chat escrito de la página
     if (s.turn === turn) { s.turn = undefined; const st = s.vm?.state; if (!aborted && (st === 'pensando' || st === 'trabajando' || (st === 'hablando' && !turn.tAudio))) this.mark(client, s, 'escuchando', 'no hubo nada que decir'); }
     s.lastTurnEnd = Date.now(); if (turn.spoken) s.lastSpoken = turn.spoken;
     const ms = (t?: number) => (t ? `${t - turn.t0} ms` : 'n/d');
-    this.log.log(`sesion #${s.n} ${kind} #${turn.id}${aborted ? ' (interrumpido)' : ''}: primer token LLM ${ms(turn.tLlm)}, primer audio ${ms(turn.tAudio)}, audio ${(turn.samples / TTS_SAMPLE_RATE).toFixed(1)} s`);
+    if (kind.startsWith('turno') && !aborted && turn.tAudio) { this.usage.add('voz_turnos'); this.usage.add('voz_primer_audio_ms', turn.tAudio - turn.t0); }
+    this.log.log(`sesion #${s.n} ${kind} #${turn.id}${aborted ? ' (interrumpido)' : ''}: primer token LLM ${ms(turn.tLlm)}, primer audio ${ms(turn.tAudio)}, audio ${(turn.samples / TTS_SAMPLE_RATE).toFixed(1)} s${turn.ahead ? `, adelantado: ${turn.ahead}` : ''}`);
   }
 
   /**

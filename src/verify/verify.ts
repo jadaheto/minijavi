@@ -3442,8 +3442,19 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       r.gw.onTranscript(r.client, r.sess, 'oye espera mejor dime la hora', true, true, 'es'); await wait(200);
       const u = String(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content);
       must(/INTERRUMPIDA/.test(u) && /proyecto va»/.test(u) && /Son las tres/.test(r.said()), `la frase siguiente debía decirle al modelo qué se oyó: ${u.slice(-200)}`);
-      r.quiet(); r.gw.onTranscript(r.client, r.sess, 'y ahora cuéntame otra vez del proyecto completo', true, true, 'es'); await wait(120);
+      r.quiet(); r.gw.onTranscript(r.client, r.sess, 'y cuéntame de nuevo del proyecto completo', true, true, 'es'); await wait(120);
       must(!/INTERRUMPIDA/.test(String(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content)), 'la nota del corte se dice una sola vez');
+      // --- El caso más común: el modelo ya terminó de generar y la respuesta sigue SONANDO en el navegador
+      await wait(500); const full = r.sess.history.filter((x: any) => x.role === 'assistant').at(-1);
+      must(!r.sess.turn && r.sess.clientPlaying && /nunca debió salir/.test(full.content), `debía estar sonando una respuesta ya generada: ${full?.content}`);
+      const before = r.msgs.filter((x) => x.type === 'interrupt').length; r.partial('no espera');
+      const cut2 = r.msgs.filter((x) => x.type === 'interrupt').at(-1);
+      must(r.msgs.filter((x) => x.type === 'interrupt').length === before + 1 && typeof cut2.id === 'number', 'debía cortar también la respuesta que seguía sonando');
+      r.gw.onHeard(r.sess, cut2.id, 1.2);
+      must(/El proyecto va$/.test(full.content) && r.sess.history.includes(full), `la respuesta que ya estaba en el historial debía recortarse a lo oído: «${full.content}»`);
+      r.gw.onTranscript(r.client, r.sess, 'no espera dime la hora', true, true, 'es'); await wait(200);
+      must(/INTERRUMPIDA/.test(String(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content)), 'y el modelo debía enterarse');
+      r.quiet(); r.gw.onTranscript(r.client, r.sess, 'y cuéntame de nuevo del proyecto completo', true, true, 'es'); await wait(120);
       // --- «para»: se detiene y queda en pausa (no suspendido); no habla por su cuenta hasta que le digan algo
       r.gw.onTranscript(r.client, r.sess, 'para', true, false, 'es');
       must(!r.sess.turn && r.sess.paused && !r.sess.suspended && r.states().at(-1) === 'pausado', `«para» encima debía dejarlo en pausa: ${r.states().slice(-3)}`);
@@ -3495,6 +3506,91 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
     const page = readFileSync(join(process.cwd(), 'public/js/main.js'), 'utf8'), mic = readFileSync(join(process.cwd(), 'public/js/mic.js'), 'utf8');
     must(/type: 'heard', id: msg\.id/.test(page) && /player\.time\(\)/.test(page) && /echoCancellation: true/.test(mic), 'la página debe confirmar el corte con lo que sonó, y el micrófono pedir cancelación de eco');
     return 'qué alcanzó a sonar; 2 palabras y eco propio; nota al modelo; «para» = pausa; avisos en espera; consultas canceladas o sin empezar; lo que escribe termina; apagada igual que antes';
+  });
+
+  await check('Voz en tiempo real: con la frase a medias solo se adelantan consultas de lectura, y el trabajo se reutiliza si el sentido no cambió', async () => {
+    const { sameIntent } = await import('../session/anticipate');
+    must(sameIntent('qué hora es', 'Javi, ¿qué hora es, por favor?') === 'igual' && sameIntent('¿Cómo está el clima hoy?', 'como esta el clima hoy') === 'igual', 'muletillas, cortesías y puntuación no cambian lo que se pide');
+    must(sameIntent('cómo está el clima', 'cómo está el clima en Montería') === 'distinto' && sameIntent('guarda la nota', 'no guardes la nota') === 'distinto' && sameIntent('agenda del día 15', 'agenda del día 16') === 'distinto' && sameIntent('cuántos pasos llevo hoy', 'cuántos pesos llevo hoy') === 'distinto' && sameIntent('', 'hola') === 'distinto' && sameIntent('Javi', 'oye') === 'distinto', 'si la frase siguió o cambió, no es la misma');
+    must(sameIntent('cuántas tareas tengo pendiente', 'cuántas tareas tengo pendientes') === 'duda', 'una sola palabra parecida es duda (la decide Jev o se descarta)');
+    const defs = ['clima', 'guardar_nota'].map((n) => ({ type: 'function', function: { name: n, parameters: { type: 'object', properties: {} } } }));
+    // El modelo de guion: si la frase habla del clima pide clima; si habla de guardar, guardar_nota; con ambas, las dos.
+    const brain = (m2: any[]) => {
+      if (m2.at(-1)?.role === 'tool') return [{ type: 'text', delta: 'Listo, ahí lo tienes.' }];
+      const said = String(m2.filter((x) => x.role === 'user').at(-1)?.content ?? '').split('\n')[0], calls: any[] = [];
+      if (/clima/i.test(said)) calls.push({ id: 'k1', name: 'clima', arguments: '{}' });
+      if (/guarda/i.test(said)) calls.push({ id: 'k2', name: 'guardar_nota', arguments: '{}' });
+      return calls.length ? [{ type: 'tool_calls', calls }] : [{ type: 'text', delta: 'Claro que sí.' }];
+    };
+    const run = async (name: string) => { await wait(40); return name === 'clima' ? { text: '31 grados', scene: 'soleado' } : { text: 'guardado' }; };
+    const says = (r: any) => r.msgs.filter((x: any) => x.type === 'say').length;
+    const fresh = async (flags: any, base: any = noJev) => { const r = voiceRig({ car: false, ...flags }, { defs, llm: brain, run }, base); await wait(250); r.quiet(); r.sess.lastSpoken = ''; r.msgs.length = 0; r.llm.calls = 0; return r; };
+    const next = (r: any) => { r.quiet(); r.sess.lastSpoken = ''; r.msgs.length = 0; r.ran.length = 0; r.llm.calls = 0; };
+    const r = await fresh({ ahead: true });
+    try {
+      // 1) Lectura por adelantado: corre con la frase a medias, sin decir ni mostrar nada; al confirmarse se reutiliza.
+      r.partial('cómo está el clima hoy'); await wait(300);
+      must(r.ran.join() === 'clima' && r.llm.calls === 1 && says(r) === 0 && !r.msgs.some((x: any) => ['scene', 'panel', 'user_final', 'speech_start'].includes(x.type)), `la consulta de lectura debía correr por adelantado y en silencio: ${r.ran} ${r.msgs.map((x: any) => x.type)}`);
+      await r.hear('Javi, ¿cómo está el clima hoy, por favor?', 250);
+      must(r.ran.join() === 'clima' && r.llm.calls === 2 && says(r) === 1 && /ahí lo tienes/.test(r.said()) && r.msgs.some((x: any) => x.type === 'scene' && x.name === 'soleado'), `debía reutilizar la consulta y la respuesta (sin frase de espera) y solo ahora mostrar el fondo: ${r.ran} llamadas ${r.llm.calls} frases ${says(r)}`);
+      must(r.sess.history.filter((x: any) => x.role === 'user').at(-1).content.includes('por favor') && r.sess.history.some((x: any) => x.role === 'tool' && x.content === '31 grados'), 'en el historial queda la frase definitiva y el resultado real');
+      // 2) Lo que escribe NUNCA corre con una frase a medias, aunque el modelo lo pida.
+      next(r); r.partial('guarda una nota de la reunión'); await wait(300);
+      must(r.ran.length === 0 && r.llm.calls === 1, `una acción de escritura no puede correr con una transcripción parcial: ${r.ran}`);
+      await r.hear('guarda una nota de la reunión', 250);
+      must(r.ran.join() === 'guardar_nota', `con la frase confirmada sí corre, una vez: ${r.ran}`);
+      // 3) Mezcladas: solo la de lectura se adelanta.
+      next(r); r.partial('mira el clima y guarda una nota'); await wait(300);
+      must(r.ran.join() === 'clima', `de dos pedidas, solo la de lectura por adelantado: ${r.ran}`);
+      await r.hear('mira el clima y guarda una nota', 300);
+      must(r.ran.join() === 'clima,guardar_nota', `al confirmarse corre la que faltaba y no se repite la otra: ${r.ran}`);
+      // 4) La frase siguió: lo adelantado se descarta y se empieza de nuevo con la frase entera.
+      next(r); r.partial('cómo está el clima'); await wait(300);
+      await r.hear('cómo está el clima en Montería y guarda una nota', 350);
+      must(r.ran.join() === 'clima,clima,guardar_nota' && r.llm.calls === 3 && /Montería/.test(r.llm.asked.at(-2)), `si cambió el sentido se descarta y se rehace: ${r.ran} ${r.llm.calls}`);
+      // 5) Duda sin Jev: se descarta.
+      next(r); r.partial('cuántas tareas tengo pendiente'); await wait(300); const c0 = r.llm.calls;
+      await r.hear('cuántas tareas tengo pendientes', 250);
+      must(c0 === 1 && r.llm.calls === 2, 'sin Jev, la duda se descarta (se vuelve a preguntar al modelo)');
+      // 6) Un tramo que la escucha ya dio por definitivo, con 4 palabras o más, no espera los 150 ms.
+      next(r); r.gw.onTranscript(r.client, r.sess, 'dime por favor qué opinas', true, false, 'es'); await wait(40);
+      must(r.llm.calls === 1, 'un tramo definitivo de 4 palabras debía adelantarse de inmediato');
+      r.gw.onTranscript(r.client, r.sess, '', true, true, 'es'); await wait(200);
+    } finally { r.stop(); }
+    // 7) Duda con Jev: decide Jev mismo y a tiempo; si dice que sí, se reutiliza.
+    const jev = fake('jev', { answers: { misma: { value: true, confidence: 0.95 } } }); withJev.decisions.useProviders(jev);
+    const j = await fresh({ ahead: true }, withJev);
+    try {
+      j.partial('cuántas tareas tengo pendiente'); await wait(300);
+      await j.hear('cuántas tareas tengo pendientes', 300);
+      must(j.llm.calls === 1 && /Claro que sí/.test(j.said()) && jev.asked.some((a) => a.some((id) => id.endsWith('misma'))), `con Jev la duda se resuelve y el trabajo se reutiliza: llamadas ${j.llm.calls}`);
+      must(jev.asked.some((a) => a.some((id) => id.endsWith('completa')) && a.some((id) => id.endsWith('dirigida'))), 'con Jev debía quedar registrado si le hablaban a él y si la frase estaba completa');
+    } finally { j.stop(); }
+    const slow = fake('jev', { answers: { misma: { value: true, confidence: 0.95 } }, delay: 600 }); withJev.decisions.useProviders(slow);
+    const k = await fresh({ ahead: true }, withJev);
+    try {
+      k.partial('cuántas tareas tengo pendiente'); await wait(300); const t0 = Date.now();
+      await k.hear('cuántas tareas tengo pendientes', 500);
+      const first = k.msgs.find((x: any) => x.type === 'say');
+      must(k.llm.calls === 2 && first, 'si Jev no responde a tiempo, se descarta y el turno se hace normal');
+      must(Date.now() - t0 < 1200, 'esperar a Jev no puede frenar el turno más de su tope');
+    } finally { k.stop(); }
+    // 8) Apagada: como siempre (se reutiliza solo con el mismo texto, sin consultas por adelantado ni Jev).
+    const quietJev = fake('jev', { answers: {} }); withJev.decisions.useProviders(quietJev);
+    const off = await fresh({}, withJev);
+    try {
+      off.partial('cómo está el clima hoy'); await wait(300);
+      must(off.ran.length === 0 && off.llm.calls === 1, 'apagada, nada se consulta por adelantado');
+      await off.hear('Javi, ¿cómo está el clima hoy, por favor?', 300);
+      must(off.llm.calls === 3 && off.ran.join() === 'clima', `apagada, un texto distinto descarta lo adelantado, como antes: ${off.llm.calls}`);
+      must(!quietJev.asked.some((a) => a.some((id) => /misma|completa|dirigida/.test(id))), 'apagada, no se le pregunta nada nuevo a Jev');
+      next(off); off.gw.onTranscript(off.client, off.sess, 'dime por favor qué opinas', true, false, 'es'); await wait(40);
+      must(off.llm.calls === 0, 'apagada, el adelanto espera sus 150 ms de siempre');
+      off.gw.onTranscript(off.client, off.sess, '', true, true, 'es'); await wait(250);
+    } finally { off.stop(); }
+    const src = readFileSync(join(process.cwd(), 'src/session/session.gateway.ts'), 'utf8');
+    must(/private prefetch\([\s\S]{0,400}if \(!isReadTool\(c\.name, c\.arguments\)\) continue;/.test(src), 'lo adelantado debe pasar por la lista cerrada de lectura');
+    return 'regla de mismo sentido; lectura por adelantado y en silencio; escritura nunca con parcial; mezcla; frase que siguió; duda sin Jev y con Jev; Jev lento no frena; apagada igual que antes';
   });
 
   await check('Tesla: solo lectura, sin despertar el carro, con el token rotado guardado y tope diario', async () => {

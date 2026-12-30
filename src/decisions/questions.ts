@@ -27,6 +27,11 @@ export const KINDS = {
   // Modo cripto (fase 3): Jev decide el semáforo cuando el piso de seguridad no lo hizo. Activo desde el primer día (plan
   // aprobado); con confianza < 0,6, sin Jev o en sombra decide la mayoría del comité (src/cripto/decide.ts).
   cripto_semaforo: { label: 'Semáforo de riesgo de un token (modo cripto)', threshold: 0.6, shadow: false, budgetMs: 8000, compareRate: 0 },
+  // Voz en tiempo real (VOZ_ANTICIPADO). `voz_intencion` va en el camino de la voz: 250 ms como mucho y solo cuenta la
+  // respuesta de Jev (sin respaldo); si no llega, el trabajo adelantado se descarta. `voz_senales` SOLO registra (sombra,
+  // sin comparar): ¿le hablan al asistente? ¿la frase está completa? Se mira cuánto acierta antes de dejarla actuar.
+  voz_intencion: { label: 'Voz: la frase final pide lo mismo que la anticipada', threshold: 0.6, shadow: false, budgetMs: 250, compareRate: 0 },
+  voz_senales: { label: 'Voz: ¿le hablan a él? ¿frase completa? (solo registro)', threshold: 0.4, shadow: true, budgetMs: 800, compareRate: 0 },
 } satisfies Record<string, KindDef>;
 export type Kind = keyof typeof KINDS;
 
@@ -63,5 +68,15 @@ export const QUESTIONS = {
   cripto_semaforo: {
     riesgo: { type: 'choice', ask: 'Con los datos de este token de Solana y los votos del comité, ¿qué nivel de RIESGO DE RUG (estafa o retiro de la liquidez) corresponde? No es una recomendación de compra. En la duda, el de más riesgo.', fallback: 'rojo',
       options: { verde: 'No hay señales fuertes de rug en los datos', amarillo: 'Hay señales de cuidado o faltan datos importantes', rojo: 'Hay señales fuertes de rug: autoridades activas, concentración muy alta, liquidez mínima, caída brusca o el creador con mucho suministro' } },
+  },
+  voz_intencion: {
+    misma: { type: 'yesno', ask: 'Un asistente de voz empezó a preparar la respuesta con la frase «anticipada», antes de que la persona terminara. Luego llegó la frase «final». ¿Las dos piden exactamente lo mismo, de modo que la respuesta preparada para la anticipada sirve tal cual para la final?', fallback: false,
+      yes: 'Piden lo mismo: solo cambia una palabra mal transcrita, un plural, la puntuación o una cortesía', no: 'La final agrega, quita o cambia algo que altera lo que se pide (otro lugar, otra fecha, otra cosa, una negación)' },
+  },
+  voz_senales: {
+    dirigida: { type: 'yesno', ask: 'Esta frase la oyó el micrófono de un asistente de voz llamado Javi. ¿La persona le está hablando al asistente?', fallback: true,
+      yes: 'Es una pregunta, un pedido o una respuesta dirigida al asistente', no: 'Es charla entre otras personas, una frase suelta de fondo, la letra de una canción o ruido transcrito' },
+    completa: { type: 'yesno', ask: '¿La frase está completa, es decir, ya se entiende entera lo que la persona quiere decir o pedir?', fallback: false,
+      yes: 'Se entiende entera, aunque sea corta', no: 'Quedó a medias: termina en una preposición, un artículo, «y», «que», o falta lo que se iba a pedir' },
   },
 } satisfies Record<Kind, Questions>;

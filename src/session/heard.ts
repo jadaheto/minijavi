@@ -25,10 +25,13 @@ export function heardText(segs: readonly Seg[], t: number): string {
   return out.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Nota para el modelo en la frase siguiente de la persona: qué oyó y qué no de la respuesta que cortó. */
-export function cutNote(heard: string, full: string): string {
-  if (!full.trim()) return '';
-  if (heard.trim() === full.trim()) return '';
+/**
+ * Nota para el modelo en la frase siguiente de la persona: qué oyó y qué no de la respuesta que cortó. `more`: el corte
+ * llegó cuando el modelo aún estaba respondiendo (había más por decir aunque todo lo enviado alcanzara a sonar).
+ */
+export function cutNote(heard: string, full: string, more = false): string {
+  if (!full.trim() && !more) return '';
+  if (heard.trim() === full.trim() && !more) return ''; // sonó todo lo que había: no hubo corte de verdad
   const tail = heard.trim().split(/\s+/).slice(-8).join(' ');
   return heard.trim()
     ? `\n\n(Nota del sistema: tu respuesta anterior quedó INTERRUMPIDA: la persona habló encima y solo alcanzó a oír hasta «…${tail}». Lo que seguía no sonó: no lo des por dicho. Atiende lo que dice ahora; si hace falta, retoma lo pendiente en una frase.)`

@@ -167,6 +167,8 @@ Mientras el taller programa o se genera una imagen, arriba sale una franja anima
 Modo cripto (en construcción, solo dueño y solo lectura): análisis de riesgo de tokens de Solana con PumpGrok y tres modelos. [docs/cripto.md](docs/cripto.md).
 
 Escucha con respaldo: si Deepgram se queda sin saldo, el avatar sigue oyendo con OpenAI. [docs/escucha.md](docs/escucha.md)
+
+Voz en tiempo real: estados en el servidor, interrupción afinada y arranque anticipado, cada uno con su variable. [docs/voz-tiempo-real.md](docs/voz-tiempo-real.md)
 Salud: los datos de tu iPhone y tu Apple Watch, contados por el avatar y en un panel. [docs/salud.md](docs/salud.md)
 App de Mac: instala el avatar en el Dock con Safari, con accesos directos al chat, el resumen y el panel. [docs/app-mac.md](docs/app-mac.md)
 Flujos de n8n: el avatar busca plantillas, el taller construye el flujo y queda como borrador en tu n8n. [docs/n8n.md](docs/n8n.md)

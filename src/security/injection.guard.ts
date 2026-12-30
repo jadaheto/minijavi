@@ -87,6 +87,22 @@ export class InjectionGuard {
     if (!route || route === 'herramienta' || route === 'encargo' || !this.settings.boolean('ruta.grupos')) return all;
     return all.filter((t) => ALWAYS_TOOLS.has(String(t.function?.name)));
   }
+  /**
+   * Voz en tiempo real: ¿la frase final pide lo mismo que la anticipada? Solo vale un «sí» dado por Jev mismo y a tiempo
+   * (250 ms). Sin Jev, en sombra, con respaldo o por defecto → no: el trabajo adelantado se descarta y el turno se hace normal.
+   */
+  async sameIntent(ahead: string, final: string): Promise<boolean> {
+    if (!this.decisions.graded || this.decisions.inShadow('voz_intencion')) return false;
+    try {
+      const a = (await this.decisions.decide('voz_intencion', { anticipada: ahead.slice(0, 400), final: final.slice(0, 400) }, QUESTIONS.voz_intencion, { subject: 'voz' })).answers.misma;
+      return a.by === 'jev' && !a.backup && a.value === true;
+    } catch { return false; }
+  }
+  /** Voz en tiempo real: con Jev, deja REGISTRADO (sin efecto) si la frase iba dirigida al asistente y si estaba completa. */
+  voiceSignals(text: string): void {
+    if (!this.decisions.graded || text.trim().length < 6) return;
+    void this.decisions.decide('voz_senales', text.trim().slice(0, 400), QUESTIONS.voz_senales, { subject: 'voz' }).catch(() => undefined);
+  }
   /** ¿Este turno va con el modelo capaz? Solo un encargo largo del DUEÑO, si hay modelo configurado y Javier lo encendio en el panel. */
   useCapable(route: Route | undefined, owner: boolean): boolean {
     return owner && route === 'encargo' && this.capable.enabled && this.settings.boolean('ruta.modelo_capaz');
