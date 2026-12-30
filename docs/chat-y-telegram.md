@@ -516,3 +516,15 @@ No es modo dueño, pero usa la misma caja de chat de la página. En la pantalla 
 - No existe en llamadas, la placa, las demos, el modo carro ni el modo negocio. Nada del modo dueño se abre por aquí.
 - Si la escucha se cae, el visitante puede seguir escribiendo (antes la conversación se cerraba).
 
+## Llamadas de WhatsApp en modo dueño (2026-12-30)
+
+Si Javier LLAMA por WhatsApp desde su número (`WHATSAPP_DUENO`), la llamada abre en modo dueño, igual que cuando escribe.
+
+- Se reconoce solo con la firma de Meta y si el número que llama es exactamente el suyo. Un aviso reenviado por otro
+  sistema no cuenta. `WHATSAPP_DUENO_LLAMADAS=0` lo apaga.
+- Puede usar sus herramientas por voz (agenda, correo, interesados, Tesla, tareas, noticias, memoria, rutinas, taller).
+  No hay pantalla: lo que es visual se deja para la página o el panel. Las acciones que piden su «sí» lo siguen pidiendo.
+- No cuenta como visita ni como interesado. La transcripción y la grabación NO se mandan a Telegram (a diferencia de las
+  llamadas de otras personas); la conversación queda en «Mis conversaciones» con el canal «llamada».
+- Riesgo aceptado por Javier: quien tenga su teléfono desbloqueado puede llamar y usar esas herramientas por voz.
+

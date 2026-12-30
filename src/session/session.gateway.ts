@@ -458,6 +458,11 @@ IMÁGENES: en la pantalla puedes mostrar imágenes: la seleccionada se ve en gra
 /** Herramientas que leen texto de terceros de la cuenta de Google de Javier: se protegen como una conexion (su fuente). */
 export const GOOGLE_READS: Record<string, string> = { correo: 'google-correo', drive: 'google-drive', buscar_web: 'web', leer_pagina: 'web' }; // lecturas de terceros que se tratan como una conexion
 
+/** Javier llama por WhatsApp desde su número: modo dueño sin pantalla. */
+const OWNER_CALL_RULES = `
+
+LLAMADA DE JAVIER: Javier te está llamando por WhatsApp desde su propio número. No hay pantalla: todo es voz, así que no menciones paneles, tarjetas, códigos QR ni nada que se vea, y no le pidas tocar nada. Responde corto, de una a tres frases; si una lista es larga, di cuántas cosas hay y nombra las dos o tres más importantes. Las cifras, dilas como se hablan. No lo trates como a un cliente ni le pidas sus datos. Si algo solo sirve con pantalla (imágenes, bocetos, gráficas), dile que lo vea luego en la página o en el panel.`;
+
 const GADGET_RULES = `
 
 DISPOSITIVO DE BOLSILLO: Javier te habla por un aparato pequeño, de pantalla redonda, que muestra tu cara y suena por un parlante chico. Cuando consultas el Tesla, el clima, el dólar o Bitcoin, un trayecto, el estado de los servicios o el resumen del día, en esa pantalla sale una tarjeta con la cifra principal: puedes decir «ahí lo ves» sin describir la pantalla. Las noticias, los mercados, las tareas y los cargadores salen como una lista corta de tres renglones que va pasando sola: di tú lo importante en voz. NO caben gráficas, mapas, imágenes ni códigos QR: si una herramienta dice que no hay pantalla o que no está disponible, dilo en una frase y ofrece verlo después en el computador. Responde corto, en una a tres frases, y da las cifras importantes en voz.`;
@@ -669,6 +674,9 @@ export class SessionGateway implements OnGatewayConnection {
           this.gadgets.set(client, s.gadgetRate!);
           if (Array.isArray(msg.notice)) s.noticeIds = msg.notice.map((x: unknown) => Number(x)).filter((x: number) => Number.isInteger(x) && x > 0).slice(0, 5);
         }
+        // Llamada de WhatsApp desde el número de Javier: el controlador de llamadas ya comprobó la firma de Meta y el número.
+        // Solo vale desde el socket interno del servidor: un navegador no puede mandarlo.
+        if (internal && msg.owner === true && this.cfg.whatsappOwnerCalls && !this.biz?.on) s.owner = true;
         if (!s.owner && !internal && !this.codeOk(String(msg.code ?? ''))) { this.send(client, { type: 'error', reason: 'codigo' }); client.close(4401, 'codigo'); return; }
         if (this.active >= this.cfg.maxSessions) { this.send(client, { type: 'error', reason: 'ocupado' }); client.close(4429, 'ocupado'); return; }
         if (!s.owner && this.memory.valid(msg.visitor)) s.visitor = msg.visitor;
@@ -763,7 +771,7 @@ export class SessionGateway implements OnGatewayConnection {
       ? `\nTarjetas en pantalla: si tu respuesta trata de uno de estos temas, agrega UNA etiqueta [c:tema] para mostrar su tarjeta: ${cardIds.filter((c) => c !== 'contacto').join(', ')}.` +
         (cardIds.includes('contacto') ? ' Si la persona quiere contactar a Javier, seguir por WhatsApp o prefiere no dictar sus datos, agrega [c:contacto] para mostrarle un código QR y dile que lo escanee.' : '')
       : '';
-    const callNote = s.callerPhone
+    const callNote = s.callerPhone && s.owner ? OWNER_CALL_RULES : s.callerPhone
       ? `\n\nEsta conversación es una LLAMADA de WhatsApp: no hay pantalla, solo voz. La persona llama desde el número ${s.callerPhone}. Si quiere que Javier la contacte, NO le pidas el número: usa ese mismo como contacto, confírmale que la contactarán a ese WhatsApp y pídele su autorización. No ofrezcas códigos QR ni nada visual.`
       : '';
     const memoryNote = known
@@ -907,7 +915,7 @@ export class SessionGateway implements OnGatewayConnection {
     // Memoria del dueño: repaso en segundo plano de lo que dijo Javier (no en la placa ni en el carro: ahi hay mas ruido).
     if (s.owner && s.ownerSaid?.length) void this.ownerMemory?.review(s.ownerSaid);
     // Conversaciones pasadas: lo dicho queda guardado (con un resumen) para poder buscarlo despues. Nunca lo que devolvieron las herramientas.
-    if (s.owner && s.talk?.length) void this.talks?.save(s.gadget ? 'placa' : s.car && !s.byName ? 'carro' : 'voz', s.startedAt, s.talk);
+    if (s.owner && s.talk?.length) void this.talks?.save(s.callerPhone ? 'llamada' : s.gadget ? 'placa' : s.car && !s.byName ? 'carro' : 'voz', s.startedAt, s.talk);
     // Una sesion de ideas que quedo abierta al colgar: el borrador se redacta igual y queda en el panel.
     if (s.owner && s.idea?.id) { void this.ideas?.draft(s.idea.id); s.idea = {}; }
     if (!s.owner && s.userTurns > 0 && !s.page && !this.biz?.on) void this.wrapUp(s); // la charla con el asistente de un negocio no es una visita de un interesado

@@ -7509,6 +7509,40 @@ a:focus-visible{outline:3px solid var(--color-ink);outline-offset:3px}
     return 'vista previa con direcciones absolutas; portada solo para el avatar de Javier; bienvenida con aviso de IA, privacidad y salida por WhatsApp; no en negocio, demos, carro ni Mac; saludo y portafolio vacío';
   });
 
+  await check('Llamadas de WhatsApp en modo dueño: solo con la firma de Meta y desde el número exacto de Javier; sin transcripción ni grabación a Telegram', async () => {
+    const { CallsController } = await import('../calls/calls.controller');
+    const mk = (cfg: any) => new (CallsController as any)(cfg, {}, {}, {}, {});
+    const on = { whatsappOwnerCalls: true, whatsappOwner: '573004576744' };
+    must(mk(on).isOwnerCall('573004576744', true) && mk(on).isOwnerCall('+57 300 457 6744', true), 'su número, con la firma de Meta, es el dueño');
+    must(!mk(on).isOwnerCall('573004576744', false), 'sin la firma de Meta (un reenvío de otro sistema) no');
+    must(!mk(on).isOwnerCall('573004576745', true) && !mk(on).isOwnerCall('3004576744', true) && !mk(on).isOwnerCall('', true) && !mk(on).isOwnerCall(undefined, true), 'otro número, uno parecido o un número oculto no');
+    must(!mk({ whatsappOwnerCalls: false, whatsappOwner: '573004576744' }).isOwnerCall('573004576744', true) && !mk({ whatsappOwnerCalls: true, whatsappOwner: '' }).isOwnerCall('', true), 'apagado o sin número configurado, nadie');
+    const cs = readFileSync(join(process.cwd(), 'src/calls/calls.controller.ts'), 'utf8'), gws = readFileSync(join(process.cwd(), 'src/session/session.gateway.ts'), 'utf8'), cf = readFileSync(join(process.cwd(), 'src/config/config.service.ts'), 'utf8');
+    must(/this\.onCall\(call, v\.contacts\?\.\[0\]\?\.profile\?\.name, fromMeta\)/.test(cs) && /owner \? \{ type: 'hello', phone, owner: true \} : \{ type: 'hello', phone, visitor \}/.test(cs), 'el controlador pasa si el aviso vino de Meta y abre la sesión como dueño sin memoria de visitante');
+    const rep = cs.slice(cs.indexOf('private async report('), cs.indexOf('/** Etapa 2:'));
+    must(rep.indexOf('if (log.owner)') > 0 && rep.indexOf('if (log.owner)') < rep.indexOf('logConversation') && rep.indexOf('if (log.owner)') < rep.indexOf('telegramLong') && rep.indexOf('if (log.owner)') < rep.indexOf('telegramFile') && /if \(log\.owner\) \{[^\n]*return; \}/.test(rep), 'la llamada del dueño no se guarda como visita ni manda transcripción o grabación a Telegram');
+    must(/if \(internal && msg\.owner === true && this\.cfg\.whatsappOwnerCalls && !this\.biz\?\.on\) s\.owner = true;/.test(gws), 'la sesión solo lo acepta del socket interno del servidor (un navegador no puede pedirlo), y nunca en modo negocio');
+    must(/const callNote = s\.callerPhone && s\.owner \? OWNER_CALL_RULES : s\.callerPhone/.test(gws) && /LLAMADA DE JAVIER:[^`]*No hay pantalla/.test(gws) && /save\(s\.callerPhone \? 'llamada' :/.test(gws), 'reglas de llamada del dueño (sin pantalla, corto) y canal «llamada» en Mis conversaciones');
+    must(/this\.whatsappOwnerCalls = !!waOwner && str\('WHATSAPP_DUENO_LLAMADAS', '1'\) !== '0' && str\('OWNER_SECRET'\)\.length >= 16 && !!str\('WHATSAPP_APP_SECRET'\) && str\('MODO'\)\.toLowerCase\(\) !== 'negocio'/.test(cf), 'exige número, secreto del dueño y secreto de la app de Meta; no existe en modo negocio');
+    // La sesión de verdad: el saludo interno con owner abre en modo dueño; el mismo saludo desde un navegador, no.
+    const { SessionGateway } = await import('../session/session.gateway'); const { INTERNAL } = await import('../calls/call-socket');
+    must(/const internal = !!\(client as any\)\[INTERNAL\]/.test(gws) && typeof INTERNAL === 'symbol' && typeof SessionGateway === 'function', 'la marca interna es un símbolo que no viaja por la red');
+    const rig = voiceRig({ car: false }, { llm: () => [{ type: 'text', delta: 'Hola.' }] });
+    const prevCalls = (rig.gw as any).cfg.whatsappOwnerCalls;
+    try {
+      rig.stop();
+      const open = async (internal: boolean, hello: any, flag = true) => { (rig.gw as any).cfg.whatsappOwnerCalls = flag; const out: any[] = []; let onMsg: any = () => undefined;
+        const c: any = { readyState: 1, OPEN: 1, send: (raw: string) => out.push(JSON.parse(raw)), on: (ev: string, fn: any) => { if (ev === 'message') onMsg = fn; }, close: () => undefined }; if (internal) c[INTERNAL] = true;
+        (rig.gw as any).handleConnection(c); onMsg(Buffer.from(JSON.stringify(hello)), false); await wait(250); c.readyState = 3;
+        return out.find((m) => m.type === 'ready') ?? out.find((m) => m.type === 'error'); };
+      const r1 = await open(true, { type: 'hello', phone: '+573004576744', owner: true }), r2 = await open(false, { type: 'hello', phone: '+573004576744', owner: true }), r3 = await open(true, { type: 'hello', phone: '+573001112233' }), r4 = await open(true, { type: 'hello', phone: '+573004576744', owner: true }, false);
+      must(r1?.owner === true, `la llamada de Javier abre en modo dueño: ${JSON.stringify(r1)}`);
+      must(!!r2 && !r2.owner, `el mismo saludo desde un navegador NO da modo dueño: ${JSON.stringify(r2)}`);
+      must(!!r3 && !r3.owner && !!r4 && !r4.owner, 'la llamada de otra persona, o con la función apagada, entra como visitante');
+    } finally { (rig.gw as any).cfg.whatsappOwnerCalls = prevCalls; }
+    return 'número exacto + firma de Meta; apagable; la sesión solo lo acepta del servidor; sin pantalla y corto; no es visita; sin transcripción ni grabación a Telegram; queda en Mis conversaciones';
+  });
+
   await check('Chat escrito: el dueño le escribe al avatar en la página y responde igual que por voz, aunque la escucha esté caída', async () => {
     const { SessionGateway, canType, TYPED_MAX } = await import('../session/session.gateway');
     must(canType({ owner: true }) && canType({ owner: true, car: true }) && !canType({ owner: false }) && !canType({ owner: true, gadget: {} }) && !canType({ owner: true, callerPhone: '57' }) && !canType({ owner: true, page: {} }) && !canType({}), 'solo el dueño en la página puede escribir: ni visitantes, ni llamadas, ni la placa, ni el enlace de una demo');

@@ -104,6 +104,8 @@ export class ConfigService {
   readonly whatsappReplies: 'avatar' | 'n8n' | 'off';
   /** Numero de WhatsApp de Javier (solo digitos, con indicativo): lo que escriba desde ahi al numero del avatar entra en modo dueño. */
   readonly whatsappOwner: string;
+  /** Las LLAMADAS de WhatsApp desde el número del dueño abren en modo dueño (solo con firma de Meta). `WHATSAPP_DUENO_LLAMADAS=0` lo apaga. */
+  readonly whatsappOwnerCalls: boolean;
   readonly whatsappOwnerChat: boolean;
   /** Los avisos de texto tambien van a su WhatsApp mientras la ventana de 24 h este abierta; y el recordatorio antes de que se cierre. */
   readonly whatsappOwnerNotices: boolean;
@@ -529,6 +531,7 @@ export class ConfigService {
     const waOwner = str('WHATSAPP_DUENO').replace(/\D/g, '');
     if (str('WHATSAPP_DUENO') && (waOwner.length < 10 || waOwner.length > 15)) throw new Error('WHATSAPP_DUENO debe ser tu número con indicativo, solo dígitos (por ejemplo 573001234567)');
     this.whatsappOwner = waOwner;
+    this.whatsappOwnerCalls = !!waOwner && str('WHATSAPP_DUENO_LLAMADAS', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('WHATSAPP_APP_SECRET') && str('MODO').toLowerCase() !== 'negocio';
     this.whatsappOwnerChat = !!waOwner && str('WHATSAPP_DUENO_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('WHATSAPP_TOKEN') && !!str('WHATSAPP_PHONE_NUMBER_ID') && !!str('WHATSAPP_APP_SECRET') && str('MODO').toLowerCase() !== 'negocio';
     this.whatsappOwnerNotices = this.whatsappOwnerChat && str('WHATSAPP_DUENO_AVISOS', '1') !== '0';
     this.whatsappOwnerRemind = this.whatsappOwnerChat && str('WHATSAPP_DUENO_RECORDAR', '1') !== '0';

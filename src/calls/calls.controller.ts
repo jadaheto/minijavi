@@ -28,7 +28,7 @@ export class CallsController {
   private readonly active = new Map<string, CallMedia>();
   private readonly sockets = new Map<string, CallSocket>();
   /** Transcripcion de cada llamada en curso: quien llama, inicio y las frases de cada lado. */
-  private readonly logs = new Map<string, { who: string; from: string; start: number; lines: string[]; avatar: string; speech: number }>();
+  private readonly logs = new Map<string, { who: string; from: string; start: number; lines: string[]; avatar: string; speech: number; owner?: boolean }>();
   constructor(private readonly cfg: ConfigService, private readonly leads: LeadsService, private readonly gateway: SessionGateway, private readonly chat: WaChatService, private readonly optout: OptOutService) {}
 
   @Get()
@@ -66,19 +66,24 @@ export class CallsController {
         for (const call of v.calls ?? []) {
           // WhatsApp a veces no manda "from" en la llamada (por ejemplo con nombre de usuario): se toma el wa_id del contacto.
           if (!call.from && v.contacts?.[0]?.wa_id) call.from = v.contacts[0].wa_id;
-          void this.onCall(call, v.contacts?.[0]?.profile?.name).catch((e) => this.log.error(`llamada ${call?.id}: ${e.message}`));
+          void this.onCall(call, v.contacts?.[0]?.profile?.name, fromMeta).catch((e) => this.log.error(`llamada ${call?.id}: ${e.message}`));
         }
       }
     }
     return { ok: true };
   }
 
-  private async onCall(call: any, name?: string) {
+  /** ¿La llamada es de Javier? Solo con la firma de Meta (un reenvío de otro sistema no cuenta) y si el número es EXACTAMENTE el suyo. */
+  private isOwnerCall(from: unknown, fromMeta: boolean): boolean {
+    return fromMeta && this.cfg.whatsappOwnerCalls && !!this.cfg.whatsappOwner && String(from ?? '').replace(/\D/g, '') === this.cfg.whatsappOwner;
+  }
+
+  private async onCall(call: any, name?: string, fromMeta = false) {
     const who = `${name ? name + ' ' : ''}(${call.from ?? 'número oculto'})`;
     if (call.event === 'connect') {
       this.log.log(`llamada entrante ${call.id} de ${who}; oferta SDP de ${String(call.session?.sdp ?? '').length} caracteres`);
       if (this.cfg.callMode === 'prueba' && call.session?.sdp && this.active.size < this.cfg.callMax) return this.testCall(call.id, call.session.sdp, who);
-      if (this.cfg.callMode === 'conversar' && call.session?.sdp && this.active.size < this.cfg.callMax) return this.talkCall(call.id, call.session.sdp, who, call.from);
+      if (this.cfg.callMode === 'conversar' && call.session?.sdp && this.active.size < this.cfg.callMax) return this.talkCall(call.id, call.session.sdp, who, call.from, this.isOwnerCall(call.from, fromMeta));
       void this.leads.telegram(`📞 Llamada de WhatsApp entrante de ${who}.\nEl avatar aún no contesta llamadas; se rechazó.`);
       const err = await this.callAction(call.id, 'reject');
       this.log.log(err ? `no se pudo rechazar ${call.id}: ${err}` : `llamada ${call.id} rechazada`);
@@ -90,12 +95,12 @@ export class CallsController {
   }
 
   /** Etapa 3: contestar y conectar la llamada con la conversacion del avatar (escucha, modelo, voz, herramientas). */
-  private async talkCall(id: string, offer: string, who: string, from?: string) {
+  private async talkCall(id: string, offer: string, who: string, from?: string, owner = false) {
     const media = new CallMedia({ publicIp: this.cfg.callPublicIp, portMin: this.cfg.callPortMin, portMax: this.cfg.callPortMax });
     this.active.set(id, media);
     const t0 = Date.now();
     let rate = 24000;
-    this.logs.set(id, { who, from: String(from ?? ''), start: Date.now(), lines: [], avatar: '', speech: 0 });
+    this.logs.set(id, { who, from: String(from ?? ''), start: Date.now(), lines: [], avatar: '', speech: 0, owner });
     const socket = new CallSocket(
       (msg) => {                                              // lo que la conversacion le manda al "navegador"
         const log = this.logs.get(id);
@@ -120,8 +125,9 @@ export class CallsController {
       this.gateway.handleConnection(socket as any);
       const phone = from ? `+${String(from).replace(/\D/g, '')}` : undefined;
       const visitor = from ? createHash('sha256').update(`wa:${from}`).digest('hex').slice(0, 32) : undefined; // memoria por numero
-      socket.json({ type: 'hello', phone, visitor });
-      void this.leads.telegram(`📞 El avatar contestó una llamada de WhatsApp de ${who}.`);
+      // Javier llamando desde su número: la sesión abre en modo dueño (sin memoria de visitante). El gateway lo vuelve a comprobar.
+      socket.json(owner ? { type: 'hello', phone, owner: true } : { type: 'hello', phone, visitor });
+      void this.leads.telegram(owner ? '📞 Contesté una llamada tuya por WhatsApp, en modo dueño.' : `📞 El avatar contestó una llamada de WhatsApp de ${who}.`);
     } catch (e) {
       this.log.error(`llamada ${id}: ${(e as Error).message}`);
       this.active.delete(id); await media.close();
@@ -148,6 +154,9 @@ export class CallsController {
     const log = this.logs.get(id); this.logs.delete(id);
     if (!log) return;
     const secs = duration ?? Math.round((Date.now() - log.start) / 1000);
+    // Llamada del dueño: no es una visita ni un interesado, y ni la transcripción ni la grabación salen a Telegram (pueden
+    // llevar correos o datos leídos en voz alta). Queda en «Mis conversaciones», que guarda la propia sesión.
+    if (log.owner) { this.log.log(`llamada ${id} del dueño terminada: ${secs} s, ${log.lines.filter((l) => l.startsWith('🧑')).length} frases`); return; }
     const st = media.stats;
     const head = `📞 Llamada con el avatar — ${log.who}\n⏱ ${secs} s · audio recibido ${st.seconds.toFixed(0)} s · ICE: ${st.iceLog.join(' → ') || st.ice}`;
     const body = log.lines.length ? log.lines.join('\n') : '(no hubo conversación reconocida)';
