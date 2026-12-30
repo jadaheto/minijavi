@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { ConfigService } from '../config/config.service';
 import { UsageService } from '../usage/usage.service';
 import { openOpenAiStt } from './openai-stt';
+import { openElevenStt } from './eleven-stt';
 
 export interface SttHandlers {
   /** Texto reconocido. isFinal: el tramo ya no cambia. speechFinal: Deepgram detecto fin de frase. */
@@ -25,20 +26,68 @@ export class DeepgramService {
   private readonly log = new Logger(DeepgramService.name);
   constructor(private readonly cfg: ConfigService, private readonly usage: UsageService) {}
 
-  // ---- Respaldo con OpenAI (2026-12-21) ----
-  /** Hasta cuándo se da a Deepgram por caído (rechazó con 401/402/403): mientras tanto las escuchas nuevas van directo a OpenAI. */
-  private dgDownUntil = 0; private dgWhy = '';
-  /** La sesión lo pone para avisar a Javier UNA vez cuando entra el respaldo. */
-  onFallback?: (why: string) => void;
-  /** Hay respaldo configurado (clave de OpenAI y no se pidió solo Deepgram). */
-  get backupReady() { return !!this.cfg.sttOpenAiKey && this.cfg.sttProvider !== 'deepgram'; }
+  // ---- Respaldos: OpenAI (2026-12-21) y ElevenLabs (2026-12-30). Orden: Deepgram → OpenAI → ElevenLabs ----
+  /** Hasta cuándo se da por caído cada proveedor (rechazó por saldo o clave): mientras tanto las escuchas nuevas van al siguiente. */
+  private dgDownUntil = 0; private dgWhy = ''; private oaDownUntil = 0;
+  /** La sesión lo pone para avisar a Javier UNA vez cuando entra un respaldo. `to`: quién oye ahora; `who`: quién falló. */
+  onFallback?: (why: string, to?: string, who?: string) => void;
+  /** Solo para las pruebas: la conexión que usan los respaldos. */
+  ws?: typeof WebSocket;
+  private get openAiReady() { return !!this.cfg.sttOpenAiKey && this.cfg.sttProvider !== 'deepgram' && this.cfg.sttProvider !== 'elevenlabs'; }
+  private get elevenReady() { return !!this.cfg.sttElevenKey && this.cfg.sttProvider !== 'deepgram'; }
+  /** Hay respaldo configurado (clave de OpenAI o de ElevenLabs y no se pidió solo Deepgram). */
+  get backupReady() { return this.openAiReady || this.elevenReady; }
+  /** Respaldos disponibles, en orden. Uno que rechazó hace poco se salta, salvo que sea el único que queda. */
+  private backups(): ('openai' | 'elevenlabs')[] {
+    const all: ('openai' | 'elevenlabs')[] = [...(this.openAiReady ? ['openai' as const] : []), ...(this.elevenReady ? ['elevenlabs' as const] : [])];
+    const up = all.filter((p) => p !== 'openai' || Date.now() >= this.oaDownUntil);
+    return up.length ? up : all;
+  }
   /** Quién está oyendo ahora. */
-  get provider(): 'deepgram' | 'openai' { return this.backupReady && (this.cfg.sttProvider === 'openai' || Date.now() < this.dgDownUntil) ? 'openai' : 'deepgram'; }
-  private markDown(status: number) { const first = Date.now() >= this.dgDownUntil; this.dgDownUntil = Date.now() + 15 * 60_000; this.dgWhy = DeepgramService.why(status); if (first && this.backupReady) { this.log.warn(`Deepgram ${this.dgWhy}: la escucha pasa a OpenAI (${this.cfg.sttOpenAiModel}) de respaldo`); try { this.onFallback?.(this.dgWhy); } catch { /* el aviso no debe tumbar la escucha */ } } }
-  private openBackup(h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
+  get provider(): 'deepgram' | 'openai' | 'elevenlabs' {
+    const b = this.backups(); if (!b.length) return 'deepgram';
+    const forced = this.cfg.sttProvider === 'openai' || this.cfg.sttProvider === 'elevenlabs';
+    return forced || Date.now() < this.dgDownUntil ? b[0] : 'deepgram';
+  }
+  static label(p: string) { return p === 'openai' ? `OpenAI` : p === 'elevenlabs' ? 'ElevenLabs' : 'Deepgram'; }
+  private markDown(status: number) { const first = Date.now() >= this.dgDownUntil; this.dgDownUntil = Date.now() + 15 * 60_000; this.dgWhy = DeepgramService.why(status); if (first && this.backupReady) { const to = this.backups()[0]; this.log.warn(`Deepgram ${this.dgWhy}: la escucha pasa a ${DeepgramService.label(to)} de respaldo`); try { this.onFallback?.(this.dgWhy, DeepgramService.label(to), 'Deepgram'); } catch { /* el aviso no puede tumbar la escucha */ } } }
+  private openOne(p: 'openai' | 'elevenlabs', h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
+    const lang = language || (this.cfg.deepgramLanguage === 'multi' ? '' : this.cfg.deepgramLanguage);
+    if (p === 'elevenlabs') {
+      this.usage.add('eleven_stt_sesiones');
+      return openElevenStt(h, { key: this.cfg.sttElevenKey, model: this.cfg.sttElevenModel, silenceMs: this.cfg.sttElevenSilenceMs, language: lang, onSeconds: (s) => this.usage.add('eleven_stt_s', s), log: (m) => this.log.warn(m), ws: this.ws });
+    }
     this.usage.add('openai_stt_sesiones');
-    return openOpenAiStt(h, { key: this.cfg.sttOpenAiKey, model: this.cfg.sttOpenAiModel, silenceMs: this.cfg.sttOpenAiSilenceMs, language: language || (this.cfg.deepgramLanguage === 'multi' ? '' : this.cfg.deepgramLanguage), keywords: keyterms,
-      onSeconds: (s) => this.usage.add('openai_stt_s', s), log: (m) => this.log.warn(m) });
+    return openOpenAiStt(h, { key: this.cfg.sttOpenAiKey, model: this.cfg.sttOpenAiModel, silenceMs: this.cfg.sttOpenAiSilenceMs, language: lang, keywords: keyterms,
+      onSeconds: (s) => this.usage.add('openai_stt_s', s), log: (m) => this.log.warn(m), ws: this.ws });
+  }
+  /**
+   * Escucha con los respaldos, en cadena: si el que oye rechaza por saldo o clave (OpenAI lo dice a veces varios segundos
+   * después, al fallar la primera frase), la MISMA conversación sigue con el siguiente y se le repiten los últimos
+   * segundos de audio para que la frase que la persona acaba de decir no se pierda. Solo si no queda ninguno se avisa a la sesión.
+   */
+  private openBackup(h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
+    const order = this.backups(), recent: Buffer[] = []; let bytes = 0, i = 0, closed = false, cur: SttStream;
+    const start = () => {
+      const p = order[i];
+      cur = this.openOne(p, { ...h, onClose: (reason, status) => {
+        if (closed) return;
+        if (status && i + 1 < order.length) { // cualquier RECHAZO (saldo, clave vencida, configuración): no es un corte de red
+          const to = order[++i];
+          if (p === 'openai') this.oaDownUntil = Date.now() + 15 * 60_000;
+          this.log.warn(`${DeepgramService.label(p)} (escucha) ${reason}: la escucha pasa a ${DeepgramService.label(to)} de respaldo`);
+          try { this.onFallback?.(reason, DeepgramService.label(to), DeepgramService.label(p)); } catch { /* el aviso no puede tumbar la escucha */ }
+          start(); for (const b of recent) cur.send(b);
+          return;
+        }
+        closed = true; h.onClose(reason, status);
+      } }, language, keyterms);
+    };
+    start();
+    return {
+      send: (audio) => { if (closed) return; recent.push(audio); bytes += audio.length; while (bytes > 192_000 && recent.length > 1) bytes -= recent.shift()!.length; cur.send(audio); }, // guarda ~6 s
+      close: () => { closed = true; cur.close(); },
+    };
   }
 
   /** Por qué Deepgram rechazó abrir la escucha, dicho para una persona. */
@@ -66,7 +115,7 @@ export class DeepgramService {
    * 2026-11-20: parametro `keyterm` repetido por cada termino, tambien en streaming).
    */
   open(h: SttHandlers, language?: string, keyterms: string[] = []): SttStream {
-    if (this.provider === 'openai') return this.openBackup(h, language, keyterms);
+    if (this.provider !== 'deepgram') return this.openBackup(h, language, keyterms);
     let backup: SttStream | undefined; // si Deepgram rechaza al abrir, esta misma escucha sigue con OpenAI sin que la conversación lo note
     const q = new URLSearchParams({
       model: this.cfg.deepgramModel, language: language || this.cfg.deepgramLanguage,

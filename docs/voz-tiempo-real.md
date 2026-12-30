@@ -59,6 +59,8 @@ si el texto final era idéntico. Con la variable encendida, además:
 - Si el modelo pide consultas, se ejecutan **solo** las de la lista cerrada de lectura: hora, clima, dólar, dólar y
   Bitcoin, agenda, tablero y módulos de Plane, estado de servicios, salud y consumo. Nada se muestra ni se dice hasta
   que la frase se confirma. Lo que envía, borra, paga o modifica **nunca** corre con una frase a medias.
+- Si TODAS las consultas pedidas eran de lectura, con sus resultados se le pide también al modelo la respuesta (segunda
+  ronda). La frase de espera («Déjame mirar…») solo se omite si esa respuesta ya empezó a llegar.
 - Al confirmarse la frase: mismo texto, o solo cambian muletillas y cortesías → se reutiliza. Una sola palabra parecida
   (una corrección de la transcripción) → decide Jev en 250 ms como mucho; sin Jev, o si no responde, se descarta. Cualquier
   otra diferencia → se descarta y se empieza de nuevo.
@@ -93,6 +95,7 @@ algo que escribe, cobra o lee texto largo de terceros.
 - Con la escucha de respaldo de OpenAI no hay texto mientras se habla: ni el adelanto ni el corte por voz actúan antes de
   callar. Estas mejoras necesitan Deepgram.
 - La regla de «mismo sentido» es por palabras; lo que no es obvio se descarta.
-- Solo se adelanta la primera ronda del modelo y sus consultas de lectura; la respuesta final tras la consulta se pide al
-  confirmarse la frase.
+- Medido el 2026-12-30 con ElevenLabs oyendo y frases grabadas, alternando: en preguntas de consulta el primer audio bajó
+  de ~2,3 s a ~2,1 s (8 turnos por lado: mejora pequeña, no concluyente). El tope es el modelo: dos rondas de ~1 s cada
+  una no caben en el silencio de fin de frase. La interrupción se nota a ~1,0 s de empezar a hablar encima (antes 1,2–1,5 s).
 - En pausa, los avisos automáticos esperan; el estado del taller dicho cada 90 s no se revisó para la pausa.

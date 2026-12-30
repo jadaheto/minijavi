@@ -83,7 +83,9 @@ interface Turn {
 /** Respuesta del modelo pedida por adelantado, antes de confirmar el fin de frase (baja la latencia). */
 interface Spec { text: string; lang: string; ctrl: AbortController; events: LlmEvent[]; done: boolean; err?: Error; wake?: () => void; tFirst?: number;
   /** VOZ_ANTICIPADO: consultas de SOLO LECTURA que el modelo pidió y ya se están ejecutando (por id de la llamada). */
-  pre?: Map<string, { run: Promise<ToolResult>; settled: boolean }>; }
+  pre?: Map<string, { run: Promise<ToolResult>; settled: boolean }>;
+  /** VOZ_ANTICIPADO: la respuesta que el modelo da con esas consultas ya hechas (segunda ronda), también pedida por adelantado. */
+  next?: Spec; }
 interface Session {
   n: number;
   ready: boolean;
@@ -526,7 +528,7 @@ export class SessionGateway implements OnGatewayConnection {
     // Modo cripto: Javier aprobó o cerró una posición en papel en el panel → si tiene el avatar abierto, ve el panel ahí.
     // El panel sale de inmediato; el avatar lo cuenta en voz cuando nadie esté hablando (como los avisos del taller).
     // Escucha de respaldo: cuando Deepgram rechaza y entra OpenAI, Javier se entera una vez (la vigilancia avisa cuando vuelva).
-    this.stt.onFallback = (why) => this.alerts.failNow('Deepgram (escucha)', `${why}: mientras tanto el avatar oye con OpenAI de respaldo (más lento y sin texto mientras hablas)`);
+    this.stt.onFallback = (why, to = 'OpenAI', who = 'Deepgram') => this.alerts.failNow(who === 'Deepgram' ? 'Deepgram (escucha)' : `${who} (escucha de respaldo)`, `${why}: mientras tanto el avatar oye con ${to} de respaldo${to === 'OpenAI' ? ' (más lento y sin texto mientras hablas)' : ''}`);
     onPaperPanel((p) => { for (const [s, client] of this.owners) if (s.ready && !s.gadget && !s.callerPhone) { this.send(client, { type: 'panel', ...p }); s.lastActivity = Date.now(); s.notes.push({ text: paperNote(p) }); this.pumpNotes(client, s); } });
   }
   private readonly owners = new Map<Session, WebSocket>();
@@ -785,7 +787,7 @@ export class SessionGateway implements OnGatewayConnection {
         this.log.warn(`sesion #${s.n}: Deepgram se cerro (${reason})`);
         // Rechazo al abrir (sin saldo o clave mala): no es un corte pasajero. Se avisa a Javier de inmediato y a la persona se le dice que no se le puede oir.
         if (status) {
-          this.alerts.failNow(this.stt.provider === 'openai' ? 'OpenAI (escucha de respaldo)' : 'Deepgram (escucha)', `${this.stt.provider === 'openai' ? `rechazó la conexión (${reason})` : DeepgramService.why(status)}: el avatar no puede oír a nadie`);
+          this.alerts.failNow(this.stt.provider === 'deepgram' ? 'Deepgram (escucha)' : `${DeepgramService.label(this.stt.provider)} (escucha de respaldo)`, `${this.stt.provider === 'deepgram' ? DeepgramService.why(status) : `rechazó la conexión (${reason})`}: el avatar no puede oír a nadie`);
           // El dueño en la página puede seguir ESCRIBIENDO: la conversación queda abierta en solo texto. A los demás se les dice que no se les puede oír.
           if (canType(s)) { s.stt = undefined; s.deaf = true; this.send(client, { type: 'deaf' }); return; }
           this.send(client, { type: 'error', reason: 'sin_escucha' }); client.close(1011, 'stt'); return;
@@ -1395,11 +1397,14 @@ export class SessionGateway implements OnGatewayConnection {
     if (this.cfg.voiceAhead) this.guard.voiceSignals?.(text); // con Jev: queda registrado si le hablaban a él y si la frase estaba completa (sin efecto)
     (async () => {
       const [tools, ctx] = await Promise.all([this.biz?.on ? this.desk?.definitions() ?? [] : this.tools.definitions(s.owner), this.context(s, text)]);
-      for await (const ev of this.llm.chat([...healHistory(s.history), { role: 'user', content: userMsg(text, lang) + ctx }], this.extraTools(s, tools as any[]), spec.ctrl.signal, s.owner ? 2000 : 400)) {
-        if (ev.type === 'text') spec.tFirst ??= Date.now();
-        if (ev.type === 'tool_calls') this.prefetch(s, spec, ev.calls);
+      const base = [...healHistory(s.history), { role: 'user', content: userMsg(text, lang) + ctx }], defs = this.extraTools(s, tools as any[]);
+      let said = '', calls: { id: string; name: string; arguments: string }[] = [];
+      for await (const ev of this.llm.chat(base, defs, spec.ctrl.signal, s.owner ? 2000 : 400)) {
+        if (ev.type === 'text') { spec.tFirst ??= Date.now(); said += ev.delta; }
+        if (ev.type === 'tool_calls') { calls = ev.calls; this.prefetch(s, spec, ev.calls); }
         spec.events.push(ev); spec.wake?.();
       }
+      if (calls.length && spec.pre && calls.every((c) => spec.pre!.has(c.id))) void this.aheadNext(s, spec, base, defs, said, calls);
     })().catch((e) => { spec.err = e as Error; }).finally(() => { spec.done = true; spec.wake?.(); });
   }
   /**
@@ -1417,6 +1422,24 @@ export class SessionGateway implements OnGatewayConnection {
       this.usage.add('voz_consultas_adelantadas');
       this.log.debug?.(`sesion #${s.n}: consulta ${c.name} por adelantado`);
     }
+  }
+
+  /**
+   * VOZ_ANTICIPADO: TODAS las consultas que pidió el modelo eran de lectura y ya se hicieron por adelantado. Con sus
+   * resultados se le pide también la respuesta (segunda ronda), para que al confirmarse la frase solo falte la voz. Sigue
+   * sin decirse ni mostrarse nada; si la frase cambia, todo esto se descarta.
+   */
+  private async aheadNext(s: Session, spec: Spec, base: unknown[], defs: unknown[], said: string, calls: { id: string; name: string; arguments: string }[]) {
+    let outs: ToolResult[];
+    try { outs = await Promise.all(calls.map((c) => spec.pre!.get(c.id)!.run)); } catch { return; } // una consulta falló: el turno la verá y lo dirá
+    if (spec.ctrl.signal.aborted || s.spec !== spec) return;
+    const next: Spec = { text: spec.text, lang: spec.lang, ctrl: spec.ctrl, events: [], done: false };
+    spec.next = next;
+    const msgs = [...base, { role: 'assistant', content: said || null, tool_calls: calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) },
+      ...calls.map((c, i) => ({ role: 'tool', tool_call_id: c.id, content: outs[i].text }))];
+    try { for await (const ev of this.llm.chat(msgs as any[], defs as any[], spec.ctrl.signal, s.owner ? 2000 : 400)) { next.events.push(ev); next.wake?.(); } }
+    catch (e) { next.err = e as Error; }
+    finally { next.done = true; next.wake?.(); }
   }
 
   /**
@@ -1503,6 +1526,7 @@ export class SessionGateway implements OnGatewayConnection {
     // Señal de inyeccion: se evalua en paralelo con la respuesta y solo se consulta si el turno va a ejecutar una herramienta con efectos.
     if (!auto && !s.page && !this.biz?.on) turn.screen = this.guard.screen(userText, s.owner ? 'una sesión del dueño' : s.callerPhone ? 'una llamada de WhatsApp' : 'una conversación del sitio', s.owner ? 'dueno' : 'publico');
     const toolsUsed: string[] = [];
+    let aheadUsed = false; // en la primera ronda TODAS las consultas salieron de lo adelantado
     // Sesion de ideas: lo que dice Javier queda anotado en la idea, y una nota recuerda el papel en cada turno.
     let ideaNote = '';
     if (!auto && s.owner && s.idea?.id && this.ideas) { void this.ideas.note(s.idea.id, 'javier', userText); ideaNote = `\n\n(Nota del sistema: sesión de ideas abierta sobre «${s.idea.title ?? ''}». Sigue como su compañero para pensarla: UN aporte o UNA pregunta, corto; di lo débil sin rodeos; busca en la web si hace falta un dato real y no inventes cifras. Si pide ordenar, organizar o estructurar lo hablado, llama ideas con accion ordenar (la sesión sigue). Si dice que ya terminó o que le hagas el borrador, llama ideas con accion cerrar.)`; }
@@ -1520,6 +1544,7 @@ export class SessionGateway implements OnGatewayConnection {
         let text = '';
         let source: AsyncGenerator<LlmEvent>;
         if (round === 0 && spec) source = this.drain(spec);
+        else if (round === 1 && spec?.next && aheadUsed && !spec.next.err) { source = this.drain(spec.next); this.usage.add('voz_respuestas_adelantadas'); } // la respuesta con las consultas ya hechas también venía adelantada
         else {
           // El contexto de conocimiento acompana al mensaje solo en este turno; en el historial queda el mensaje limpio.
           // En una demostracion no se mezcla lo que se sabe de Javier; si la persona subio su documento, se buscan los
@@ -1550,7 +1575,8 @@ export class SessionGateway implements OnGatewayConnection {
         if (!toolCalls.length) break;
         s.history.push({ role: 'assistant', content: text || null, tool_calls: toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) });
         // Mientras se consulta la herramienta, el avatar dice una frase corta para no quedarse callado.
-        const ready = round === 0 && !!spec?.pre && toolCalls.every((c) => spec!.pre!.get(c.id)?.settled); // lo consultado por adelantado ya llegó: no hace falta la frase de espera
+        const ready = round === 0 && !!spec?.next?.events.some((e) => e.type === 'text'); // la respuesta con lo consultado YA empezó a llegar: no hace falta la frase de espera (si aún no, se dice como siempre)
+        let preUsed = 0;
         if (!turn.spoken && !ready) { const filler = turn.lang !== 'es' ? (FILLER_OTHER[turn.lang] ?? 'One moment.') : fillerFor(toolCalls[0].name, toolCalls[0].arguments, turn.id); if (filler) this.say(client, s, turn, filler); }
         this.mark(client, s, 'trabajando', `herramienta ${toolCalls[0].name}`);
         for (const c of toolCalls) {
@@ -1586,7 +1612,7 @@ export class SessionGateway implements OnGatewayConnection {
           else {
             if (s.owner && this.talks?.enabled && (s.talk ??= []).length < 600) s.talk.push({ who: 'N', text: `consultó ${c.name}` });
             const pre = round === 0 ? spec?.pre?.get(c.id) : undefined; // esta consulta ya se hizo (o va en camino) con la frase anticipada
-            if (pre) this.usage.add('voz_consultas_reutilizadas');
+            if (pre) { this.usage.add('voz_consultas_reutilizadas'); preUsed++; }
             const running = pre ? pre.run : this.tools.run(c.name, c.arguments, s.owner, { signal: turn.ctrl.signal, leadIds: s.leadIds, origin: s.origin, music: s.music, gallery: s.gallery, news: (s.news ??= { index: 0 }), mail: (s.mail ??= { items: [] }), files: (s.files ??= { items: [] }), web: (s.web ??= { items: [] }), cxCard: s.owner ? (s.cxCard ??= {}) : undefined, ideaState: s.owner ? (s.idea ??= {}) : undefined, tainted: !!turn.tainted, attach: s.owner && s.attach?.length ? { items: s.attach } : undefined, privateRead: !!s.cxSeen && [...s.cxSeen.keys()].some((k) => k !== 'web'), docs: (s.docs ??= {}), turn: s.userTurns, auto, session: s.n, show: s.owner && !s.callerPhone && !s.gadget ? (m) => { if (s.ready && (m?.type === 'know_upload' || m?.type === 'know_doc' || m?.type === 'paint' || (m?.type === 'panel' && m?.kind === 'cripto'))) { this.send(client, m); s.lastActivity = Date.now(); } } : undefined, marketList: (s.marketList ??= { items: [], title: '' }), places: (s.places ??= { chargers: [] }), locate: s.owner && !s.callerPhone && !s.gadget ? () => this.locate(client, s) : undefined, car: !!s.car && !s.byName, demo: s.demo, canUpload: !!this.demoDocs?.enabled && !s.callerPhone && !s.gadget && (!s.demo.doc || s.demo.doc.state === 'esperando'), source: s.callerPhone ? 'llamada' : 'voz',
               notify: (note) => { if (s.ready) { s.notes.push(note as Session['notes'][number]); this.pumpNotes(client, s); } },
               cxRead: (slug, raw) => { const all = (s.cxSeen ??= new Map<string, Set<string>>()); if (!all.has(slug)) all.set(slug, new Set()); remember(all.get(slug)!, raw); } });
@@ -1627,6 +1653,7 @@ export class SessionGateway implements OnGatewayConnection {
           this.log.log(`sesion #${s.n}: herramienta ${c.name} -> ${result.slice(0, 80)}`);
           s.history.push({ role: 'tool', tool_call_id: c.id, content: result });
         }
+        if (round === 0) aheadUsed = preUsed > 0 && preUsed === toolCalls.length;
         if (!turn.ctrl.signal.aborted && s.turn === turn) this.mark(client, s, 'pensando', 'resultado de la herramienta');
       }
       if (buffer.trim()) this.say(client, s, turn, buffer);

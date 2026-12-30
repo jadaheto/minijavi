@@ -20,7 +20,7 @@ export class ConfigService {
   readonly deepgramModel: string;
   readonly deepgramLanguage: string;
   /** Escucha de respaldo con OpenAI (2026-12-21): auto = Deepgram y, si rechaza la conexión, OpenAI; openai = siempre OpenAI; deepgram = sin respaldo. */
-  readonly sttProvider: 'auto' | 'openai' | 'deepgram'; readonly sttOpenAiKey: string; readonly sttOpenAiModel: string; readonly sttOpenAiSilenceMs: number;
+  readonly sttProvider: 'auto' | 'openai' | 'deepgram' | 'elevenlabs'; readonly sttElevenKey: string; readonly sttElevenModel: string; readonly sttElevenSilenceMs: number; readonly sttElevenFileModel: string; readonly sttOpenAiKey: string; readonly sttOpenAiModel: string; readonly sttOpenAiSilenceMs: number;
   /** Confianza minima de un tramo corto de la escucha para tomarlo en cuenta (ESCUCHA_CONFIANZA; 0 = no se mira). */
   readonly listenMinConfidence: number;
   readonly deepseekApiKey: string;
@@ -506,8 +506,11 @@ export class ConfigService {
     this.capableProvider = str('MODELO_CAPAZ_PROVEEDOR').toLowerCase();
     this.capableModel = str('MODELO_CAPAZ');
     this.capableKey = str('MODELO_CAPAZ_KEY');
-    { const p = str('STT_PROVIDER', 'auto').toLowerCase(); this.sttProvider = p === 'openai' || p === 'deepgram' ? p : 'auto';
-      this.sttOpenAiKey = this.sttProvider === 'deepgram' ? '' : str('OPENAI_API_KEY') || (str('MODELO_CAPAZ_PROVEEDOR').toLowerCase() === 'openai' ? this.capableKey : '');
+    { const p = str('STT_PROVIDER', 'auto').toLowerCase(); this.sttProvider = p === 'openai' || p === 'deepgram' || p === 'elevenlabs' ? p : 'auto';
+      // Tercer respaldo (2026-12-30): la misma clave de la voz. `elevenlabs` = oír solo con ElevenLabs, sin intentar los otros dos.
+      this.sttElevenKey = this.sttProvider === 'deepgram' ? '' : str('ELEVENLABS_API_KEY');
+      this.sttElevenModel = str('STT_ELEVEN_MODELO', 'scribe_v3_live'); this.sttElevenSilenceMs = Math.min(3000, int('STT_ELEVEN_SILENCIO_MS', 600, 200)); this.sttElevenFileModel = str('STT_ELEVEN_MODELO_ARCHIVO', 'scribe_v2');
+      this.sttOpenAiKey = this.sttProvider === 'deepgram' || this.sttProvider === 'elevenlabs' ? '' : str('OPENAI_API_KEY') || (str('MODELO_CAPAZ_PROVEEDOR').toLowerCase() === 'openai' ? this.capableKey : '');
       this.sttOpenAiModel = str('STT_OPENAI_MODELO', 'gpt-transcribe'); this.sttOpenAiSilenceMs = Math.min(2000, int('STT_OPENAI_SILENCIO_MS', 400, 200)); }
     this.capableUrl = str('MODELO_CAPAZ_URL').replace(/\/+$/, '');
     this.capableApi = ['chat', 'responses'].includes(str('MODELO_CAPAZ_API').toLowerCase()) ? str('MODELO_CAPAZ_API').toLowerCase() : '';
