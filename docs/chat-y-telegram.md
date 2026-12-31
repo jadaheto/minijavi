@@ -528,3 +528,19 @@ Si Javier LLAMA por WhatsApp desde su número (`WHATSAPP_DUENO`), la llamada abr
   llamadas de otras personas); la conversación queda en «Mis conversaciones» con el canal «llamada».
 - Riesgo aceptado por Javier: quien tenga su teléfono desbloqueado puede llamar y usar esas herramientas por voz.
 
+
+## Misiones (2026-12-31)
+
+Objetivos que el avatar sigue trabajando solo, en segundo plano, y te avisa por Telegram. Apagadas de fábrica
+(`MISIONES=1`). La guía completa está en [misiones.md](misiones.md).
+
+- Por voz, por el chat de la página, por Telegram y por el WhatsApp del dueño funciona la herramienta `misiones`:
+  crear (el avatar repite cómo la entendió y solo la activa con tu «sí» en un mensaje posterior), ver, estado de una,
+  pausar, reanudar, «que revise ya», responder una decisión y eliminar (también con tu «sí»).
+- «Pausa las misiones» y «reanuda las misiones» son frases fijas: actúan sin pasar por el modelo, en cualquiera de
+  esos canales.
+- En la página sale el panel «Misiones»; por Telegram y WhatsApp la respuesta es solo texto.
+- Los avisos de una misión (resultado, decisión, pausa por límite) llegan por Telegram con «🎯 Misión «título» · …».
+  Si tienes abierta la ventana de WhatsApp del dueño, llegan también ahí como los demás avisos.
+- Para responderle una decisión a una misión, dilo o escríbelo: «a la misión 3: sigue con la opción A».
+- No se crea ni se responde una misión en un aviso automático ni en una respuesta que leyó texto de terceros.
