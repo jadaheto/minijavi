@@ -372,6 +372,11 @@ export class ConfigService {
    */
   readonly missions: boolean; readonly missionsHold: boolean; readonly missionsMax: number; readonly missionsSteps: number;
   readonly missionsDaily: number; readonly missionsTokens: number; readonly missionsHours: string;
+  /**
+   * Fase 2 (apagada de fábrica: MISIONES_ACCIONES=1): una misión puede PROPONER una acción de una lista cerrada; solo corre
+   * si Javier dice que sí. Cuántas solicitudes puede hacer una misión al día y en cuántas horas vence una sin decidir.
+   */
+  readonly missionActions: boolean; readonly missionRequestsDaily: number; readonly missionRequestHours: number;
   readonly routinesMax: number;
   readonly routinesDaily: number;
   /** Hablarle al avatar por Telegram en modo dueño: activo, respuestas por hora y dias que se guarda el hilo. */
@@ -690,6 +695,9 @@ export class ConfigService {
     this.missionsDaily = Math.min(200, int('MISIONES_DIA', 12, 1));
     this.missionsTokens = int('MISIONES_TOKENS', 2000000, 10000);
     this.missionsHours = str('MISIONES_HORARIO', '7-21');
+    this.missionActions = this.missions && str('MISIONES_ACCIONES', '0') === '1';
+    this.missionRequestsDaily = Math.min(50, int('MISIONES_SOLICITUDES_DIA', 5, 1));
+    this.missionRequestHours = Math.min(720, int('MISIONES_SOLICITUD_HORAS', 48, 1));
     if (!/^\d{1,2}\s*-\s*\d{1,2}$/.test(this.missionsHours)) throw new Error('MISIONES_HORARIO debe ser como 7-21 (horas del día)');
     this.routinesDaily = int('RUTINAS_DIA', 40, 0);
     this.telegramChat = str('TELEGRAM_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('TELEGRAM_BOT_TOKEN') && !!str('TELEGRAM_CHAT_ID');

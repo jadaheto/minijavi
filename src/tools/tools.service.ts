@@ -128,6 +128,8 @@ export interface ToolContext { /** Interesados registrados en esta conversacion 
   notify?: (note: { text: string; image?: GalleryItem; images?: GalleryItem[]; card?: unknown; panel?: Record<string, unknown> }) => void;
   /** Numero de la intervencion de la persona en curso, y si este turno es un aviso automatico (para pedir confirmacion en una frase posterior). */
   turn?: number; auto?: boolean;
+  /** Javier YA dijo que sí a esta acción exacta fuera de la conversación (una solicitud de una misión): no se le vuelve a preguntar. Solo lo pone MissionsService al ejecutar lo que él aceptó. */
+  aprobada?: boolean;
   /** Numero de la sesion, y como mostrarle algo en SU pantalla (la tarjeta para subir un documento). Sin pantalla no existe. */
   session?: number; show?: (msg: Record<string, unknown>) => void;
   /** Documento que el avatar propuso crear y espera el «sí» de Javier. */
@@ -174,6 +176,7 @@ async function getJson(url: string): Promise<any> {
  * para lo MISMO en una intervencion posterior de Javier. Nunca en un aviso automatico. Devuelve que decir, o '' si ya puede crear.
  */
 export function needsYes(ctx: ToolContext, kind: string, title: string, what: string): string {
+  if (ctx.aprobada === true) return '';
   if (ctx.auto || typeof ctx.turn !== 'number') return 'NO se creó: en un aviso automático no se crea nada. Si Javier lo pide, se hace.';
   const st = (ctx.docs ??= {}), key = `${kind}:${title.toLowerCase()}`;
   if (!st.pending || st.pending.key !== key || ctx.turn <= st.pending.turn) {
