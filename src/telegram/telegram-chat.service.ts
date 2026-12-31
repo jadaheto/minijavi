@@ -60,7 +60,7 @@ export const TG_TOOLS: Record<string, { guard?: (a: Record<string, unknown>) => 
   ver_interesados: {}, interesados_calificados: {}, tesla: {}, tablero_tareas: {}, modulos_plane: {}, sesion_trabajo: {}, actas: {},
   tareas_adk: {}, estado_taller: {}, programar: {}, cancelar_encargo: {}, contrato_proyecto: {}, cola_taller: {},
   consumo: {}, estado_servicios: {}, que_hiciste: {}, resumen_del_dia: {},
-  memoria: {}, rutinas: {}, conversaciones: {},
+  memoria: {}, rutinas: {}, misiones: {}, conversaciones: {},
   // Conocimiento: el documento llega al chat como archivo; guardar sigue pidiendo que Javier diga el alcance.
   conocimiento: {}, subir_documento: {}, archivo_adjunto: {},
   // TG2: lo que devuelve cosas. La imagen llega como foto (UNA por pedido), los archivos de Google con su enlace y el mapa como foto.

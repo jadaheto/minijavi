@@ -32,6 +32,7 @@
           <button role="tab" data-tab="resumen">Resumen</button>
           <button role="tab" data-tab="ideas">Ideas <span class="count" data-count="ideas"></span></button>
           <button role="tab" data-tab="rutinas">Rutinas <span class="count" data-count="rutinas"></span></button>
+          <button role="tab" data-tab="misiones" hidden>Misiones <span class="count" data-count="misiones"></span></button>
           <button role="tab" data-tab="cripto" hidden>Cripto <span class="count" data-count="cripto"></span></button>
           <button role="tab" data-tab="charlas">Mis conversaciones</button>
           <button role="tab" data-tab="aprobaciones">Aprobaciones <span class="count" data-count="aprobaciones"></span></button>
@@ -316,6 +317,14 @@
           <ul class="list" id="rut-list"></ul>
           <h3 id="rut-runs-title" hidden>Últimas ejecuciones</h3>
           <ul class="list" id="rut-runs"></ul>
+        </section>
+
+        <section data-view="misiones" class="card" hidden>
+          <h2>Misiones <small id="mis-count"></small></h2>
+          <p class="muted" id="mis-note">Objetivos que el avatar sigue trabajando solo, en segundo plano, y te avisa por Telegram.</p>
+          <div class="row"><button type="button" class="small" id="mis-hold" hidden></button></div>
+          <p class="muted" id="mis-msg" aria-live="polite"></p>
+          <ul class="list" id="mis-list"></ul>
         </section>
 
         <section data-view="charlas" class="card" hidden>

@@ -68,7 +68,7 @@ const pretty = (k) => String(k).replace(/_/g, ' ').replace(/^formulario:/, 'form
 const SOURCE = (k) => (k === 'sin dato' ? 'Sin dato (anteriores)' : k === 'voz' ? 'Conversación en el sitio' : k === 'llamada' ? 'Llamada de WhatsApp' : pretty(k));
 
 // ---------- pestañas ----------
-const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, cripto: loadCripto, charlas: loadTalks, adk: loadAdk, dispositivos: loadDevices };
+const loaders = { resumen: loadSummary, interesados: loadLeads, visitas: loadVisits, portafolio: loadCases, imagenes: loadImages, demos: loadDemos, avatares: loadAvatars, conexiones: loadConnections, catalogo: loadCatalog, aprobaciones: loadApprovals, autonomia: loadPolicy, bitacora: loadActions, decisiones: loadDecisions, conversaciones: loadConversations, consumo: loadUsage, taller: loadProjects, creados: loadMade, conocimiento: loadKnow, memoria: loadMemory, ideas: loadIdeas, rutinas: loadRoutines, misiones: loadMissions, cripto: loadCripto, charlas: loadTalks, adk: loadAdk, dispositivos: loadDevices };
 function show(tab) {
   if (!loaders[tab]) tab = 'resumen';
   for (const b of $('tabs').querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
@@ -134,6 +134,7 @@ async function drawAttention(sum) {
 }
 let summary = null;
 async function loadSummary() {
+  json('misiones').then((d) => { const t = document.querySelector('[data-tab="misiones"]'); if (t) t.hidden = !d.enabled; badge('misiones', (d.missions || []).filter((m) => m.status === 'esperando_usuario').length); }).catch(() => {}); // la sección solo existe con las misiones encendidas
   json('cripto/analisis').then((d) => { const t = document.querySelector('[data-tab="cripto"]'); if (t) t.hidden = !d.enabled; badge('cripto', (d.items || []).filter((a) => a.review && !a.reviewed_at).length); }).catch(() => {}); // la sección solo existe con el modo cripto
   summary = await json('summary');
   const s = summary.stats, nuevo = s.byStatus.find((r) => r.k === 'nuevo')?.n || 0, last7 = s.days.slice(-7).reduce((a, d) => a + d.leads, 0);
@@ -1120,6 +1121,56 @@ async function loadRoutines(keep) {
     el('div', { className: 'row between' }, el('strong', { textContent: x.title }), el('span', { className: `chip ${!x.ok ? 'bad' : x.silent ? '' : 'ok'}`, textContent: !x.ok ? 'Falló' : x.silent ? 'Sin novedades' : x.delivered === 'pendiente' ? 'Esperando entrega' : x.delivered === 'descartada' ? 'No se entregó' : 'Entregada' })),
     el('small', { className: 'muted', textContent: [fecha(x.at), `${(x.ms / 1000).toFixed(1)} s`, x.untrusted ? 'incluye texto de terceros' : ''].filter(Boolean).join(' · ') }),
     x.silent ? null : el('p', { style: 'margin:6px 0 0; white-space:pre-wrap', textContent: x.result }))));
+}
+
+// Misiones: objetivos que el avatar sigue en segundo plano. Verlas con su actividad, pausar, reanudar, despertar, responder
+// y eliminar, y el interruptor general. Se crean hablando (el avatar repite cómo la entendió y Javier confirma).
+async function loadMissions(keep) {
+  const d = await json('misiones'), list = d.missions || [], open = list.filter((m) => m.status !== 'completada' && m.status !== 'fallida');
+  const tab = document.querySelector('[data-tab="misiones"]'); if (tab) tab.hidden = !d.enabled;
+  $('mis-count').textContent = d.enabled ? `(${open.length} abierta${open.length === 1 ? '' : 's'})` : '';
+  $('mis-note').textContent = !d.enabled ? 'Las misiones están apagadas (se encienden con MISIONES=1 en el servidor).'
+    : 'Se crean hablando con el avatar: «vigila si sale la versión nueva de tal cosa y avísame». Cada una despierta sola, solo consulta (no envía ni cambia nada) y te avisa por Telegram cuando hay un resultado o necesita una decisión tuya.';
+  if (!keep) $('mis-msg').textContent = '';
+  badge('misiones', list.filter((m) => m.status === 'esperando_usuario').length);
+  const hold = $('mis-hold'); hold.hidden = !d.enabled || d.held === 'variable';
+  hold.textContent = d.held ? 'Reanudar todas las misiones' : 'Pausar todas las misiones';
+  hold.onclick = async () => { const r = await api('misiones/pausa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pausa: !d.held }) }), x = await r.json().catch(() => ({})); await loadMissions(true); $('mis-msg').textContent = x.message || (r.ok ? 'Hecho.' : `No se pudo (${r.status}).`); };
+  if (d.held && !keep) $('mis-msg').textContent = d.held === 'variable' ? 'Pausa general por la variable MISIONES_PAUSA del servidor: ninguna despierta.' : 'Pausa general: ninguna misión despierta.';
+  const STATUS = { activa: ['Activa', 'ok'], pausada: ['En pausa', 'warn'], esperando_usuario: ['Te espera', 'warn'], completada: ['Completada', ''], fallida: ['Detenida', 'bad'] };
+  const btn = (text, fn, cls = 'small') => { const b = el('button', { type: 'button', className: cls, textContent: text }); b.addEventListener('click', () => fn(b)); return b; };
+  const sure = (text, fn) => btn(text, (b) => { if (b.dataset.sure) fn(); else { b.dataset.sure = '1'; b.textContent = '¿Seguro? Toca otra vez'; } }, 'small danger');
+  const act = async (id, body) => {
+    $('mis-msg').textContent = 'Un momento…';
+    const r = await api(`misiones/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), x = await r.json().catch(() => ({}));
+    await loadMissions(true); $('mis-msg').textContent = x.message || (r.ok ? 'Hecho.' : `No se pudo (${r.status}).`);
+  };
+  const more = async (id, box) => {
+    if (box.dataset.done) return; box.dataset.done = '1'; box.textContent = 'Cargando…';
+    const r = await api(`misiones/${id}`), x = r.ok ? await r.json() : null;
+    if (!x) { box.textContent = 'No se pudo cargar.'; return; }
+    const notes = (x.notes || [])[0];
+    box.textContent = [`NOTAS${notes ? ` (${fecha(notes.at)})` : ''}:`, notes ? notes.text : '(sin notas todavía)', '', 'DESPERTARES:', ...(x.wakes || []).map((w) => `${fecha(w.started_at)} · ${w.reason} · ${w.result || 'en curso'} · ${w.steps} pasos · ${w.tokens_in + w.tokens_out} tokens${w.cost_usd ? ` · ${w.cost_usd.toFixed(4)} USD` : ''}${w.detail ? ` · ${w.detail}` : ''}`), '', 'BITÁCORA:', ...(x.activity || []).map((l) => `${fecha(l.at)} · ${l.kind}: ${l.text}`)].join('\n');
+  };
+  $('mis-list').replaceChildren(...list.map((m) => {
+    const [label, tone] = STATUS[m.status] || [m.status, ''], det = el('pre', { className: 'adk-pre' });
+    const reply = el('input', { type: 'text', placeholder: 'Tu respuesta a la misión', ariaLabel: 'Tu respuesta a la misión', maxLength: 600 });
+    const details = el('details', {}, el('summary', { textContent: 'Notas, despertares y bitácora' }), det);
+    details.addEventListener('toggle', () => { if (details.open) void more(m.id, det); });
+    return el('li', {},
+      el('div', { className: 'row between' }, el('strong', { textContent: `#${m.id} ${m.title}` }), el('span', { className: `chip ${tone}`, textContent: label })),
+      el('small', { className: 'muted', textContent: [m.status === 'activa' && m.next ? `despierta ${fecha(m.next)}${m.nextWhy ? ` (${m.nextWhy})` : ''}` : m.why, `${m.wakes} despertar${m.wakes === 1 ? '' : 'es'} (hoy ${m.wakesToday} de ${m.wakesDay})`, `${m.tokens.toLocaleString('es-CO')} de ${m.budget.toLocaleString('es-CO')} tokens`, m.cost ? `${m.cost.toFixed(4)} USD` : '', `${m.steps} pasos por despertar`, m.hours].filter(Boolean).join(' · ') }),
+      el('p', { style: 'margin:6px 0 0', textContent: m.instruction }),
+      el('p', { className: 'muted', style: 'margin:4px 0 0', textContent: `Terminada cuando: ${m.doneWhen}` }),
+      m.lastResult ? el('p', { style: 'margin:6px 0 0', textContent: `Lo último${m.lastAt ? ` (${fecha(m.lastAt)})` : ''}: ${m.lastResult}` }) : null,
+      details,
+      m.status === 'esperando_usuario' ? el('div', { className: 'row', style: 'margin-top:8px' }, reply, btn('Responder', () => { if (reply.value.trim()) void act(m.id, { accion: 'responder', respuesta: reply.value.trim() }); }, 'small primary')) : null,
+      el('div', { className: 'row', style: 'margin-top:8px' },
+        m.status === 'activa' ? btn('Revisar ahora', () => act(m.id, { accion: 'despertar' }), 'small primary') : null,
+        m.status === 'activa' || m.status === 'esperando_usuario' ? btn('Pausar', () => act(m.id, { accion: 'pausar' })) : m.status === 'pausada' || m.status === 'fallida' ? btn('Reanudar', () => act(m.id, { accion: 'reanudar' })) : null,
+        sure('Eliminar', () => act(m.id, { accion: 'eliminar' }))));
+  }));
+  if (!list.length && d.enabled) $('mis-list').replaceChildren(el('li', { className: 'muted', textContent: 'Aún no hay misiones.' }));
 }
 
 // Mis conversaciones: lo que Javier habló con el avatar (resumen y texto). Buscar, ver una completa y borrar una o todas.

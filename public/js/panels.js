@@ -521,6 +521,29 @@ function trabajo(msg) {
   if (list.children.length) wrap.append(list);
   return wrap;
 }
+// ---- Misiones: objetivos que el avatar sigue en segundo plano. La lista, o una con sus notas y lo último que hizo ----
+const M_WORD = { activa: 'Activa', pausada: 'En pausa', esperando_usuario: 'Te espera', completada: 'Lista', fallida: 'Detenida' };
+function misiones(msg) {
+  const wrap = el('div', 'pnl-work');
+  if (msg.held) wrap.append(el('p', 'fz-warn', msg.held === 'variable' ? 'Pausa general (variable del servidor): ninguna misión despierta.' : 'Pausa general: ninguna misión despierta. Se quita con «reanuda las misiones».'));
+  const sub = (m) => [m.status === 'activa' && m.nextText ? `despierta ${m.nextText}` : m.why || '', `${num(m.wakes)} despertar${m.wakes === 1 ? '' : 'es'}`, `${num(m.tokens)} de ${num(m.budget)} tokens`].filter(Boolean).join(' · ');
+  const o = msg.one;
+  if (o) {
+    const hero = el('div', 'pnl-progress'), top = el('div', 'pnl-row'), left = el('div', 'pnl-name'), track = el('div', 'pnl-track'), fill = el('i');
+    left.append(el('strong', '', String(o.title || 'Misión')), el('small', '', sub(o))); top.append(left, el('b', 'pnl-total', M_WORD[o.status] || String(o.status || '')));
+    fill.style.width = `${Math.min(100, Math.max(0, (Number(o.tokens) / Math.max(1, Number(o.budget))) * 100))}%`; track.append(fill); hero.append(top, track); wrap.append(hero);
+    wrap.append(el('p', 'cr-note', `Objetivo: ${String(o.instruction || '')}`), el('p', 'cr-note', `Terminada cuando: ${String(o.doneWhen || '')}`));
+    if (o.lastResult) wrap.append(el('p', 'cr-note', `Lo último: ${String(o.lastResult)}`));
+    const list = el('ul', 'pnl-events');
+    for (const l of (o.log || []).slice(0, 6)) { const li = el('li'), text = el('div', 'pnl-ev'); text.append(el('strong', '', String(l.kind || '')), el('small', '', String(l.text || ''))); li.append(el('time', '', String(l.at || '').replace(/^hoy a las /, '')), text); list.append(li); }
+    if (list.children.length) wrap.append(list);
+    return wrap;
+  }
+  const list = el('ul', 'pnl-events');
+  for (const m of (msg.items || []).slice(0, 8)) { const li = el('li'), text = el('div', 'pnl-ev'); if (m.status === 'esperando_usuario') li.className = 'maybe'; text.append(el('strong', '', `#${num(m.id)} ${String(m.title || '')}`), el('small', '', sub(m))); li.append(el('time', '', M_WORD[m.status] || ''), text); list.append(li); }
+  if (list.children.length) wrap.append(list); else wrap.append(el('p', 'cr-note', 'No hay misiones. Di, por ejemplo, «vigila si sale la versión nueva de tal cosa y avísame».'));
+  return wrap;
+}
 // ---- Fusible cripto: los límites que rigen, lo que cambia mañana y las últimas decisiones (PASS / BLOCK) ----
 function fusible(msg) {
   const wrap = el('div', 'pnl-fuse');
@@ -575,7 +598,7 @@ function ranking(msg) {
   return wrap;
 }
 
-const KINDS = { ranking, fusible, trabajo, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
+const KINDS = { ranking, fusible, trabajo, misiones, modulos, finance, status, usage, board, route, chargers, brief, agenda, mail, files, web, conexion, salud, cripto, papel };
 export function createDataPanel(box) {
   let timer = 0;
   const hide = () => { clearTimeout(timer); box.hidden = true; box.replaceChildren(); document.body.classList.remove('panel'); };
