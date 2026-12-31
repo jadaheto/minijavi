@@ -53,6 +53,42 @@ Tesla, tablero y módulos de Plane, tareas de ADK, consumo, estado de los servic
 - Todo lo que devuelven las herramientas, y sus propias notas, le llegan al modelo marcadas como dato externo: nunca
   como instrucción.
 
+## Acciones con tu aprobación (fase 2)
+
+Apagado de fábrica: se enciende con `MISIONES_ACCIONES=1`. Con eso una misión puede **proponer** una acción que cambia
+algo. La acción no corre hasta que tú dices que sí.
+
+Lo que puede proponer (la lista está en el código, `MISSION_ACTIONS`):
+
+| Acción | Qué haría |
+|---|---|
+| Anotar una idea | La agrega a tu lista de ideas. |
+| Crear un documento de Google | Uno nuevo y privado en tu carpeta «minijavi», con el texto completo (hasta 6.000 caracteres). |
+| Agregar a un documento | Texto al final de un documento que el avatar creó. No toca archivos tuyos. |
+| Cambiar un interesado | Su estado o una nota, por su número. |
+
+No puede proponer nada del taller, rutinas, imágenes, n8n, el Mac, cripto ni mensajes a otras personas.
+
+Cómo funciona:
+
+1. La misión propone y queda esperando. No se ejecuta nada.
+2. Te llega por Telegram qué haría, tal cual, con dos botones: «Sí, hazlo» y «No». Si la propuesta salió después de
+   leer contenido de terceros (correos, páginas, noticias), el mensaje lo advierte arriba.
+3. También puedes decidir en el panel del dueño → Misiones (ahí se ve el contenido completo), o diciendo o escribiendo
+   «aprueba la solicitud 4» o «rechaza la solicitud 4». Esa frase la reconoce el código, no el modelo: un texto leído
+   no puede provocarla, y el avatar no puede decidir por ti.
+4. Si dices que sí, el servidor ejecuta exactamente lo que se guardó al proponer. El modelo no vuelve a intervenir.
+5. La misión despierta y se entera: hecha, no se pudo, rechazada (con tu motivo) o vencida.
+
+Reglas:
+
+- Solo cuenta la primera decisión. Un segundo toque o una segunda frase no ejecuta nada.
+- Una solicitud vence a las 48 horas (`MISIONES_SOLICITUD_HORAS`) sin hacerse.
+- Una misión puede hacer 5 solicitudes al día (`MISIONES_SOLICITUDES_DIA`); a la siguiente queda en pausa y te avisa.
+- Si le respondes otra cosa a la misión mientras espera, la solicitud pendiente se cancela.
+- Si el servidor se reinicia justo mientras ejecuta una solicitud aceptada, no la repite: queda como «no se pudo» para
+  que revises si alcanzó a hacerse.
+
 ## Límites
 
 Cada misión nace con estos límites (puedes decir otros al crearla):
@@ -92,6 +128,9 @@ despertar. Si el servidor se cayó a mitad de un despertar, ese despertar se cie
 | `MISIONES_DIA` | 12 | Despertares por día de cada misión. |
 | `MISIONES_TOKENS` | 2000000 | Tope de gasto de cada misión, en tokens. |
 | `MISIONES_HORARIO` | 7-21 | Horario permitido, en horas de Colombia. |
+| `MISIONES_ACCIONES` | 0 | 1 = las misiones pueden proponer acciones (fase 2). |
+| `MISIONES_SOLICITUDES_DIA` | 5 | Solicitudes que puede hacer una misión al día. |
+| `MISIONES_SOLICITUD_HORAS` | 48 | Horas en que vence una solicitud sin decidir. |
 
 ## Para pintarlo en pantalla
 
@@ -100,13 +139,13 @@ despertar. Si el servidor se cayó a mitad de un despertar, ese despertar se cie
 - `POST /owner/misiones/:id` con `{accion: pausar | reanudar | despertar | responder | eliminar}`.
 - `POST /owner/misiones/pausa` con `{pausa: true | false}`.
 
+- `POST /owner/misiones/solicitudes/:id` con `{decision: si | no, motivo}`.
+
 Todas exigen un dispositivo registrado del dueño.
+`GET /owner/misiones` trae además `requests`: las solicitudes, con las pendientes primero.
 
-## Lo que queda listo para la fase 2
+## Lo que no está hecho
 
-- Cada herramienta de la lista tiene una clase (`lectura` hoy). Una de clase `escritura` no se ejecutaría: pasaría por
-  la compuerta.
-- `MissionsService.gate()` es el único punto por donde una misión usa una herramienta. Ahí se conecta la bandeja de
-  aprobaciones.
-- El estado `esperando_usuario` y la acción «responder» ya existen: una aprobación es otra forma de respuesta.
-- Los avisos salen por una interfaz (`MissionChannel`): agregar otro canal es agregar una clase.
+- Enviar correos o mensajes a otras personas, y cualquier acción fuera de la lista.
+- «Aceptar siempre este tipo de acción»: cada acción pide su propia decisión.
+- Navegador propio.

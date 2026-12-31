@@ -544,3 +544,13 @@ Objetivos que el avatar sigue trabajando solo, en segundo plano, y te avisa por 
   Si tienes abierta la ventana de WhatsApp del dueño, llegan también ahí como los demás avisos.
 - Para responderle una decisión a una misión, dilo o escríbelo: «a la misión 3: sigue con la opción A».
 - No se crea ni se responde una misión en un aviso automático ni en una respuesta que leyó texto de terceros.
+
+### Solicitudes de las misiones (fase 2, 2026-12-31)
+
+Con `MISIONES_ACCIONES=1` una misión puede proponer una acción; no corre sin tu decisión.
+
+- Por Telegram llega el mensaje con dos botones: «Sí, hazlo» y «No».
+- Por voz, por el chat de la página, por Telegram o por el WhatsApp del dueño: «aprueba la solicitud 4» o «rechaza la
+  solicitud 4». Es una frase fija que reconoce el código; el avatar no puede decidir por ti.
+- «¿Qué solicitudes tengo?» las lista (herramienta `misiones`, acción `solicitudes`).
+- En el panel del dueño → Misiones se ve el contenido completo de cada una, con «Sí, hazlo» (dos toques) y «No».
