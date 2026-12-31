@@ -4,6 +4,7 @@ import { DbService } from '../db/db.service';
 
 /** Lo que se mide. La unidad va en el nombre: _s segundos, _in/_out/_cache tokens, _chars caracteres, _usd dolares. */
 export const USAGE_KEYS = [
+  'misiones_creadas', 'misiones_despertares', 'misiones_avisos', 'misiones_rechazos', 'misiones_pausadas', 'misiones_tokens',
   'sesiones', 'sesiones_dueno', 'sesiones_bolsillo', 'avisos', 'demos',
   'deepgram_s', 'deepgram_susp_s', 'deepgram_pre_s', 'openai_stt_s', 'openai_stt_sesiones', 'openai_stt_pre_s', 'escucha_descartado_alfabeto', 'escucha_descartado_confianza',
   'deepseek_calls', 'deepseek_in', 'deepseek_cache', 'deepseek_out', 'deepseek_sin_dato',

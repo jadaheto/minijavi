@@ -42,7 +42,7 @@ export class DeepSeekService {
     return { text, tokens: Number(d.usage?.prompt_tokens) || 0 };
   }
 
-  async *chat(messages: unknown[], tools: unknown[], signal?: AbortSignal, maxTokens = 400, model = this.cfg.deepseekModel): AsyncGenerator<LlmEvent> {
+  async *chat(messages: unknown[], tools: unknown[], signal?: AbortSignal, maxTokens = 400, model = this.cfg.deepseekModel, onUsage?: (u: { in: number; out: number }) => void): AsyncGenerator<LlmEvent> {
     const res = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.cfg.deepseekApiKey}`, 'Content-Type': 'application/json' },
@@ -75,6 +75,7 @@ export class DeepSeekService {
         if (d.usage && !counted) {
           counted = true; this.usage.add('deepseek_calls');
           this.usage.add('deepseek_in', d.usage.prompt_tokens); this.usage.add('deepseek_cache', d.usage.prompt_cache_hit_tokens); this.usage.add('deepseek_out', d.usage.completion_tokens);
+          onUsage?.({ in: Number(d.usage.prompt_tokens) || 0, out: Number(d.usage.completion_tokens) || 0 }); // quien lleva su propia cuenta (las misiones)
         }
         const delta = d.choices?.[0]?.delta;
         if (!delta) continue;

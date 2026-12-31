@@ -365,6 +365,13 @@ export class ConfigService {
   readonly historyDigest: boolean;
   /** Voz en tiempo real (2026-12-30): tres mejoras, cada una con su variable y apagada de fábrica. */
   readonly voiceStates: boolean; readonly voiceInterrupt: boolean; readonly voiceAhead: boolean;
+  /**
+   * Misiones (apagadas de fábrica: MISIONES=1 las enciende): objetivos que el avatar sigue en segundo plano. Cuántas puede
+   * haber, y los límites que recibe cada una al crearse: pasos por despertar, despertares por día, tope de tokens y horario.
+   * `missionsHold` (MISIONES_PAUSA=1) es el interruptor general: se pueden ver y manejar, pero ninguna despierta.
+   */
+  readonly missions: boolean; readonly missionsHold: boolean; readonly missionsMax: number; readonly missionsSteps: number;
+  readonly missionsDaily: number; readonly missionsTokens: number; readonly missionsHours: string;
   readonly routinesMax: number;
   readonly routinesDaily: number;
   /** Hablarle al avatar por Telegram en modo dueño: activo, respuestas por hora y dias que se guarda el hilo. */
@@ -676,6 +683,14 @@ export class ConfigService {
     this.historyDigest = str('HISTORIAL_RESUMEN', '1') !== '0';
     this.voiceStates = str('VOZ_ESTADOS', '0') === '1'; this.voiceInterrupt = str('VOZ_INTERRUPCION', '0') === '1'; this.voiceAhead = str('VOZ_ANTICIPADO', '0') === '1';
     this.routinesMax = Math.min(100, int('RUTINAS_MAX', 20, 1));
+    this.missions = str('MISIONES', '0') === '1' && str('OWNER_SECRET').length >= 16 && str('MODO').toLowerCase() !== 'negocio';
+    this.missionsHold = str('MISIONES_PAUSA', '0') === '1';
+    this.missionsMax = Math.min(50, int('MISIONES_MAX', 10, 1));
+    this.missionsSteps = Math.min(20, int('MISIONES_PASOS', 8, 2));
+    this.missionsDaily = Math.min(200, int('MISIONES_DIA', 12, 1));
+    this.missionsTokens = int('MISIONES_TOKENS', 2000000, 10000);
+    this.missionsHours = str('MISIONES_HORARIO', '7-21');
+    if (!/^\d{1,2}\s*-\s*\d{1,2}$/.test(this.missionsHours)) throw new Error('MISIONES_HORARIO debe ser como 7-21 (horas del día)');
     this.routinesDaily = int('RUTINAS_DIA', 40, 0);
     this.telegramChat = str('TELEGRAM_CHAT', '1') !== '0' && str('OWNER_SECRET').length >= 16 && !!str('TELEGRAM_BOT_TOKEN') && !!str('TELEGRAM_CHAT_ID');
     this.telegramChatHour = int('TELEGRAM_CHAT_HORA', 60, 1);
