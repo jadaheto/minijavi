@@ -527,6 +527,10 @@ function misiones(msg) {
   const wrap = el('div', 'pnl-work');
   if (msg.held) wrap.append(el('p', 'fz-warn', msg.held === 'variable' ? 'Pausa general (variable del servidor): ninguna misión despierta.' : 'Pausa general: ninguna misión despierta. Se quita con «reanuda las misiones».'));
   const sub = (m) => [m.status === 'activa' && m.nextText ? `despierta ${m.nextText}` : m.why || '', `${num(m.wakes)} despertar${m.wakes === 1 ? '' : 'es'}`, `${num(m.tokens)} de ${num(m.budget)} tokens`].filter(Boolean).join(' · ');
+  // Lo que una misión propone y espera tu decisión: qué haría, tal cual, y cómo decidir.
+  const asks = el('ul', 'pnl-events');
+  for (const r of (msg.requests || []).slice(0, 3)) { const li = el('li', 'maybe'), text = el('div', 'pnl-ev'); text.append(el('strong', '', `Solicitud #${num(r.id)} · ${String(r.title || '')}`), el('small', '', `${r.tainted ? '⚠ salió tras leer contenido de terceros · ' : ''}${String(r.summary || '')} · di «aprueba la solicitud ${num(r.id)}» o «rechaza la solicitud ${num(r.id)}»`)); li.append(el('time', '', 'Decide'), text); asks.append(li); }
+  if (asks.children.length) wrap.append(asks);
   const o = msg.one;
   if (o) {
     const hero = el('div', 'pnl-progress'), top = el('div', 'pnl-row'), left = el('div', 'pnl-name'), track = el('div', 'pnl-track'), fill = el('i');

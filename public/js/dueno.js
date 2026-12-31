@@ -1132,6 +1132,7 @@ async function loadMissions(keep) {
   $('mis-note').textContent = !d.enabled ? 'Las misiones están apagadas (se encienden con MISIONES=1 en el servidor).'
     : 'Se crean hablando con el avatar: «vigila si sale la versión nueva de tal cosa y avísame». Cada una despierta sola, solo consulta (no envía ni cambia nada) y te avisa por Telegram cuando hay un resultado o necesita una decisión tuya.';
   if (!keep) $('mis-msg').textContent = '';
+  const reqs = d.requests || [], pend = reqs.filter((r) => r.status === 'pendiente'), old = reqs.filter((r) => r.status !== 'pendiente').slice(0, 15);
   badge('misiones', list.filter((m) => m.status === 'esperando_usuario').length);
   const hold = $('mis-hold'); hold.hidden = !d.enabled || d.held === 'variable';
   hold.textContent = d.held ? 'Reanudar todas las misiones' : 'Pausar todas las misiones';
@@ -1152,6 +1153,27 @@ async function loadMissions(keep) {
     const notes = (x.notes || [])[0];
     box.textContent = [`NOTAS${notes ? ` (${fecha(notes.at)})` : ''}:`, notes ? notes.text : '(sin notas todavía)', '', 'DESPERTARES:', ...(x.wakes || []).map((w) => `${fecha(w.started_at)} · ${w.reason} · ${w.result || 'en curso'} · ${w.steps} pasos · ${w.tokens_in + w.tokens_out} tokens${w.cost_usd ? ` · ${w.cost_usd.toFixed(4)} USD` : ''}${w.detail ? ` · ${w.detail}` : ''}`), '', 'BITÁCORA:', ...(x.activity || []).map((l) => `${fecha(l.at)} · ${l.kind}: ${l.text}`)].join('\n');
   };
+  // Solicitudes: lo que una misión propone. Aquí se ve COMPLETO lo que se haría; sí o no, una sola vez.
+  const settle = async (id, body) => {
+    $('mis-msg').textContent = 'Un momento…';
+    const r = await api(`misiones/solicitudes/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), x = await r.json().catch(() => ({}));
+    await loadMissions(true); $('mis-msg').textContent = x.message || (r.ok ? 'Hecho.' : `No se pudo (${r.status}).`);
+  };
+  const RQ = { pendiente: ['Pendiente', 'warn'], ejecutando: ['Ejecutando', 'warn'], ejecutada: ['Hecha', 'ok'], fallo: ['No se pudo', 'bad'], rechazada: ['Rechazada', ''], vencida: ['Venció', ''], cancelada: ['Cancelada', ''] };
+  const reqRow = (r) => {
+    const [label, tone] = RQ[r.status] || [r.status, ''], why = el('input', { type: 'text', placeholder: 'Motivo (opcional)', ariaLabel: 'Motivo del rechazo', maxLength: 200 });
+    return el('li', {},
+      el('div', { className: 'row between' }, el('strong', { textContent: `Solicitud #${r.id} · ${r.title}` }), el('span', { className: `chip ${tone}`, textContent: label })),
+      r.tainted ? el('p', { style: 'margin:6px 0 0', textContent: '⚠️ Salió después de leer contenido de terceros (correos, páginas, noticias): revísala con cuidado.' }) : null,
+      el('p', { style: 'margin:6px 0 0', textContent: `Quiere: ${r.summary}.` }),
+      el('p', { className: 'muted', style: 'margin:4px 0 0', textContent: `Para qué: ${r.why}` }),
+      r.detail ? el('pre', { className: 'adk-pre', textContent: r.detail }) : null,
+      el('small', { className: 'muted', textContent: r.status === 'pendiente' ? `Pedida ${fecha(r.created)} · vence ${fecha(r.expires)} · no se ha hecho nada` : [`Pedida ${fecha(r.created)}`, r.decidedAt ? `decidida ${fecha(r.decidedAt)}${r.decidedBy ? ` (${r.decidedBy})` : ''}` : '', r.reason ? `motivo: ${r.reason}` : '', r.result].filter(Boolean).join(' · ') }),
+      r.status === 'pendiente' ? el('div', { className: 'row', style: 'margin-top:8px' }, btn('Sí, hazlo', (b) => { if (b.dataset.sure) void settle(r.id, { decision: 'si' }); else { b.dataset.sure = '1'; b.textContent = '¿Seguro? Toca otra vez'; } }, 'small primary'), why, btn('No', () => settle(r.id, { decision: 'no', motivo: why.value.trim() }))) : null);
+  };
+  $('mis-req-title').hidden = !pend.length; $('mis-req').replaceChildren(...pend.map(reqRow));
+  $('mis-old-title').hidden = !old.length; $('mis-old').replaceChildren(...old.map(reqRow));
+  $('mis-list-title').hidden = !(pend.length || old.length);
   $('mis-list').replaceChildren(...list.map((m) => {
     const [label, tone] = STATUS[m.status] || [m.status, ''], det = el('pre', { className: 'adk-pre' });
     const reply = el('input', { type: 'text', placeholder: 'Tu respuesta a la misión', ariaLabel: 'Tu respuesta a la misión', maxLength: 600 });

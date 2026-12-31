@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Header, HttpException, Param, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { ConfigService } from '../config/config.service';
 import { OwnerService } from '../owner/owner.service';
+import { MISSION_ACTIONS } from './requests';
 import { MISSION_TOOLS, MissionsService } from './missions.service';
 import { MissionsVoice } from './missions.tool';
 
@@ -11,7 +13,7 @@ import { MissionsVoice } from './missions.tool';
  */
 @Controller('owner/misiones')
 export class MissionsController {
-  constructor(private readonly missions: MissionsService, private readonly owner: OwnerService) {}
+  constructor(private readonly missions: MissionsService, private readonly owner: OwnerService, private readonly cfg: ConfigService) {}
   private require(req: Request) { if (!this.owner.verify(req.headers.cookie)) throw new HttpException({ error: 'no_autorizado' }, 401); }
 
   @Get()
@@ -19,10 +21,11 @@ export class MissionsController {
   async list(@Req() req: Request) {
     this.require(req);
     const ms = this.missions;
-    if (!ms.enabled) return { enabled: false, held: '', missions: [], tools: [] };
+    if (!ms.enabled) return { enabled: false, actions: false, held: '', missions: [], requests: [], tools: [] };
     const all = await ms.list(), out = [];
     for (const m of all.slice(0, 50)) out.push({ ...MissionsVoice.card(ms, m), wakesToday: await ms.wakesToday(m.id), activity: (await ms.activity(m.id, 6)).map((l) => ({ at: l.at, kind: l.kind, text: l.text })) });
-    return { enabled: true, held: await ms.held(), missions: out, tools: Object.keys(MISSION_TOOLS) };
+    return { enabled: true, actions: this.cfg.missionActions, held: await ms.held(), missions: out, tools: Object.keys(MISSION_TOOLS), proposable: this.cfg.missionActions ? Object.entries(MISSION_ACTIONS).map(([k, a]) => ({ key: k, label: a.label })) : [],
+      requests: (await ms.requests(30)).map((r) => MissionsVoice.requestCard(ms, r, true)) };
   }
 
   @Get(':id')
@@ -41,6 +44,17 @@ export class MissionsController {
     await this.missions.holdAll(body?.pausa === true);
     const held = await this.missions.held();
     return { ok: true, held, message: held === 'variable' ? 'Siguen detenidas por la variable MISIONES_PAUSA del servidor.' : held ? 'Todas en pausa: ninguna despierta.' : 'Las misiones vuelven a despertar a su hora.' };
+  }
+
+  /** La decisión de Javier sobre una solicitud, desde el panel. Solo cuenta la primera; lo que se ejecuta es lo guardado. */
+  @Post('solicitudes/:id')
+  async decide(@Req() req: Request, @Param('id') id: string, @Body() body: { decision?: string; motivo?: unknown }) {
+    this.require(req);
+    if (!this.missions.enabled) throw new HttpException({ ok: false, message: 'Las misiones están apagadas.' }, 409);
+    const yes = body?.decision === 'si', no = body?.decision === 'no';
+    if (!yes && !no) throw new HttpException({ ok: false, message: 'La decisión debe ser si o no.' }, 400);
+    const d = await this.missions.decide(Number(id), yes, 'panel', no ? String(body?.motivo ?? '') : '');
+    return { ok: d.ok, message: d.text };
   }
 
   @Post(':id')
